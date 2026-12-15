@@ -1,0 +1,18 @@
+{
+ "base": "files/notes_basic.tcn",
+ "call": {
+  "fn": "channels_duplicate",
+  "list": "tc.channels",
+  "slot": 3
+ },
+ "covers": [
+  "duplicate"
+ ],
+ "description": "A copy of slot 3 goes to slot 6 and carries its note.",
+ "name": "note_duplicate",
+ "outcome": {
+  "file": "note_duplicate.tcn",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}

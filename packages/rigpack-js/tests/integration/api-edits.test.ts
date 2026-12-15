@@ -9,6 +9,10 @@ const CASES = apiEditCases();
 type Call =
   | { fn: 'channels_set'; list: string; slot: number; values: Record<string, unknown> }
   | { fn: 'channels_delete'; list: string; slots: number[] }
+  | { fn: 'channels_add'; list: string; values: Record<string, unknown>; at?: number }
+  | { fn: 'channels_duplicate'; list: string; slot: number; at?: number }
+  | { fn: 'channels_move'; list: string; slot: number; to: number }
+  | { fn: 'channels_set_many'; list: string; items: { slot: number; values: Record<string, unknown> }[] }
   | { fn: 'settings_set'; setting: string; value: unknown };
 
 interface Finding {
@@ -22,7 +26,15 @@ interface Case {
   base: string;
   call: Call;
   covers: string[];
-  outcome: { kind: 'bytes'; file: string; effects?: unknown[] } | { kind: 'refused'; findings: Finding[] };
+  outcome:
+    | { kind: 'bytes'; file: string; effects?: unknown[] }
+    | { kind: 'refused'; findings: Finding[] }
+    | { kind: 'error'; error: string };
+}
+
+/** The side effects of a result: its `effects`, or (set-many) those of its entries in order. */
+function flat<T extends { effects?: unknown[]; entries?: { effects: unknown[] }[] }>(r: T): T & { effects: unknown[] } {
+  return { ...r, effects: r.effects ?? (r.entries ?? []).flatMap((e) => e.effects) };
 }
 
 /** The call of a case on the lossless document of the base file; `template` is the file that holds its secrets. */
@@ -32,7 +44,16 @@ function run(
 ): { applied: boolean; findings: Finding[]; document: unknown; effects: unknown[]; data?: Uint8Array } {
   const document = rigpack.exportDocument(base, { lossless: true });
   const options = { template: base };
+  const at = c.fn === 'channels_add' || c.fn === 'channels_duplicate' ? { ...options, ...(c.at === undefined ? {} : { at: c.at }) } : options;
   switch (c.fn) {
+    case 'channels_add':
+      return flat(rigpack.channelsAdd(document, c.list, c.values, at) as never);
+    case 'channels_duplicate':
+      return flat(rigpack.channelsDuplicate(document, c.list, c.slot, at) as never);
+    case 'channels_move':
+      return flat(rigpack.channelsMove(document, c.list, c.slot, c.to, options) as never);
+    case 'channels_set_many':
+      return flat(rigpack.channelsSetMany(document, c.list, c.items, options) as never);
     case 'channels_set':
       return rigpack.channelsSet(document, c.list, c.slot, c.values, options) as never;
     case 'channels_delete':
@@ -47,7 +68,15 @@ describe('api edit cases', () => {
     expect(CASES.length).toBeGreaterThan(0);
     for (const pack of Object.keys(PACKS)) {
       const own = CASES.filter((c) => c.pack === pack).map((c) => readJson<Case>(pack, 'api_edits', `${c.name}.json`));
-      expect(own.map((c) => c.call.fn).sort()).toEqual(expect.arrayContaining(['channels_delete', 'channels_set', 'settings_set']));
+      expect(own.map((c) => c.call.fn).sort()).toEqual(expect.arrayContaining([
+        'channels_add',
+        'channels_delete',
+        'channels_duplicate',
+        'channels_move',
+        'channels_set',
+        'channels_set_many',
+        'settings_set',
+      ]));
       expect(own.some((c) => c.outcome.kind === 'refused')).toBe(true);
     }
   });
@@ -77,6 +106,11 @@ describe('api edit cases', () => {
     const spec = readJson<Case>(c.pack, 'api_edits', `${c.name}.json`);
     const base = readBytes(c.pack, spec.base);
     const before = hex(base);
+    if (spec.outcome.kind === 'error') {
+      expect(() => run(spec.call, base)).toThrowError(expect.objectContaining({ kind: spec.outcome.error }) as Error);
+      expect(hex(base), 'the input file is not changed').toBe(before);
+      return;
+    }
     const got = run(spec.call, base);
     expect(hex(base), 'the input file is not changed').toBe(before);
     if (spec.outcome.kind === 'bytes') {
@@ -95,7 +129,7 @@ describe('api edit cases', () => {
       expect(got.document).toBeNull();
       expect(got.data).toBeUndefined();
       expect(got.findings.map((f) => [f.code, f.severity, f.offset, f.region])).toEqual(
-        spec.outcome.findings.map((f) => [f.code, f.severity, f.offset, f.region]),
+        (spec.outcome as { findings: Finding[] }).findings.map((f) => [f.code, f.severity, f.offset, f.region]),
       );
     }
   });

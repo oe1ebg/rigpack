@@ -233,3 +233,131 @@ fn a_document_becomes_a_parsed_file_and_must_be_lossless() {
     assert!(parsed_document(&KIT, &json!(3), None).is_err());
     assert!(parsed_document(&KIT, &doc, Some(&[1, 2, 3])).is_err());
 }
+
+// ---------------------------------------------------------------------------------------------- add, duplicate, move
+
+#[test]
+fn channels_add_duplicate_and_move_validate_the_request() {
+    let p = parsed();
+    let v = json!({"name": "Zed"});
+    for (r, what) in [
+        (
+            channels_add(&KIT, &p, "nope", &v, None).map(|_| ()),
+            "unknown list",
+        ),
+        (
+            channels_add(&KIT, &p, "demo.channels", &json!(3), None).map(|_| ()),
+            "values not an object",
+        ),
+        (
+            channels_add(&KIT, &p, "demo.channels", &v, Some(-1)).map(|_| ()),
+            "negative place",
+        ),
+        (
+            channels_add(&KIT, &p, "demo.channels", &v, Some(9)).map(|_| ()),
+            "place out of range",
+        ),
+        (
+            channels_duplicate(&KIT, &p, "demo.channels", 7, None).map(|_| ()),
+            "source not live",
+        ),
+        (
+            channels_duplicate(&KIT, &p, "demo.channels", 0, Some(9)).map(|_| ()),
+            "place out of range",
+        ),
+        (
+            channels_move(&KIT, &p, "demo.channels", 7, 0).map(|_| ()),
+            "source not live",
+        ),
+        (
+            channels_move(&KIT, &p, "demo.channels", 0, 2).map(|_| ()),
+            "to out of range",
+        ),
+        (
+            channels_move(&KIT, &p, "demo.channels", 0, -1).map(|_| ()),
+            "to negative",
+        ),
+        (
+            channels_move(&KIT, &p, "demo.channels", 1, 1).map(|_| ()),
+            "to equal to the source",
+        ),
+    ] {
+        let m = request_error(r);
+        assert!(!m.is_empty(), "{what}");
+    }
+}
+
+#[test]
+fn channels_move_in_a_position_list_shifts_the_entries() {
+    let p = parsed();
+    let before = lossless(&p);
+    let r = channels_move(&KIT, &p, "demo.channels", 1, 0).unwrap();
+    assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+    assert_eq!((r.from, r.to), (1, 0));
+    let after = lossless(&again(&r.outcome));
+    assert_eq!(after["channels"][0]["name"], before["channels"][1]["name"]);
+    assert_eq!(after["channels"][1]["name"], before["channels"][0]["name"]);
+    // the input is not changed
+    assert_eq!(lossless(&p), before);
+}
+
+#[test]
+fn channels_set_many_applies_every_item_or_none() {
+    let p = parsed();
+    let before = lossless(&p);
+    let items = [(0, json!({"name": "One"})), (1, json!({"name": "Two"}))];
+    let r = channels_set_many(&KIT, &p, "demo.channels", &items).unwrap();
+    assert!(r.outcome.applied);
+    assert_eq!(r.entries.len(), 2);
+    assert_eq!(r.entries[1].slot, 1);
+    assert_eq!(r.entries[0].changed, vec!["name".to_owned()]);
+    // the bytes equal those of the same items one by one
+    let one = channels_set(&KIT, &p, "demo.channels", 0, &items[0].1).unwrap();
+    let two = channels_set(&KIT, &again(&one.outcome), "demo.channels", 1, &items[1].1).unwrap();
+    assert_eq!(r.outcome.bytes, two.outcome.bytes);
+    assert_eq!(lossless(&p), before);
+    // an invalid item makes the whole call a request error
+    for bad in [
+        vec![],
+        vec![(0, json!({"name": "A"})), (0, json!({"name": "B"}))],
+        vec![(5, json!({"name": "A"}))],
+        vec![(0, json!({"nope": 1}))],
+        vec![(0, json!({"name": 5}))],
+    ] {
+        request_error(channels_set_many(&KIT, &p, "demo.channels", &bad));
+    }
+}
+
+/// A list whose record has a secret field: the demo of the mini pack with its rows as a position list.
+#[test]
+fn a_list_with_a_secret_field_refuses_every_edit_that_would_carry_or_shift_it() {
+    use crate::testkit::mini;
+    let files = mini::edit(mini::files(), "fields.json", |f| {
+        for x in f["fields"].as_array_mut().unwrap() {
+            if x["key"] == "mini.row.tag" {
+                x["secret"] = json!(true);
+            }
+        }
+        f["tables"] = json!([{"key": "mini.rows", "path": "rows", "record": "mini.row", "identity": "position",
+            "doc": "Rows.", "evidence": "E", "source": ["capture"]}]);
+    });
+    let pack = mini::pack("mini", files);
+    let kit = mini::kit(vec![pack]);
+    let img = mini::image(
+        "M1",
+        [(1, 0, 65), (2, 0, 66), (3, 0, 67), (4, 0, 68)],
+        [0; 4],
+    );
+    let parsed = kit.parse(&img).unwrap();
+    let values = json!({"freq": 5, "mode": "a"});
+    let mut errors = vec![
+        channels_duplicate(&kit, &parsed, "mini.rows", 0, None).map(|_| ()),
+        channels_move(&kit, &parsed, "mini.rows", 0, 2).map(|_| ()),
+        channels_add(&kit, &parsed, "mini.rows", &values, Some(1)).map(|_| ()),
+    ];
+    for e in errors.drain(..) {
+        let m = request_error(e);
+        assert!(m.contains("mini.rows") && m.contains("tag"), "{m}");
+        assert!(!m.contains('A') || m.contains("tag"), "{m}");
+    }
+}

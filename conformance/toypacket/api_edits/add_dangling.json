@@ -1,0 +1,33 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_add",
+  "list": "tp.lists",
+  "values": {
+   "members": [
+    1,
+    9
+   ],
+   "name": "Aaa",
+   "priority": 2
+  }
+ },
+ "covers": [
+  "add",
+  "dangling-reference"
+ ],
+ "description": "A new list whose members name channel 9, which does not exist, is refused.",
+ "name": "add_dangling",
+ "outcome": {
+  "findings": [
+   {
+    "code": "dangling-reference",
+    "offset": 293,
+    "region": "tp_image.lists",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.1.0"
+}

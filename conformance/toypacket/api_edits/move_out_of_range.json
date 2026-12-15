@@ -1,0 +1,20 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_move",
+  "list": "tp.channels",
+  "slot": 1,
+  "to": 6
+ },
+ "covers": [
+  "move",
+  "out-of-range"
+ ],
+ "description": "Position 6 is past the last channel: a request error.",
+ "name": "move_out_of_range",
+ "outcome": {
+  "error": "request",
+  "kind": "error"
+ },
+ "schema_version": "1.1.0"
+}

@@ -23,7 +23,7 @@ use crate::events::ble_rig;
 
 const MCP_SCHEMA: &str = "mcp_results.schema.json";
 
-const READ_ONLY: [&str; 31] = [
+const READ_ONLY: [&str; 35] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -45,6 +45,10 @@ const READ_ONLY: [&str; 31] = [
     "doc_channels_get",
     "doc_channels_set",
     "doc_channels_delete",
+    "doc_channels_add",
+    "doc_channels_duplicate",
+    "doc_channels_move",
+    "doc_channels_set_many",
     "doc_settings_get",
     "doc_settings_set",
     "radio_list_ports",
@@ -1427,17 +1431,27 @@ fn the_lookup_tools_return_what_the_subcommands_print_and_open_nothing() {
 #[test]
 fn the_doc_tools_give_the_documents_that_the_cli_turns_into_the_expected_bytes() {
     let cases = crate::shells::doc_cases();
-    assert_eq!(cases.len(), 23);
+    assert_eq!(cases.len(), 46);
     let d = Dir::new("mcp-doc");
     let work = d.path("");
     let rig = Rig::none();
     let e = session(&rig, &[], move |c| {
         for case in cases {
+            if let Some(kind) = &case.error {
+                let t = c.err(case.tool, case.args.clone());
+                assert!(t.starts_with(&format!("{kind}:")), "{}: {t}", case.name);
+                continue;
+            }
             let got = c.ok(case.tool, case.args.clone());
             assert_result(MCP_SCHEMA, Some(case.tool), &got, &case.name);
             assert_eq!(got, case.cli, "{}", case.name);
             if let Some(effects) = &case.effects {
-                assert_eq!(&got["effects"], effects, "{}: the side effects", case.name);
+                assert_eq!(
+                    &crate::shells::effects_of(&got),
+                    effects,
+                    "{}: the side effects",
+                    case.name
+                );
             }
             let codes: Vec<String> = got["findings"]
                 .as_array()

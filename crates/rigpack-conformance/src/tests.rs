@@ -283,6 +283,52 @@ fn a_wrong_expected_finding_fails_the_api_edit_runner() {
     crate::api_edits::run(&toy_kit(), &root);
 }
 
+/// The scratch case of `api_scratch` with another call and an `error` outcome (schema 1.1.0).
+fn api_scratch_error(tag: &str, call: serde_json::Value, error: &str) -> std::path::PathBuf {
+    let root = api_scratch(tag, false, false);
+    let _ = fs::remove_file(root.join("api_edits/c.tcimg"));
+    let case = json!({"name": "c", "description": "d", "base": "files/base.tcimg", "call": call,
+        "outcome": {"kind": "error", "error": error}, "covers": ["out-of-range"], "schema_version": "1.1.0"});
+    fs::write(root.join("api_edits/c.json"), case.to_string()).unwrap();
+    root
+}
+
+fn add_call(at: i64) -> serde_json::Value {
+    json!({"fn": "channels_add", "list": "tc.channels", "at": at,
+        "values": {"name": "A", "rx_hz": 145700000}})
+}
+
+#[test]
+fn an_error_case_passes_on_the_expected_kind_and_is_counted() {
+    let root = api_scratch_error("err", add_call(500), "request");
+    let s = crate::api_edits::run(&toy_kit(), &root);
+    assert_eq!((s.cases, s.applied, s.refused, s.errors), (1, 0, 0, 1));
+    assert_eq!(s.covers["out-of-range"], 1);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+#[should_panic(expected = "api edit case c: expected the error request, the call succeeded")]
+fn an_error_case_whose_call_succeeds_fails() {
+    let root = api_scratch_error("errok", add_call(1), "request");
+    crate::api_edits::run(&toy_kit(), &root);
+}
+
+#[test]
+#[should_panic(expected = "api edit case c: expected the error request, the call was refused")]
+fn an_error_case_whose_call_is_refused_fails() {
+    let call = json!({"fn": "settings_set", "setting": "scan_list", "value": [1]});
+    let root = api_scratch_error("errref", call, "request");
+    crate::api_edits::run(&toy_kit(), &root);
+}
+
+#[test]
+#[should_panic(expected = "api edit case c: the error kind differs")]
+fn an_error_case_that_ends_with_another_kind_fails() {
+    let root = api_scratch_error("errkind", add_call(500), "document");
+    crate::api_edits::run(&toy_kit(), &root);
+}
+
 // ------------------------------------------------------------------------------------ the convert harness
 
 mod convert_harness {

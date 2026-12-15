@@ -23,6 +23,10 @@ vi.mock('../../src/wasm.js', () => ({
     channelsGet: fake('channelsGet'),
     channelsSet: fake('channelsSet'),
     channelsDelete: fake('channelsDelete'),
+    channelsAdd: fake('channelsAdd'),
+    channelsDuplicate: fake('channelsDuplicate'),
+    channelsMove: fake('channelsMove'),
+    channelsSetMany: fake('channelsSetMany'),
     settingsGet: fake('settingsGet'),
     settingsSet: fake('settingsSet'),
   },
@@ -73,6 +77,37 @@ describe('the arguments the edit functions hand to the module', () => {
       [doc, file, 'l', 3, { a: 1 }],
       [doc, undefined, 'l', 0, {}],
     ]);
+  });
+
+  it('channelsAdd, channelsDuplicate, channelsMove and channelsSetMany pass their arguments', () => {
+    api.channelsAdd(doc, 'l', { a: 1 }, { at: 3, template: file });
+    expect(calls['channelsAdd']).toEqual([[doc, file, 'l', { a: 1 }, 3]]);
+    api.channelsAdd(doc, 'l', {});
+    expect(calls['channelsAdd']?.[1]).toEqual([doc, undefined, 'l', {}, undefined]);
+    api.channelsDuplicate(doc, 'l', 2, { at: 5 });
+    expect(calls['channelsDuplicate']).toEqual([[doc, undefined, 'l', 2, 5]]);
+    api.channelsMove(doc, 'l', 2, 4, { template: file });
+    expect(calls['channelsMove']).toEqual([[doc, file, 'l', 2, 4]]);
+    api.channelsSetMany(doc, 'l', [{ slot: 1, values: { a: 1 } }]);
+    expect(calls['channelsSetMany']).toEqual([[doc, undefined, 'l', [{ slot: 1, values: { a: 1 } }]]]);
+  });
+
+  it('refuses an argument of the wrong type for the new functions with a request error', () => {
+    for (const f of [
+      () => api.channelsAdd(doc, 'l', [] as never),
+      () => api.channelsAdd(doc, 'l', {}, { at: 'x' as never }),
+      () => api.channelsDuplicate(doc, 'l', 'x' as never),
+      () => api.channelsDuplicate(doc, 'l', 1, { at: 1.5 }),
+      () => api.channelsMove(doc, 'l', 1, 'x' as never),
+      () => api.channelsMove(doc, 'l', 'x' as never, 1),
+      () => api.channelsSetMany(doc, 'l', 1 as never),
+      () => api.channelsSetMany(doc, 'l', [{ slot: 'x', values: {} }] as never),
+      () => api.channelsSetMany(doc, 'l', [{ slot: 1, values: 5 }] as never),
+    ]) {
+      expect(error(f).kind).toBe('request');
+    }
+    expect(calls['channelsAdd']).toBeUndefined();
+    expect(calls['channelsMove']).toBeUndefined();
   });
 
   it('channelsDelete passes the slots as numbers', () => {

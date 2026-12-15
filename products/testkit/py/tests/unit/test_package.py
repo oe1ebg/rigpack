@@ -70,7 +70,7 @@ def test_the_public_names_are_exactly_the_expected_set():
 
 
 def test_the_available_functions_are_exported_and_the_planned_ones_are_not():
-    assert len(available()) == 25
+    assert len(available()) == 29
     assert planned() == set()
     assert with_shells_key() == set()
     for name in available():

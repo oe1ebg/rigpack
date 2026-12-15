@@ -1,0 +1,20 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "call": {
+  "fn": "channels_move",
+  "list": "tc.channels",
+  "slot": 1,
+  "to": 3
+ },
+ "covers": [
+  "move",
+  "out-of-range"
+ ],
+ "description": "Moving an entry to a slot that is in use is a request error.",
+ "name": "move_used_slot",
+ "outcome": {
+  "error": "request",
+  "kind": "error"
+ },
+ "schema_version": "1.1.0"
+}

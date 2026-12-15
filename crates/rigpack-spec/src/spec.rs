@@ -616,6 +616,28 @@ pub struct Field {
     /// Integer fields: the value coding is chosen by the stored integer of a selector field (schema 0.1.16).
     #[serde(default)]
     pub value_select: Option<ValueSelect>,
+    /// Presentation only (schema 1.1.0, ADR 0043): the display label.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Presentation only: the unit of the display value.
+    #[serde(default)]
+    pub display_unit: Option<String>,
+    /// Presentation only: display value = document value / divisor, shown with `decimals` decimals.
+    #[serde(default)]
+    pub display_format: Option<DisplayFormat>,
+    /// Presentation only: the flat group the field is shown in.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// Presentation only: the display order hint, lower first.
+    #[serde(default)]
+    pub order: Option<i64>,
+}
+
+/// The display format of a field (schema 1.1.0): a divisor and a number of decimals.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct DisplayFormat {
+    pub divisor: u64,
+    pub decimals: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1056,6 +1078,27 @@ impl Spec {
                 .find(|x| x.value_select.is_some())
                 .map(|x| x.key.as_str()),
         )?;
+        for (property, used) in [
+            ("label", f.fields.iter().find(|x| x.label.is_some())),
+            (
+                "display_unit",
+                f.fields.iter().find(|x| x.display_unit.is_some()),
+            ),
+            (
+                "display_format",
+                f.fields.iter().find(|x| x.display_format.is_some()),
+            ),
+            ("group", f.fields.iter().find(|x| x.group.is_some())),
+            ("order", f.fields.iter().find(|x| x.order.is_some())),
+        ] {
+            schema::check_property_version(
+                "fields.json",
+                &f.schema_version,
+                (1, 1, 0),
+                property,
+                used.map(|x| x.key.as_str()),
+            )?;
+        }
         let info: VersionInfo = parse_file("version.json", need("version.json")?)?;
         if info.spec_version != f.spec_version {
             return Err(Error::Spec(format!(

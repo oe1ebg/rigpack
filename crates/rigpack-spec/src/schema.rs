@@ -467,9 +467,9 @@ mod tests {
                 .filter(|x| x["status"] == s)
                 .count()
         };
-        assert_eq!(status("available"), 25);
+        assert_eq!(status("available"), 29);
         assert_eq!(status("planned"), 0);
-        assert_eq!(f.as_object().unwrap().len(), 25);
+        assert_eq!(f.as_object().unwrap().len(), 29);
     }
 
     /// Every `$Name` of a type names a shape, every error of a function is an error kind and every `schema` of a

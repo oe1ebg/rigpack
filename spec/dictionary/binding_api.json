@@ -236,7 +236,7 @@
       }
     },
     "FieldInfo": {
-      "doc": "The dictionary data of one field: its document key, its type, the document names of its enum, its range, its unit, whether it is read-only (derived), whether it can be edited now (`editable`, false for a read-only field and, for a setting, while its condition does not hold), the document key of the condition field that blocks it (`blocked_by`), and the declared condition and side effects of its dependency rules (`condition`, `effects`; null and an empty list when it has no rule). A grid column is editable unless it is read-only; `channels_get` lists the locked fields of each entry in `locked`.",
+      "doc": "The dictionary data of one field: its document key, its type, the document names of its enum, its range, its unit, whether it is read-only (derived), whether it can be edited now (`editable`, false for a read-only field and, for a setting, while its condition does not hold), the document key of the condition field that blocks it (`blocked_by`), and the declared condition and side effects of its dependency rules (`condition`, `effects`; null and an empty list when it has no rule). A grid column is editable unless it is read-only; `channels_get` lists the locked fields of each entry in `locked`. Schema 1.1.0 adds the optional presentation keys `label`, `display_unit`, `display_format`, `group` and `order`: a key is present only when the field declares it, and none of them changes a value, a built byte or an edit result. The columns and settings keep the dictionary order whatever `order` says; `unit` stays the unit of the document value.",
       "keys": {
         "key": "string",
         "type": "string",
@@ -248,10 +248,17 @@
         "blocked_by": "string?",
         "condition": "$FieldCondition?",
         "effects": "$FieldEffect[]"
+      },
+      "optional_keys": {
+        "label": "string",
+        "display_unit": "string",
+        "display_format": "$DisplayFormat",
+        "group": "string",
+        "order": "int"
       }
     },
     "SettingInfo": {
-      "doc": "One setting: the data of its field (see FieldInfo) and its value.",
+      "doc": "One setting: the data of its field (see FieldInfo) and its value. Schema 1.1.0 adds the optional presentation keys `label`, `display_unit`, `display_format`, `group` and `order`: a key is present only when the field declares it, and none of them changes a value, a built byte or an edit result. The columns and settings keep the dictionary order whatever `order` says; `unit` stays the unit of the document value.",
       "keys": {
         "key": "string",
         "type": "string",
@@ -264,6 +271,13 @@
         "condition": "$FieldCondition?",
         "effects": "$FieldEffect[]",
         "value": "any"
+      },
+      "optional_keys": {
+        "label": "string",
+        "display_unit": "string",
+        "display_format": "$DisplayFormat",
+        "group": "string",
+        "order": "int"
       }
     },
     "RadioModel": {
@@ -352,6 +366,65 @@
         "slot": "int",
         "key": "string",
         "blocked_by": "string"
+      }
+    },
+    "ChannelsAddResult": {
+      "doc": "The entry that was added and the edited document (the input is not changed). `slot` names the new entry as `channels_get` names it and `changed` lists its keys; both are null/empty when the rules refuse the add (a full table, a reference that is not live, a field whose condition does not hold): then `applied` is false, `findings` says why and `document` is null.",
+      "keys": {
+        "document": "document?",
+        "list": "string",
+        "slot": "int?",
+        "changed": "string[]",
+        "effects": "$AppliedEffect[]",
+        "applied": "bool",
+        "findings": "finding[]"
+      }
+    },
+    "ChannelsDuplicateResult": {
+      "doc": "The source entry (`from`, as named in the call), its copy (`slot`) and the edited document. `slot` is null and `document` null when the rules refuse the copy.",
+      "keys": {
+        "document": "document?",
+        "list": "string",
+        "from": "int",
+        "slot": "int?",
+        "applied": "bool",
+        "findings": "finding[]"
+      }
+    },
+    "ChannelsMoveResult": {
+      "doc": "The old and the new place of the moved entry and the edited document (null when the rules refuse the move).",
+      "keys": {
+        "document": "document?",
+        "list": "string",
+        "from": "int",
+        "to": "int",
+        "applied": "bool",
+        "findings": "finding[]"
+      }
+    },
+    "ChannelsSetManyResult": {
+      "doc": "What changed in each item (one element per item, in the order of the call; empty when refused) and the edited document. `applied` is false when the rules refuse at least one item: then no item is applied, `findings` holds the findings of every refused item and `document` is null.",
+      "keys": {
+        "document": "document?",
+        "list": "string",
+        "entries": "$SetManyEntry[]",
+        "applied": "bool",
+        "findings": "finding[]"
+      }
+    },
+    "SetManyEntry": {
+      "doc": "One item of a bulk set: its slot, the keys that changed and the side effects that the edit applied.",
+      "keys": {
+        "slot": "int",
+        "changed": "string[]",
+        "effects": "$AppliedEffect[]"
+      }
+    },
+    "DisplayFormat": {
+      "doc": "How a display value is made from a document value (schema 1.1.0): display value = document value / `divisor`, shown with `decimals` decimals. Presentation only.",
+      "keys": {
+        "divisor": "int",
+        "decimals": "int"
       }
     }
   },
@@ -903,6 +976,159 @@
       ],
       "result": {
         "type": "$ChannelsDeleteResult"
+      },
+      "errors": [
+        "document",
+        "request"
+      ],
+      "status": "available"
+    },
+    "channels_add": {
+      "doc": "Add one entry to a channel list from the given values and the dictionary defaults, at the next free place or at `at`: a slot list takes the lowest free slot (or the free slot `at`), a position list the end (or the position `at`, 0 to the length, with the later references renumbered), a sorted list the place of its sort rule, an id list the smallest unused id (or `at` as the id). A place that is negative, out of range or in use is a `request` error; a full table is a refusal. A list whose record has a secret field refuses an add that shifts later entries. The input is not changed.",
+      "args": [
+        {
+          "name": "document",
+          "type": "document",
+          "doc": "The document."
+        },
+        {
+          "name": "list",
+          "type": "string",
+          "doc": "The list name."
+        },
+        {
+          "name": "values",
+          "type": "object",
+          "doc": "The values of the new entry; a key that is left out gets the dictionary default."
+        },
+        {
+          "name": "at",
+          "type": "int",
+          "optional": true,
+          "doc": "The place of the new entry: a slot, a position or an id, as the list is addressed. Absent: the next free place."
+        },
+        {
+          "name": "template",
+          "type": "bytes",
+          "optional": true,
+          "doc": "The original file of the document: it holds the secret values that the document redacts (SPEC R20). A document without redacted values needs none."
+        }
+      ],
+      "result": {
+        "type": "$ChannelsAddResult"
+      },
+      "errors": [
+        "document",
+        "request"
+      ],
+      "status": "available"
+    },
+    "channels_duplicate": {
+      "doc": "Add a copy of a live entry of a channel list at the next free place or at `at` (the place rules of `channels_add`). The copy has every document value of the source except its identity; derived values are recomputed; file-only columns are copied; references keep naming the source entry. A list whose record has a secret field refuses a duplicate. The input is not changed.",
+      "args": [
+        {
+          "name": "document",
+          "type": "document",
+          "doc": "The document."
+        },
+        {
+          "name": "list",
+          "type": "string",
+          "doc": "The list name."
+        },
+        {
+          "name": "slot",
+          "type": "int",
+          "doc": "The live entry to copy."
+        },
+        {
+          "name": "at",
+          "type": "int",
+          "optional": true,
+          "doc": "The place of the copy. Absent: the next free place."
+        },
+        {
+          "name": "template",
+          "type": "bytes",
+          "optional": true,
+          "doc": "The original file of the document: it holds the secret values that the document redacts (SPEC R20). A document without redacted values needs none."
+        }
+      ],
+      "result": {
+        "type": "$ChannelsDuplicateResult"
+      },
+      "errors": [
+        "document",
+        "request"
+      ],
+      "status": "available"
+    },
+    "channels_move": {
+      "doc": "Move one live entry of a channel list to another place: in a position list the entries between shift by one, in a slot list the entry goes to a free slot. References follow or stay as the dictionary declares (`on_move`); file-only columns follow the entry. A source that is not live, a place that is negative, out of range or in use, a place equal to the source, a sorted list and an id list are `request` errors, and so is a list whose record has a secret field. The input is not changed.",
+      "args": [
+        {
+          "name": "document",
+          "type": "document",
+          "doc": "The document."
+        },
+        {
+          "name": "list",
+          "type": "string",
+          "doc": "The list name."
+        },
+        {
+          "name": "slot",
+          "type": "int",
+          "doc": "The live entry to move."
+        },
+        {
+          "name": "to",
+          "type": "int",
+          "doc": "The new place."
+        },
+        {
+          "name": "template",
+          "type": "bytes",
+          "optional": true,
+          "doc": "The original file of the document: it holds the secret values that the document redacts (SPEC R20). A document without redacted values needs none."
+        }
+      ],
+      "result": {
+        "type": "$ChannelsMoveResult"
+      },
+      "errors": [
+        "document",
+        "request"
+      ],
+      "status": "available"
+    },
+    "channels_set_many": {
+      "doc": "Change several live entries of a channel list in one atomic step with the rules of `channels_set` on a live entry: all items are applied, or none. Each item names a slot once. An empty list, a slot named twice, a slot that is not live and an invalid value are `request` errors. When the rules refuse an item the whole call is refused and `findings` holds the findings of every refused item. The input is not changed.",
+      "args": [
+        {
+          "name": "document",
+          "type": "document",
+          "doc": "The document."
+        },
+        {
+          "name": "list",
+          "type": "string",
+          "doc": "The list name."
+        },
+        {
+          "name": "items",
+          "type": "object[]",
+          "doc": "The items: each an object with `slot` (int) and `values` (object)."
+        },
+        {
+          "name": "template",
+          "type": "bytes",
+          "optional": true,
+          "doc": "The original file of the document: it holds the secret values that the document redacts (SPEC R20). A document without redacted values needs none."
+        }
+      ],
+      "result": {
+        "type": "$ChannelsSetManyResult"
       },
       "errors": [
         "document",

@@ -51,6 +51,12 @@ import { detect, check, exportDocument, build, convert, diff, dump, regions, inf
 | `classifyPorts(ports)` | the class of each described serial port (`programming`, `candidate`, `excluded`, `unclassified`) under the packs' port rules; no USB id in the result |
 | `linkSettings(pack)` | the serial settings of a pack's link (`unsupported` for a pack without a serial transport) |
 | `commandDescribe(pack, frame)` | what a command key or a hex frame means, with the read and write gate verdicts (empty session) |
+| `channelLists(pack)` / `channelsGet(document, list, { template })` / `settingsGet(document, { setting, template })` | the lists of a pack, the live entries of a list with its columns, the settings of a document; a column or setting carries the optional presentation keys `label`, `display_unit`, `display_format`, `group` and `order` when its field declares them |
+| `channelsSet(document, list, slot, values, { template })` / `channelsDelete(document, list, slots, { template })` / `settingsSet(document, setting, value, { template })` | change a document; the result holds the edited document and the edited file under `data`, or the refusal (the input is not changed) |
+| `channelsAdd(document, list, values, { at, template })` | add one entry from the values and the dictionary defaults, at the next free place or at `at` (a slot, a position or an id, as the list is addressed) |
+| `channelsDuplicate(document, list, slot, { at, template })` | add a copy of a live entry |
+| `channelsMove(document, list, slot, to, { template })` | move a live entry to another place; references follow or stay as the dictionary declares |
+| `channelsSetMany(document, list, items, { template })` | change several live entries in one atomic step; each item is `{ slot, values }` and all are applied, or none |
 
 Required arguments are positional; optional ones are properties of a trailing options object. An unknown option name or an
 argument of the wrong type throws a `RigpackError` of kind `request`. `build` and `convert` check the built file and

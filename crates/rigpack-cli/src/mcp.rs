@@ -2,8 +2,9 @@
 //!
 //! The default tier is **read-only**: file tools (by path; the ones that write a document write a NEW output file and
 //! refuse to overwrite one unless `force`), the lookup group (`lookup_key`, `lookup_search`, `lookup_command`,
-//! `lookup_version`, `lookup_link`), the six document tools (`doc_channel_lists`, `doc_channels_get`, `doc_channels_set`,
-//! `doc_channels_delete`, `doc_settings_get`, `doc_settings_set`), `radio_list_ports`, `radio_identify`, `radio_read`, `radio_read_diagnostic`, `radio_read_record`, `radio_files_list`, `radio_files_export` and `radio_device_info`.
+//! `lookup_version`, `lookup_link`), the ten document tools (`doc_channel_lists`, `doc_channels_get`, `doc_channels_set`,
+//! `doc_channels_delete`, `doc_channels_add`, `doc_channels_duplicate`, `doc_channels_move`, `doc_channels_set_many`,
+//! `doc_settings_get`, `doc_settings_set`), `radio_list_ports`, `radio_identify`, `radio_read`, `radio_read_diagnostic`, `radio_read_record`, `radio_files_list`, `radio_files_export` and `radio_device_info`.
 //! The lookup tools run the lookup subcommands and the doc tools call the glue of `edit_cmd` (the one the `channels`
 //! and `settings` subcommands use): they return values, write no file and open no port. The tool table is fixed when the
 //! server starts and every input schema is closed. The write tier
@@ -429,6 +430,61 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
                 &["list", "slots"],
             ),
             doc_channels_delete,
+        ),
+        def(
+            "doc_channels_add",
+            DOC,
+            "Add one entry to a list from the given values and the dictionary defaults, at the next free place or at `at`. Returns the edited document as a value; no file is written.",
+            doc_props(
+                vec![
+                    ("list", st("The list name.")),
+                    ("values", json!({"type": "object", "description": "The values of the new entry."})),
+                    ("at", json!({"type": "integer", "description": "The place of the new entry (a slot, a position or an id)."})),
+                ],
+                &["list", "values"],
+            ),
+            doc_channels_add,
+        ),
+        def(
+            "doc_channels_duplicate",
+            DOC,
+            "Add a copy of a live entry of a list, at the next free place or at `at`. Returns the edited document as a value; no file is written.",
+            doc_props(
+                vec![
+                    ("list", st("The list name.")),
+                    ("slot", json!({"type": "integer", "description": "The entry to copy."})),
+                    ("at", json!({"type": "integer", "description": "The place of the copy (a slot, a position or an id)."})),
+                ],
+                &["list", "slot"],
+            ),
+            doc_channels_duplicate,
+        ),
+        def(
+            "doc_channels_move",
+            DOC,
+            "Move a live entry of a list to another place. Returns the edited document as a value; no file is written.",
+            doc_props(
+                vec![
+                    ("list", st("The list name.")),
+                    ("slot", json!({"type": "integer", "description": "The entry to move."})),
+                    ("to", json!({"type": "integer", "description": "The new place."})),
+                ],
+                &["list", "slot", "to"],
+            ),
+            doc_channels_move,
+        ),
+        def(
+            "doc_channels_set_many",
+            DOC,
+            "Set fields of several live entries of a list in one atomic step: all items are applied, or none. Returns the edited document as a value; no file is written.",
+            doc_props(
+                vec![
+                    ("list", st("The list name.")),
+                    ("items", json!({"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "required": ["slot", "values"], "properties": {"slot": {"type": "integer"}, "values": {"type": "object"}}}, "description": "The items: a slot and the values to set."})),
+                ],
+                &["list", "items"],
+            ),
+            doc_channels_set_many,
         ),
         def(
             "doc_settings_get",
@@ -1145,6 +1201,51 @@ fn doc_channels_set(c: &mut Ctx, a: &Args) -> Result<Value, String> {
         list: req_s(a, "list")?,
         slot: whole_number(a, "slot")?,
         values,
+    };
+    doc_run(c, a, &call)
+}
+
+fn optional_number(a: &Args, k: &str) -> Result<Option<i64>, String> {
+    match a.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => whole_number(a, k).map(Some),
+    }
+}
+
+fn doc_channels_add(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let values = a.get("values").ok_or("missing argument `values`")?;
+    let call = edit_cmd::EditCall::ChannelsAdd {
+        list: req_s(a, "list")?,
+        values,
+        at: optional_number(a, "at")?,
+    };
+    doc_run(c, a, &call)
+}
+
+fn doc_channels_duplicate(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let call = edit_cmd::EditCall::ChannelsDuplicate {
+        list: req_s(a, "list")?,
+        slot: whole_number(a, "slot")?,
+        at: optional_number(a, "at")?,
+    };
+    doc_run(c, a, &call)
+}
+
+fn doc_channels_move(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let call = edit_cmd::EditCall::ChannelsMove {
+        list: req_s(a, "list")?,
+        slot: whole_number(a, "slot")?,
+        to: whole_number(a, "to")?,
+    };
+    doc_run(c, a, &call)
+}
+
+fn doc_channels_set_many(c: &mut Ctx, a: &Args) -> Result<Value, String> {
+    let items = edit_cmd::parse_items(a.get("items").ok_or("missing argument `items`")?)
+        .map_err(|e| edit_error(&e))?;
+    let call = edit_cmd::EditCall::ChannelsSetMany {
+        list: req_s(a, "list")?,
+        items: &items,
     };
     doc_run(c, a, &call)
 }

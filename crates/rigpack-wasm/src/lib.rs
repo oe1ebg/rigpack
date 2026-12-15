@@ -319,6 +319,17 @@ fn slots_of(v: Value) -> Result<Vec<i64>, JsValue> {
         .collect()
 }
 
+/// An optional integer argument: undefined or null is none.
+fn opt_int_arg(v: &JsValue, what: &str) -> Result<Option<i64>, JsValue> {
+    if v.is_undefined() || v.is_null() {
+        return Ok(None);
+    }
+    let n = v
+        .as_f64()
+        .ok_or_else(|| thrown(BindError::request(format!("{what}: expected an integer"))))?;
+    int_arg(n, what).map(Some)
+}
+
 fn int_arg(v: f64, what: &str) -> Result<i64, JsValue> {
     if v.fract() == 0.0 && v.abs() < 9_007_199_254_740_992.0 {
         Ok(v as i64)
@@ -383,6 +394,87 @@ pub fn channels_delete(
         template.as_deref(),
         list,
         &slots,
+    ))?)
+}
+
+#[wasm_bindgen(js_name = channelsAdd)]
+pub fn channels_add(
+    document: JsValue,
+    template: JsValue,
+    list: &str,
+    values: JsValue,
+    at: JsValue,
+) -> Result<JsValue, JsValue> {
+    let document = value_of(document, "document")?;
+    let template = template_of(&template)?;
+    let values = value_of(values, "values")?;
+    let at = opt_int_arg(&at, "at")?;
+    edited(run(api::channels_add(
+        &document,
+        template.as_deref(),
+        list,
+        &values,
+        at,
+    ))?)
+}
+
+#[wasm_bindgen(js_name = channelsDuplicate)]
+pub fn channels_duplicate(
+    document: JsValue,
+    template: JsValue,
+    list: &str,
+    slot: f64,
+    at: JsValue,
+) -> Result<JsValue, JsValue> {
+    let document = value_of(document, "document")?;
+    let template = template_of(&template)?;
+    let slot = int_arg(slot, "slot")?;
+    let at = opt_int_arg(&at, "at")?;
+    edited(run(api::channels_duplicate(
+        &document,
+        template.as_deref(),
+        list,
+        slot,
+        at,
+    ))?)
+}
+
+#[wasm_bindgen(js_name = channelsMove)]
+pub fn channels_move(
+    document: JsValue,
+    template: JsValue,
+    list: &str,
+    slot: f64,
+    to: f64,
+) -> Result<JsValue, JsValue> {
+    let document = value_of(document, "document")?;
+    let template = template_of(&template)?;
+    let slot = int_arg(slot, "slot")?;
+    let to = int_arg(to, "to")?;
+    edited(run(api::channels_move(
+        &document,
+        template.as_deref(),
+        list,
+        slot,
+        to,
+    ))?)
+}
+
+#[wasm_bindgen(js_name = channelsSetMany)]
+pub fn channels_set_many(
+    document: JsValue,
+    template: JsValue,
+    list: &str,
+    items: JsValue,
+) -> Result<JsValue, JsValue> {
+    let document = value_of(document, "document")?;
+    let template = template_of(&template)?;
+    let items = value_of(items, "items")?;
+    edited(run(api::channels_set_many(
+        &document,
+        template.as_deref(),
+        list,
+        &items,
     ))?)
 }
 

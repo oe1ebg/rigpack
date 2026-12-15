@@ -1,0 +1,19 @@
+{
+ "base": "files/notes_basic.tcn",
+ "call": {
+  "fn": "channels_move",
+  "list": "tc.channels",
+  "slot": 3,
+  "to": 12
+ },
+ "covers": [
+  "move"
+ ],
+ "description": "Moving slot 3 to the free slot 12 carries its note.",
+ "name": "note_move",
+ "outcome": {
+  "file": "note_move.tcn",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}

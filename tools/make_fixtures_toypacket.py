@@ -665,15 +665,19 @@ def api_edit_cases(images):
     out = {}
     base = images['image_d_lists']
 
-    def case(name, text, covers, call, result, findings=None, base_name='image_d_lists', effects=None):
+    def case(name, text, covers, call, result, findings=None, base_name='image_d_lists', effects=None, error=None):
+        # the cases of the edit API additions (schema 1.1.0, ADR 0043) declare the minor that introduced their words
+        version = '1.1.0' if call['fn'] in ('channels_add', 'channels_duplicate', 'channels_move',
+                                            'channels_set_many') else SCHEMA_VERSION
         d = {'name': name, 'description': text, 'base': 'files/%s.tpimg' % base_name, 'call': call,
-             'covers': covers, 'schema_version': SCHEMA_VERSION}
-        if findings is None:
+             'covers': covers, 'schema_version': version}
+        if error is not None:
+            d['outcome'] = {'kind': 'error', 'error': error}
+        elif findings is None:
             out['toypacket/api_edits/%s.tpimg' % name] = image_bytes(result)
             d['outcome'] = {'kind': 'bytes', 'file': '%s.tpimg' % name}
             if effects is not None:
                 d['outcome']['effects'] = effects
-                d['schema_version'] = '1.0.0'
         else:
             d['outcome'] = {'kind': 'refused', 'findings': findings}
         out['toypacket/api_edits/%s.json' % name] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
@@ -745,6 +749,78 @@ def api_edit_cases(images):
     # a change to AM sets the power to 1 and resets the dwell to 0; the volume is locked unless the language is en, and
     # a change of the language to en sets the volume to 8
     chan_at = table_at(base, 'channels')
+    # the edit API additions (ADR 0043 decision 5)
+    def chan_edit(f, *a):
+        im = clone(base)
+        chans = tables_of(im)['channels'][1]
+        f(im, chans, *a)
+        return im
+
+    def add_at(at, c):
+        im = clone(base)
+        chans = tables_of(im)['channels'][1]
+        chans.insert(at, c)
+        py_channel_event(im, ('add', at), chans)
+        return py_derive(im)
+
+    def move_to(f, t):
+        im = clone(base)
+        chans = tables_of(im)['channels'][1]
+        chans.insert(t, chans.pop(f))
+        py_channel_event(im, ('move', f, t), chans)
+        return py_derive(im)
+
+    nv = {'freq_khz': 433125, 'name': 'New', 'mode': 'NFM', 'power': 2, 'dwell_ms': 400}
+    newc = chan(433125, 'New', 1, 2, 40)
+    case('add_middle', 'A channel added at position 2 renumbers the references to the later channels.', ['add'],
+         {'fn': 'channels_add', 'list': 'tp.channels', 'values': nv, 'at': 2}, add_at(2, newc))
+    case('add_end', 'A channel added without a place goes to the end of the table.', ['add'],
+         {'fn': 'channels_add', 'list': 'tp.channels', 'values': nv}, add_at(6, newc))
+    case('add_out_of_range', 'Position 9 is past the end of the channel table: a request error.',
+         ['add', 'out-of-range'], {'fn': 'channels_add', 'list': 'tp.channels', 'values': nv, 'at': 9}, None,
+         error='request')
+    for name, at, ident, text in (('add_id_sorted', None, 1, 'A list added without an id gets the smallest unused id '
+                                   'and sorts to the front.'),
+                                  ('add_id_at', 4, 4, 'A list added with `at` 4 has the id 4 and sorts to the front.')):
+        im = clone(base)
+        tables_of(im)['lists'][1].insert(0, py_item(id=ident, name='Aaa', members=[1, 2], priority=2))
+        call = {'fn': 'channels_add', 'list': 'tp.lists', 'values': {'name': 'Aaa', 'members': [1, 2], 'priority': 2}}
+        if at is not None:
+            call['at'] = at
+        case(name, text, ['add', 'sort'], call, py_derive(im))
+    case('add_dangling', 'A new list whose members name channel 9, which does not exist, is refused.',
+         ['add', 'dangling-reference'],
+         {'fn': 'channels_add', 'list': 'tp.lists', 'values': {'name': 'Aaa', 'members': [1, 9], 'priority': 2}}, None,
+         findings=[{'code': 'dangling-reference', 'severity': 'error', 'offset': table_at(base, 'lists') + 21 * 3 + 10,
+                    'region': 'tp_image.lists'}])
+    copy1 = dict(tables_of(base)['channels'][1][1])
+    case('duplicate_middle', 'A copy of channel 1 goes to position 2; the references to the later channels are '
+         'renumbered.', ['duplicate'], {'fn': 'channels_duplicate', 'list': 'tp.channels', 'slot': 1, 'at': 2},
+         add_at(2, copy1))
+    case('duplicate_end', 'A copy of channel 1 without a place goes to the end.', ['duplicate'],
+         {'fn': 'channels_duplicate', 'list': 'tp.channels', 'slot': 1}, add_at(6, copy1))
+    case('move_forward', 'Moving channel 1 to position 4: the references that follow are renumbered, the fixed slots '
+         'stay.', ['move'], {'fn': 'channels_move', 'list': 'tp.channels', 'slot': 1, 'to': 4}, move_to(1, 4))
+    case('move_back', 'Moving channel 4 to position 1.', ['move'],
+         {'fn': 'channels_move', 'list': 'tp.channels', 'slot': 4, 'to': 1}, move_to(4, 1))
+    case('move_out_of_range', 'Position 6 is past the last channel: a request error.', ['move', 'out-of-range'],
+         {'fn': 'channels_move', 'list': 'tp.channels', 'slot': 1, 'to': 6}, None, error='request')
+    im = clone(base)
+    chans = tables_of(im)['channels'][1]
+    chans[0] = dict(chans[0], mode=2, power=1, dwell=0)
+    chans[1] = dict(chans[1], name='Rel2')
+    case('set_many_effects', 'Channel 0 changes to AM (its power is set and its dwell reset) and channel 1 is '
+         'renamed in one step.', ['set-many', 'dependency-effects'],
+         {'fn': 'channels_set_many', 'list': 'tp.channels',
+          'items': [{'slot': 0, 'values': {'mode': 'AM'}}, {'slot': 1, 'values': {'name': 'Rel2'}}]}, py_derive(im),
+         effects=[{'target': 'power', 'action': 'set', 'old': 2, 'new': 1, 'cause': 'mode'},
+                  {'target': 'dwell_ms', 'action': 'reset', 'old': 300, 'new': 0, 'cause': 'mode'}])
+    case('set_many_atomic', 'The first item is valid, the second changes the locked dwell of channel 2: the whole '
+         'call is refused and nothing changes.', ['set-many', 'atomic', 'dependency-refused'],
+         {'fn': 'channels_set_many', 'list': 'tp.channels',
+          'items': [{'slot': 1, 'values': {'name': 'Rel2'}}, {'slot': 2, 'values': {'dwell_ms': 100}}]}, None,
+         findings=[{'code': 'field-not-editable', 'severity': 'error', 'offset': chan_at + 16 * 2 + 14,
+                    'region': 'tp_image.channels'}])
     case('dep_refused', 'The dwell of channel 2 (mode AM) is locked: the change is refused.',
          ['set-in-place', 'dependency-refused'],
          {'fn': 'channels_set', 'list': 'tp.channels', 'slot': 2, 'values': {'dwell_ms': 100}}, None,

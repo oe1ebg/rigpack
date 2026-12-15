@@ -1,0 +1,18 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_duplicate",
+  "list": "tp.channels",
+  "slot": 1
+ },
+ "covers": [
+  "duplicate"
+ ],
+ "description": "A copy of channel 1 without a place goes to the end.",
+ "name": "duplicate_end",
+ "outcome": {
+  "file": "duplicate_end.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}

@@ -1,5 +1,5 @@
 {
- "schema_version": "1.0.0",
+ "schema_version": "1.1.0",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -1484,6 +1484,9 @@
   },
   {
    "key": "tc.settings.squelch",
+   "label": "Squelch level",
+   "group": "Receive",
+   "order": 1,
    "record": "tc.settings",
    "offset": 2,
    "size": 1,
@@ -1502,6 +1505,12 @@
   },
   {
    "key": "tc.settings.step",
+   "group": "Receive",
+   "display_unit": "kHz",
+   "display_format": {
+    "divisor": 1000,
+    "decimals": 3
+   },
    "record": "tc.settings",
    "offset": 3,
    "size": 1,
@@ -1579,6 +1588,14 @@
   },
   {
    "key": "tc.channel_a.rx",
+   "label": "Receive frequency",
+   "display_unit": "MHz",
+   "display_format": {
+    "divisor": 1000000,
+    "decimals": 4
+   },
+   "group": "Radio",
+   "order": 1,
    "record": "tc.channel_a",
    "offset": 0,
    "size": 4,
@@ -1595,6 +1612,13 @@
   },
   {
    "key": "tc.channel_a.offset",
+   "label": "Repeater offset",
+   "display_unit": "MHz",
+   "display_format": {
+    "divisor": 1000,
+    "decimals": 3
+   },
+   "order": 2,
    "record": "tc.channel_a",
    "offset": 4,
    "size": 2,

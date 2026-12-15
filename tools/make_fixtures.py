@@ -2269,10 +2269,15 @@ def api_edit_cases(images):
     out = {}
     base = images['image_a_basic']
 
-    def case(name, text, covers, call, result, base_name='image_a_basic', findings=None):
+    def case(name, text, covers, call, result, base_name='image_a_basic', findings=None, error=None):
+        # the cases of the edit API additions (schema 1.1.0, ADR 0043) declare the minor that introduced their words
+        version = '1.1.0' if call['fn'] in ('channels_add', 'channels_duplicate', 'channels_move',
+                                            'channels_set_many') else SCHEMA_VERSION
         d = {'name': name, 'description': text, 'base': 'files/%s.tcimg' % base_name, 'call': call,
-             'covers': covers, 'schema_version': SCHEMA_VERSION}
-        if findings is None:
+             'covers': covers, 'schema_version': version}
+        if error is not None:
+            d['outcome'] = {'kind': 'error', 'error': error}
+        elif findings is None:
             out['toyclone/api_edits/%s.tcimg' % name] = image_bytes(result)
             d['outcome'] = {'kind': 'bytes', 'file': '%s.tcimg' % name}
         else:
@@ -2308,13 +2313,42 @@ def api_edit_cases(images):
          {'fn': 'channels_set', 'list': 'tc.channels', 'slot': SLOTS,
           'values': {'name': 'Added 3', 'rx_hz': 145700000}}, None, base_name='image_a_full',
          findings=[{'code': 'table-full', 'severity': 'error', 'offset': OFF_CH, 'region': 'tc_image.channels'}])
+    # the edit API additions (ADR 0043 decision 5): add, duplicate, move and a bulk set
+    new_values = {'name': 'Added 2', 'rx_hz': 145700000, 'high_power': True}
+    im, _ = py_add(base, added)
+    case('add_lowest', 'An entry added without a place takes the lowest free slot (6), made from the values and the '
+         'defaults.', ['add'], {'fn': 'channels_add', 'list': 'tc.channels', 'values': new_values}, im)
+    im, _ = py_add(base, added, at=12)
+    case('add_at', 'An entry added at the free slot 12 sets its used bit.', ['add'],
+         {'fn': 'channels_add', 'list': 'tc.channels', 'values': new_values, 'at': 12}, im)
+    case('add_full', 'A table whose 100 slots are all used has no free slot for an added entry.',
+         ['add', 'table-full'], {'fn': 'channels_add', 'list': 'tc.channels', 'values': new_values}, None,
+         base_name='image_a_full',
+         findings=[{'code': 'table-full', 'severity': 'error', 'offset': OFF_CH, 'region': 'tc_image.channels'}])
+    case('add_used_slot', 'A place that is in use is a request error.', ['add', 'out-of-range'],
+         {'fn': 'channels_add', 'list': 'tc.channels', 'values': new_values, 'at': 1}, None, error='request')
+    im, _ = py_add(base, base['channels'][1])
+    case('duplicate_lowest', 'A copy of slot 1 goes to the lowest free slot (6); the references keep naming slot 1.',
+         ['duplicate'], {'fn': 'channels_duplicate', 'list': 'tc.channels', 'slot': 1}, im)
+    case('move_follow', 'Moving slot 1 to the free slot 12 carries its scan list entry; the references that follow '
+         'name the new slot.', ['move'], {'fn': 'channels_move', 'list': 'tc.channels', 'slot': 1, 'to': 12},
+         py_move(base, 1, 12))
+    case('move_used_slot', 'Moving an entry to a slot that is in use is a request error.', ['move', 'out-of-range'],
+         {'fn': 'channels_move', 'list': 'tc.channels', 'slot': 1, 'to': 3}, None, error='request')
+    im = dict(base, channels=dict(base['channels']))
+    im['channels'][1] = dict(base['channels'][1], name='Relay 8')
+    im['channels'][3] = dict(base['channels'][3], tone_mode=TONE_MODES.index('off'))
+    case('set_many_two', 'Two live slots change in one step.', ['set-many'],
+         {'fn': 'channels_set_many', 'list': 'tc.channels',
+          'items': [{'slot': 1, 'values': {'name': 'Relay 8'}}, {'slot': 3, 'values': {'tone_mode': 'off'}}]}, im)
     # file-only notes (F31): a note set that grows the file, a note clear that shrinks it, a note changed in place
-    def notes_case(name, text, call, notes):
-        data = notes_bytes(images['image_a_basic'], notes)
+    def notes_case(name, text, call, notes, im=None, covers=None):
+        data = notes_bytes(im or images['image_a_basic'], notes)
         out['toyclone/api_edits/%s.tcn' % name] = data
         d = {'name': name, 'description': text, 'base': 'files/notes_basic.tcn', 'call': call,
-             'covers': ['note-set' if name != 'note_clear' else 'note-clear'],
-             'outcome': {'kind': 'bytes', 'file': '%s.tcn' % name}, 'schema_version': SCHEMA_VERSION}
+             'covers': covers or ['note-set' if name != 'note_clear' else 'note-clear'],
+             'outcome': {'kind': 'bytes', 'file': '%s.tcn' % name},
+             'schema_version': '1.1.0' if covers else SCHEMA_VERSION}
         out['toyclone/api_edits/%s.json' % name] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False)
                                                      + '\n').encode('utf-8')
 
@@ -2327,6 +2361,13 @@ def api_edit_cases(images):
     notes_case('note_set_change', 'A new text for slot 1 changes the file by the difference in byte length.',
                {'fn': 'channels_set', 'list': 'tc.channels', 'slot': 1, 'values': {'note': 'Net 20:00 (Sundays)'}},
                [(3, 'Hilltop relay'), (1, 'Net 20:00 (Sundays)'), (40, 'Summit')])
+    notes_case('note_duplicate', 'A copy of slot 3 goes to slot 6 and carries its note.',
+               {'fn': 'channels_duplicate', 'list': 'tc.channels', 'slot': 3},
+               [(3, 'Hilltop relay'), (1, 'Net 20:00'), (6, 'Hilltop relay'), (40, 'Summit')],
+               im=py_add(base, base['channels'][3])[0], covers=['duplicate'])
+    notes_case('note_move', 'Moving slot 3 to the free slot 12 carries its note.',
+               {'fn': 'channels_move', 'list': 'tc.channels', 'slot': 3, 'to': 12},
+               [(1, 'Net 20:00'), (12, 'Hilltop relay'), (40, 'Summit')], im=py_move(base, 3, 12), covers=['move'])
     return out
 
 

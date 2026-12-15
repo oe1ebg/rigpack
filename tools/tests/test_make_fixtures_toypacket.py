@@ -476,7 +476,7 @@ def test_every_toypacket_api_edit_case_follows_the_schema_and_is_reproducible():
     schemas = sc.load_schemas(ROOT / 'spec' / 'schema')
     registry = sc.make_registry(schemas)
     cases = {p: json.loads(files[p]) for p in files if p.startswith('toypacket/api_edits/') and p.endswith('.json')}
-    assert len(cases) >= 13
+    assert len(cases) >= 26
     covers, calls = set(), set()
     for p, c in cases.items():
         assert list(sc.validation_errors(schemas, registry, 'api_edit_case.schema.json', c)) == [], p
@@ -484,9 +484,11 @@ def test_every_toypacket_api_edit_case_follows_the_schema_and_is_reproducible():
         calls.add(c['call']['fn'])
         if c['outcome']['kind'] == 'bytes':
             assert 'toypacket/api_edits/' + c['outcome']['file'] in files
-    assert calls == {'channels_set', 'channels_delete', 'settings_set'}
+    assert calls == {'channels_set', 'channels_delete', 'settings_set', 'channels_add', 'channels_duplicate',
+                     'channels_move', 'channels_set_many'}
     assert {'set-in-place', 'set-create', 'delete', 'setting-enum', 'setting-range', 'dangling-reference',
-            'derived-class_bitmap', 'position', 'id'} <= covers
+            'derived-class_bitmap', 'position', 'id', 'add', 'duplicate', 'move', 'set-many', 'out-of-range',
+            'atomic'} <= covers
     base = tp.edit_images()['image_d_lists']
     again = tp.api_edit_cases({'image_d_lists': base})
     assert again == {p: files[p] for p in again}

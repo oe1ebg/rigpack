@@ -1,0 +1,22 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "call": {
+  "fn": "channels_add",
+  "list": "tc.channels",
+  "values": {
+   "high_power": true,
+   "name": "Added 2",
+   "rx_hz": 145700000
+  }
+ },
+ "covers": [
+  "add"
+ ],
+ "description": "An entry added without a place takes the lowest free slot (6), made from the values and the defaults.",
+ "name": "add_lowest",
+ "outcome": {
+  "file": "add_lowest.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}

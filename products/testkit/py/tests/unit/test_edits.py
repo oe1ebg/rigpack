@@ -1,4 +1,4 @@
-"""The six edit functions (ADR 0030, 0031) over inputs made in memory: results, refusals, errors."""
+"""The ten edit functions (ADR 0030, 0031, 0043) over inputs made in memory: results, refusals, errors."""
 import copy
 
 import pytest
@@ -136,3 +136,57 @@ def test_an_applied_edit_reports_its_side_effects_and_settings_get_reports_the_l
     after = rk.settings_get(again["document"], "timeout_s", template=data)["settings"][0]
     assert after["editable"] is True and after["blocked_by"] is None
     assert rk.channels_get(lossless("toyclone")[1], "tc.channels", template=data)["locked"] == []
+
+
+# ---- add, duplicate, move and set-many (ADR 0043 decision 5) ----
+
+def test_add_duplicate_move_and_set_many_have_the_dictionary_shapes_and_return_bytes():
+    data, doc = lossless("toyclone")
+    before = copy.deepcopy(doc)
+    r = rk.channels_add(doc, "tc.channels", {"name": "Relay 9", "rx_hz": 145700000}, template=data)
+    assert set(r) == shape("channels_add") | {"data"} and r["applied"] is True and isinstance(r["data"], bytes)
+    assert r["slot"] == 6 and "name" in r["changed"]
+    at = rk.channels_add(doc, "tc.channels", {"name": "Relay 9", "rx_hz": 145700000}, at=12, template=data)
+    assert at["slot"] == 12
+    d = rk.channels_duplicate(doc, "tc.channels", 1, template=data)
+    assert set(d) == shape("channels_duplicate") | {"data"} and d["from"] == 1 and d["slot"] == 6
+    m = rk.channels_move(doc, "tc.channels", 1, 12, template=data)
+    assert set(m) == shape("channels_move") | {"data"} and (m["from"], m["to"]) == (1, 12)
+    items = [{"slot": 1, "values": {"name": "A"}}, {"slot": 3, "values": {"name": "B"}}]
+    many = rk.channels_set_many(doc, "tc.channels", items, template=data)
+    assert set(many) == shape("channels_set_many") | {"data"} and [e["slot"] for e in many["entries"]] == [1, 3]
+    assert doc == before, "the input document is not changed"
+
+
+def test_the_new_functions_validate_their_arguments():
+    data, doc = lossless("toyclone")
+    for call in (
+        lambda: rk.channels_add(doc, "nope", {}, template=data),
+        lambda: rk.channels_add(doc, "tc.channels", {"name": "A", "rx_hz": 1}, at=1, template=data),
+        lambda: rk.channels_add(doc, "tc.channels", {"name": "A", "rx_hz": 1}, at=500, template=data),
+        lambda: rk.channels_duplicate(doc, "tc.channels", 7, template=data),
+        lambda: rk.channels_move(doc, "tc.channels", 1, 3, template=data),
+        lambda: rk.channels_set_many(doc, "tc.channels", [], template=data),
+        lambda: rk.channels_set_many(doc, "tc.channels", [{"slot": 1, "values": {"name": "A"}}] * 2, template=data),
+        lambda: rk.channels_set_many(doc, "tc.channels", "x", template=data),
+    ):
+        with pytest.raises(rk.RequestError):
+            call()
+    for call in (
+        lambda: rk.channels_add(doc, "tc.channels", {}, at="x", template=data),
+        lambda: rk.channels_duplicate(doc, "tc.channels", "1", template=data),
+        lambda: rk.channels_move(doc, "tc.channels", 1, "3", template=data),
+    ):
+        with pytest.raises(TypeError):
+            call()
+
+
+def test_the_presentation_data_is_in_the_columns_and_settings_only_when_declared():
+    data, doc = lossless("toyclone")
+    cols = {c["key"]: c for c in rk.channels_get(doc, "tc.channels", template=data)["columns"]}
+    assert cols["rx_hz"]["display_unit"] == "MHz" and cols["rx_hz"]["display_format"] == {
+        "divisor": 1000000, "decimals": 4}
+    assert not {"label", "display_unit", "display_format", "group", "order"} & set(cols["tone"])
+    settings = {s["key"]: s for s in rk.settings_get(doc, template=data)["settings"]}
+    assert settings["squelch"]["group"] == settings["step_hz"]["group"]
+    assert "label" not in settings["lock_code"]

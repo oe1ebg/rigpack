@@ -1,0 +1,31 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "call": {
+  "fn": "channels_set_many",
+  "items": [
+   {
+    "slot": 1,
+    "values": {
+     "name": "Relay 8"
+    }
+   },
+   {
+    "slot": 3,
+    "values": {
+     "tone_mode": "off"
+    }
+   }
+  ],
+  "list": "tc.channels"
+ },
+ "covers": [
+  "set-many"
+ ],
+ "description": "Two live slots change in one step.",
+ "name": "set_many_two",
+ "outcome": {
+  "file": "set_many_two.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}

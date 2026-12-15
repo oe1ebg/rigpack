@@ -1,0 +1,40 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set_many",
+  "items": [
+   {
+    "slot": 1,
+    "values": {
+     "name": "Rel2"
+    }
+   },
+   {
+    "slot": 2,
+    "values": {
+     "dwell_ms": 100
+    }
+   }
+  ],
+  "list": "tp.channels"
+ },
+ "covers": [
+  "set-many",
+  "atomic",
+  "dependency-refused"
+ ],
+ "description": "The first item is valid, the second changes the locked dwell of channel 2: the whole call is refused and nothing changes.",
+ "name": "set_many_atomic",
+ "outcome": {
+  "findings": [
+   {
+    "code": "field-not-editable",
+    "offset": 118,
+    "region": "tp_image.channels",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.1.0"
+}

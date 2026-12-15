@@ -473,6 +473,62 @@ fn channels_set_changes_creates_and_refuses() {
 }
 
 #[test]
+fn channels_add_duplicate_move_and_set_many_go_through_the_edit_api() {
+    let (bytes, doc) = clone_doc();
+    let before = doc.clone();
+    let add = channels_add(
+        &doc,
+        Some(&bytes),
+        "tc.channels",
+        &json!({"name": "New", "rx_hz": 145000000}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(add.facts["applied"], true);
+    assert_eq!(add.facts["slot"], 6);
+    let at = channels_add(
+        &doc,
+        Some(&bytes),
+        "tc.channels",
+        &json!({"name": "New", "rx_hz": 145000000}),
+        Some(12),
+    )
+    .unwrap();
+    assert_eq!(at.facts["slot"], 12);
+    let copy = channels_duplicate(&doc, Some(&bytes), "tc.channels", 1, None).unwrap();
+    assert_eq!(
+        (copy.facts["from"].clone(), copy.facts["slot"].clone()),
+        (json!(1), json!(6))
+    );
+    let moved = channels_move(&doc, Some(&bytes), "tc.channels", 1, 12).unwrap();
+    assert_eq!(moved.facts["to"], 12);
+    assert!(moved.data.is_some());
+    let items = json!([{"slot": 1, "values": {"name": "A"}}, {"slot": 3, "values": {"name": "B"}}]);
+    let many = channels_set_many(&doc, Some(&bytes), "tc.channels", &items).unwrap();
+    assert_eq!(many.facts["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(doc, before, "the input is not changed");
+    // request errors
+    assert_eq!(
+        channels_move(&doc, Some(&bytes), "tc.channels", 1, 3)
+            .unwrap_err()
+            .kind,
+        "request"
+    );
+    assert_eq!(
+        channels_set_many(&doc, Some(&bytes), "tc.channels", &json!("x"))
+            .unwrap_err()
+            .kind,
+        "request"
+    );
+    assert_eq!(
+        channels_set_many(&doc, Some(&bytes), "tc.channels", &json!([]))
+            .unwrap_err()
+            .kind,
+        "request"
+    );
+}
+
+#[test]
 fn channels_delete_removes_and_refuses_by_the_rules() {
     let (bytes, doc) = clone_doc();
     let r = channels_delete(&doc, Some(&bytes), "tc.channels", &[1, 3]).unwrap();

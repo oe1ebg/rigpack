@@ -1,0 +1,27 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "at": 4,
+  "fn": "channels_add",
+  "list": "tp.lists",
+  "values": {
+   "members": [
+    1,
+    2
+   ],
+   "name": "Aaa",
+   "priority": 2
+  }
+ },
+ "covers": [
+  "add",
+  "sort"
+ ],
+ "description": "A list added with `at` 4 has the id 4 and sorts to the front.",
+ "name": "add_id_at",
+ "outcome": {
+  "file": "add_id_at.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}

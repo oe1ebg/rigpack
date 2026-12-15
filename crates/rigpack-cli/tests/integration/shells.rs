@@ -191,6 +191,54 @@ fn edit_argv(call: &Value, input: &str, template: Option<&str>, out: Option<&str
                 push(&["--slot", &slot]);
             }
         }
+        "channels_add" => {
+            push(&[
+                "channels",
+                "add",
+                input,
+                "--list",
+                call["list"].as_str().unwrap(),
+                "--values",
+                &call["values"].to_string(),
+            ]);
+            if let Some(at) = call.get("at") {
+                push(&["--at", &at.to_string()]);
+            }
+        }
+        "channels_duplicate" => {
+            push(&[
+                "channels",
+                "duplicate",
+                input,
+                "--list",
+                call["list"].as_str().unwrap(),
+                "--slot",
+                &call["slot"].to_string(),
+            ]);
+            if let Some(at) = call.get("at") {
+                push(&["--at", &at.to_string()]);
+            }
+        }
+        "channels_move" => push(&[
+            "channels",
+            "move",
+            input,
+            "--list",
+            call["list"].as_str().unwrap(),
+            "--slot",
+            &call["slot"].to_string(),
+            "--to",
+            &call["to"].to_string(),
+        ]),
+        "channels_set_many" => push(&[
+            "channels",
+            "set-many",
+            input,
+            "--list",
+            call["list"].as_str().unwrap(),
+            "--items",
+            &call["items"].to_string(),
+        ]),
         "settings_set" => {
             push(&[
                 "settings",
@@ -212,6 +260,21 @@ fn edit_argv(call: &Value, input: &str, template: Option<&str>, out: Option<&str
     w
 }
 
+/// The side effects a result reports: its `effects`, or (set-many) those of its entries in order.
+pub(crate) fn effects_of(result: &Value) -> Value {
+    match result.get("effects") {
+        Some(e) => e.clone(),
+        None => Value::Array(
+            result["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|e| e["effects"].as_array().cloned().unwrap_or_default())
+                .collect(),
+        ),
+    }
+}
+
 fn go(words: &[String]) -> Out {
     let refs: Vec<&str> = words.iter().map(String::as_str).collect();
     cli(&refs)
@@ -230,6 +293,17 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
             let out = d.path("out.json");
             let words = edit_argv(&case["call"], &s(&base), None, Some(&out));
             let o = go(&words);
+            if case["outcome"]["kind"] == "error" {
+                // a request error is a usage-class error that names its kind and writes nothing
+                assert_eq!(o.code, 2, "{pack} {name}: {}", o.err);
+                assert!(
+                    o.err.contains(case["outcome"]["error"].as_str().unwrap()),
+                    "{pack} {name}: {}",
+                    o.err
+                );
+                assert!(!d.has("out.json"), "{pack} {name}");
+                continue;
+            }
             if case["outcome"]["kind"] == "refused" {
                 assert_eq!(o.code, 4, "{pack} {name}: {}", o.err);
                 assert!(!d.has("out.json"), "{pack} {name}");
@@ -275,13 +349,13 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
             with_json.extend(words);
             let j = value(&go(&with_json));
             let def = match case["call"]["fn"].as_str().unwrap() {
-                "channels_set" => "channels_set",
-                "channels_delete" => "channels_delete",
+                f @ ("channels_set" | "channels_delete" | "channels_add" | "channels_duplicate"
+                | "channels_move" | "channels_set_many") => f,
                 _ => "settings_set",
             };
             assert_result(CLI_SCHEMA, Some(def), &j, &format!("{pack} {name}"));
             if let Some(effects) = case["outcome"].get("effects") {
-                assert_eq!(&j["effects"], effects, "{pack} {name}: the side effects");
+                assert_eq!(&effects_of(&j), effects, "{pack} {name}: the side effects");
             }
             assert_eq!(
                 j["document"],
@@ -289,7 +363,7 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
             );
         }
     }
-    assert_eq!(n, 23, "every case ran");
+    assert_eq!(n, 46, "every case ran");
 }
 
 #[test]
@@ -341,7 +415,7 @@ fn no_edit_changes_its_input_or_its_template() {
             let from_doc = go(&edit_argv(&case["call"], &doc, Some(&input), None));
             assert_eq!(from_file.out, from_doc.out, "{pack} {kind}");
         }
-        assert_eq!(kinds.len(), 3, "{pack}: every kind of edit");
+        assert_eq!(kinds.len(), 7, "{pack}: every kind of edit");
     }
 }
 
@@ -456,6 +530,8 @@ pub(crate) struct DocCase {
     /// The side effects the case expects (the corpus `effects`), and the codes of its refusal findings.
     pub effects: Option<Value>,
     pub codes: Vec<String>,
+    /// The error kind that the case ends with (a request error: the tool fails and the CLI has no JSON result).
+    pub error: Option<String>,
 }
 
 pub(crate) fn doc_cases() -> Vec<DocCase> {
@@ -480,6 +556,34 @@ pub(crate) fn doc_cases() -> Vec<DocCase> {
                     }
                     "doc_channels_delete"
                 }
+                "channels_add" => {
+                    for k in ["list", "values", "at"] {
+                        if let Some(v) = call.get(k) {
+                            args.insert(k.into(), v.clone());
+                        }
+                    }
+                    "doc_channels_add"
+                }
+                "channels_duplicate" => {
+                    for k in ["list", "slot", "at"] {
+                        if let Some(v) = call.get(k) {
+                            args.insert(k.into(), v.clone());
+                        }
+                    }
+                    "doc_channels_duplicate"
+                }
+                "channels_move" => {
+                    for k in ["list", "slot", "to"] {
+                        args.insert(k.into(), call[k].clone());
+                    }
+                    "doc_channels_move"
+                }
+                "channels_set_many" => {
+                    for k in ["list", "items"] {
+                        args.insert(k.into(), call[k].clone());
+                    }
+                    "doc_channels_set_many"
+                }
                 _ => {
                     for k in ["setting", "value"] {
                         args.insert(k.into(), call[k].clone());
@@ -491,6 +595,8 @@ pub(crate) fn doc_cases() -> Vec<DocCase> {
             let mut with_json = vec!["--json".to_owned()];
             with_json.extend(words);
             let o = go(&with_json);
+            let error = (case["outcome"]["kind"] == "error")
+                .then(|| case["outcome"]["error"].as_str().unwrap().to_owned());
             let expected_bytes = (case["outcome"]["kind"] == "bytes").then(|| {
                 fs::read(
                     root(pack)
@@ -505,7 +611,11 @@ pub(crate) fn doc_cases() -> Vec<DocCase> {
                 tool,
                 args: Value::Object(args),
                 base,
-                cli: value(&o),
+                cli: if error.is_some() {
+                    Value::Null
+                } else {
+                    value(&o)
+                },
                 expected_bytes,
                 effects: case["outcome"].get("effects").cloned(),
                 codes: case["outcome"]["findings"]
@@ -514,6 +624,7 @@ pub(crate) fn doc_cases() -> Vec<DocCase> {
                     .flatten()
                     .map(|f| f["code"].as_str().unwrap().to_owned())
                     .collect(),
+                error,
             });
         }
     }
