@@ -410,6 +410,41 @@ describe('one run at a time (REQ-6)', () => {
     expect(r.controller.locked).toBe(false);
   });
 
+  it('publishes the lock in the state while a folder chooser is open, and takes it back after', async () => {
+    let release: (v: unknown) => void = () => undefined;
+    const pending = new Promise((resolve) => (release = resolve));
+    const r = rig({ requestBackup: () => pending as never });
+    expect(r.controller.state.locked).toBe(false);
+    const choosing = r.controller.chooseBackup();
+    expect(r.controller.state.locked).toBe(true);
+    expect(r.controller.locked).toBe(true);
+    release(null);
+    await choosing;
+    expect(r.controller.state.locked).toBe(false);
+  });
+
+  it('publishes the lock in the state during a live run', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const r = rig({ answer: async (o) => { if (o['live'] === true) await gate; return o['live'] === true ? WRITTEN : PLAN; } });
+    await r.controller.dryRun();
+    const first = r.controller.live(confirmed);
+    expect(r.controller.state.locked).toBe(true);
+    release();
+    await first;
+    expect(r.controller.state.locked).toBe(false);
+  });
+
+  it('records in the state that the plan was made with a secret, and clears it with the plan', async () => {
+    const r = rig();
+    await r.controller.dryRun();
+    expect(r.controller.state.hadSecret).toBe(false);
+    await r.controller.dryRun(SECRET);
+    expect(r.controller.state.hadSecret).toBe(true);
+    r.controller.reset();
+    expect(r.controller.state.hadSecret).toBe(false);
+  });
+
   it('is locked while another run of the shell holds the radio', async () => {
     let held = true;
     const r = rig({ blocked: () => held });

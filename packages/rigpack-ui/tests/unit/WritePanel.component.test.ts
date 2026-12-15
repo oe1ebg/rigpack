@@ -192,6 +192,29 @@ describe('WritePanel', () => {
     expect(dry().disabled).toBe(true);
   });
 
+  it('locks the controls while the folder chooser is open', async () => {
+    let release: (v: unknown) => void = () => undefined;
+    const pending = new Promise((resolve) => (release = resolve));
+    mount({ requestBackup: () => pending });
+    await fireEvent.click(screen.getByRole('button', { name: /Choose the backup folder/ }));
+    await waitFor(() => expect(dry().disabled).toBe(true));
+    expect((screen.getByLabelText('Radio') as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /Choose the backup folder/ }) as HTMLButtonElement).disabled).toBe(true);
+    release(null);
+    await waitFor(() => expect(dry().disabled).toBe(false));
+  });
+
+  it('asks for the secret again only when the plan was made with one', async () => {
+    mount();
+    await planned();
+    expect(document.querySelector('[data-field="secret-again"]')).toBeNull();
+    cleanup();
+    mount();
+    await fireEvent.input(screen.getByLabelText('Secret of this run'), { target: { value: 'made-up-secret' } });
+    await planned();
+    expect(document.querySelector('[data-field="secret-again"]')).not.toBeNull();
+  });
+
   it('shows the progress reports in order', async () => {
     mount({ answer: async (o) => {
       if (o['live'] !== true) return PLAN;
