@@ -42,6 +42,7 @@ fn run<P: DriverPack + 'static>(bench: &Bench, name: &str) -> Result<Report, Dri
         clone: false,
         allow_secret_change: false,
         operator_values: Default::default(),
+        expected_plan: None,
     };
     let mut opener = bench.clone();
     let r = Driver::<P>::new(options).write(edited(), &mut opener, &mut bench.clock());

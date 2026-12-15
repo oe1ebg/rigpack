@@ -343,6 +343,7 @@ fn every_step_refuses_an_answer_of_another_step() {
         clone: false,
         allow_secret_change: false,
         operator_values: Default::default(),
+        expected_plan: None,
     };
     let cases: Vec<(&str, DriverError)> = vec![
         (

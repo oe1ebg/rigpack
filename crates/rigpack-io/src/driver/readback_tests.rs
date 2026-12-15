@@ -218,6 +218,7 @@ fn options(dir: &Path, live: bool) -> DriverOptions {
         clone: false,
         allow_secret_change: false,
         operator_values: Default::default(),
+        expected_plan: None,
     }
 }
 
