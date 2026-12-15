@@ -31,8 +31,15 @@ import * as glue from '../../../../rigpack-js/wasm-pkg/rigpack_wasm.js';
 import { mount } from '../../../src/index.ts';
 import secondTheme from './second-theme.css?inline';
 import type { OpenedFile, Platform, RigpackApi, SaveRequest } from '../../../src/index.ts';
+import type { RadioLog } from './fakeRadio.ts';
 
 await initRigpack(glue);
+
+// `?radio=fake` (opt-in): the radio functions of the browser form over the test module's fake radios and an in-memory granted
+// folder. Without it the page is as before.
+const params = new URLSearchParams(window.location.search);
+const fakeRadio = params.get('radio') === 'fake' ? (await import('./fakeRadio.ts')).createFakeRadio() : null;
+const write = fakeRadio?.writeImage;
 
 const api: RigpackApi = {
   detect,
@@ -51,9 +58,10 @@ const api: RigpackApi = {
   channelsDelete,
   settingsGet,
   settingsSet,
-  radios,
-  identify,
-  read,
+  radios: fakeRadio?.radios ?? radios,
+  identify: fakeRadio?.identify ?? identify,
+  read: fakeRadio?.read ?? read,
+  ...(write ? { write } : {}),
 };
 
 const queued: OpenedFile[] = [];
@@ -67,10 +75,12 @@ const platform: Platform = {
   },
   requestTransport: async (radio, way) => {
     transports += 1;
+    if (fakeRadio) return fakeRadio.requestTransport(radio);
     // the first awaited call, so the browser's chooser opens within the user gesture
     if (way === 'bluetooth') return webBluetooth(await requestBluetoothDevice(radio.id));
     return null;
   },
+  ...(fakeRadio ? { requestBackup: () => fakeRadio.requestBackup() } : {}),
 };
 
 /** What the test sees of a recorded save: text stays text, bytes stay bytes (as a number array). */
@@ -87,6 +97,10 @@ export interface RigpackHarness {
   transportCount(): number;
   /** The file that the core builds from a base file and one channel edit: what a save of the same edit must hold. */
   buildEdit(bytes: number[], list: string, slot: number, values: Record<string, unknown>): number[];
+  /** Fake radio mode only: arm the fake radio with the recorded sessions of a scenario for the next transport request. */
+  armRadio(kind: 'stream' | 'packet', sessions: unknown[]): void;
+  /** Fake radio mode only: what the fake radio and the granted folder saw. */
+  radioLog(): RadioLog | null;
 }
 
 declare global {
@@ -106,6 +120,8 @@ window.rigpackHarness = {
       bytes: typeof s.data === 'string' ? null : Array.from(s.data),
     })),
   transportCount: () => transports,
+  armRadio: (kind, sessions) => fakeRadio?.arm(kind, sessions),
+  radioLog: () => fakeRadio?.log() ?? null,
   buildEdit: (bytes, list, slot, values) => {
     const base = Uint8Array.from(bytes);
     const doc = exportDocument(base, { lossless: true });
@@ -116,8 +132,7 @@ window.rigpackHarness = {
 
 const target = document.getElementById('app');
 if (!target) throw new Error('the harness page has no #app element');
-// URL parameters: shell=advanced, theme=second, scheme=dark|light, density=compact. Without them the page is as before.
-const params = new URLSearchParams(window.location.search);
+// URL parameters: shell=advanced, theme=second, scheme=dark|light, density=compact, radio=fake. Without them the page is as before.
 const root = document.documentElement;
 const scheme = params.get('scheme') === 'dark' ? 'dark' : params.get('scheme') === 'light' ? 'light' : undefined;
 const density = params.get('density') === 'compact' ? 'compact' : undefined;

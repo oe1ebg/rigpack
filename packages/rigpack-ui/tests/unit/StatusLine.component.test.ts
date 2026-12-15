@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import StatusLine from '../../src/shells/StatusLine.svelte';
 import { createSession } from '../../src/logic/session.js';
 import type { SessionState } from '../../src/logic/session.js';
-import { NO_RADIO, radioStatus } from '../../src/state/ui.js';
+import { NO_RADIO, radioStatus, writeStatus } from '../../src/state/ui.js';
 import { fakeApi, file } from './support.js';
 
 afterEach(cleanup);
@@ -41,5 +41,15 @@ describe('StatusLine', () => {
     expect(item('Check').textContent).toContain('No findings');
     expect(item('Radio').textContent).toContain('Read failed');
     expect(item('File').textContent).toContain('a.bin');
+  });
+
+  it('shows a write item only while a write run has a phase, with text of its own', () => {
+    const st = createSession(fakeApi()).state;
+    const { container, rerender } = render(StatusLine, { props: { st, radio: radioStatus('done'), write: writeStatus('idle') } });
+    expect(container.querySelector('[data-item="write"]')).toBeNull();
+    return rerender({ st, radio: radioStatus('done'), write: writeStatus('running') }).then(() => {
+      expect(container.querySelector('[data-item="write"]')?.textContent).toContain('Writing');
+      expect(container.querySelector('[data-item="radio"]')?.textContent).toContain('Read done');
+    });
   });
 });

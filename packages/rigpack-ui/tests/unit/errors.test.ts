@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attempt, attemptAsync, describeError, isRigpackError } from '../../src/logic/errors.js';
+import { attempt, attemptAsync, describeError, driverCode, isRigpackError } from '../../src/logic/errors.js';
 
 class FakeRigpackError extends Error {
   override name = 'RigpackError';
@@ -47,5 +47,16 @@ describe('errors', () => {
         throw new Error('late plain');
       }),
     ).toEqual({ ok: false, error: 'late plain' });
+  });
+});
+
+describe('driverCode', () => {
+  it('is the code of a driver error, and nothing for any other throw', () => {
+    const e = Object.assign(new Error('made-up'), { name: 'RigpackError', kind: 'driver', code: 'made-up-code' });
+    expect(driverCode(e)).toBe('made-up-code');
+    expect(driverCode(Object.assign(new Error('made-up'), { name: 'RigpackError', code: '' }))).toBeUndefined();
+    expect(driverCode(Object.assign(new Error('made-up'), { name: 'RigpackError' }))).toBeUndefined();
+    expect(driverCode(new Error('made-up'))).toBeUndefined();
+    expect(driverCode('made-up')).toBeUndefined();
   });
 });

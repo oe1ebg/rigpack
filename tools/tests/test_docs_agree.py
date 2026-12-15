@@ -953,3 +953,26 @@ def test_the_expected_plan_option_is_named_the_same_in_every_text():
     for word in ('plan-differs', 'plan_digest', 'image_sha256', 'backup folder', 'per-run secret'):
         assert word in safety
     assert 'plan-differs' in binding and 'restore has no such option' in binding
+
+
+def test_the_ui_write_panel_is_described_the_same_in_every_text():
+    """ADR 0044 step 5: the UI is no longer read only; one write panel in the advanced shell, nothing else."""
+    safety = norm(read('docs/SAFETY.md'))
+    for word in ('The UI write workflow', 'the core stays the only authority', 'expectedPlan', 'plan-differs', 'change secret',
+                 'requestBackup', 'there is no retry control', 'only the advanced shell has the control'):
+        assert word.lower() in safety.lower(), word
+    spec = read('SPEC.md')
+    row = next(line for line in spec.splitlines() if line.startswith('| R15 |'))
+    assert 'no control changes a radio until a write-safety ADR' not in row
+    for word in ('ADR 0044', 'the simplified shell has no write control', 'restore, live get and live set stay out of the UI'):
+        assert word in row, word
+    for name in ('packages/rigpack-ui/README.md', 'packages/rigpack-ui/tests/e2e/README.md', 'docs/ARCHITECTURE.md',
+                 'docs/DEVELOPMENT.md', 'AGENTS.md'):
+        text = read(name)
+        assert 'no write, no live flag, no write plan' not in text, name
+        assert 'There is no write to a radio' not in text, name
+    for name in ('packages/rigpack-ui/README.md', 'docs/ARCHITECTURE.md', 'AGENTS.md'):
+        assert 'requestBackup' in read(name), name
+    assert 'read only, with an e2e test' not in read('AGENTS.md')
+    notes = read('SPEC.notes.md').splitlines()
+    assert notes[-1].startswith('2026-12-15 UI workstream step 5 ')

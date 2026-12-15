@@ -7,9 +7,11 @@
   import { summarize } from '../logic/findings.js';
   import type { Platform, RigpackApi } from '../logic/platform.js';
   import { createSession } from '../logic/session.js';
+import { createWriteController } from '../logic/write.js';
+import type { WriteState } from '../logic/write.js';
   import type { Session, SessionState } from '../logic/session.js';
   import { findEntries } from '../state/find.js';
-  import { createUiState } from '../state/ui.js';
+  import { createUiState, writeStatus } from '../state/ui.js';
   import type { UiState, ViewId } from '../state/ui.js';
   import BytesView from '../components/BytesView.svelte';
   import DiffView from '../components/DiffView.svelte';
@@ -18,6 +20,7 @@
   import Overview from '../components/Overview.svelte';
   import RadioPanel from '../components/RadioPanel.svelte';
   import SettingsForm from '../components/SettingsForm.svelte';
+  import WritePanel from '../components/WritePanel.svelte';
   import EntryTable from './EntryTable.svelte';
   import Inspector from './Inspector.svelte';
   import StatusLine from './StatusLine.svelte';
@@ -40,6 +43,19 @@
 
   const session: Session = untrack(() => given ?? createSession(api));
   const store = createUiState();
+  // the one write controller of the shell: it lives as long as the shell, so a run goes on when the view changes. A host without
+  // `write` in its API object has no Write section.
+  let readBusy = $state(false);
+  const writer = untrack(() => createWriteController(api, platform, session, { blocked: () => readBusy }));
+  let wst: WriteState | null = $state.raw(untrack(() => writer?.state ?? null));
+  $effect(() => {
+    if (!writer) return;
+    const stop = writer.subscribe((v) => (wst = v));
+    return () => {
+      stop();
+      writer.dispose();
+    };
+  });
   let st: SessionState = $state.raw(untrack(() => session.state));
   let ui: UiState = $state.raw(store.state);
   $effect(() => session.subscribe((v) => (st = v)));
@@ -78,6 +94,7 @@
     { id: 'diff', view: 'diff', label: 'Diff', needsFile: true },
     { id: 'export', view: 'export', label: 'Export / import', needsFile: true },
     { id: 'radio', view: 'radio', label: 'Read', needsFile: false },
+    ...(writer ? [{ id: 'write', view: 'write', label: 'Write', needsFile: true } satisfies NavItem] : []),
   ]);
   const currentId = $derived(ui.view === 'list' ? `list:${list?.list ?? ''}` : ui.view);
 
@@ -165,13 +182,22 @@
         </div>
       {/if}
       {#if ui.view === 'radio'}
-        <RadioPanel {api} {platform} {session} onopened={() => store.selectView('overview')} onstatus={(s) => store.setRadio(s)} />
+        <RadioPanel
+          {api}
+          {platform}
+          {session}
+          locked={wst?.phase === 'planning' || wst?.phase === 'running'}
+          onbusy={(b) => (readBusy = b)}
+          onopened={() => store.selectView('overview')}
+          onstatus={(s) => store.setRadio(s)}
+        />
       {:else if !st.source || !st.document}
         <section class="welcome">
           <h2>Open a codeplug file</h2>
           <p>A radio image or file of a format the product knows, or a radio document (JSON or YAML). Edits change the document, never a radio.</p>
           <button type="button" class="primary" onclick={openFile}>Open a file…</button>
         </section>
+      {:else if ui.view === 'write' && writer}<WritePanel {st} {platform} controller={writer} blocked={readBusy} />
       {:else if ui.view === 'overview'}<Overview {st} />
       {:else if ui.view === 'list'}
         {#if got && !got.ok}
@@ -199,7 +225,7 @@
     <Inspector {st} {session} {ui} {list} {result} {columns} {entries} />
   </div>
 
-  <StatusLine {st} radio={ui.radio} />
+  <StatusLine {st} radio={ui.radio} write={wst ? writeStatus(wst.phase) : undefined} />
 </div>
 
 <style>

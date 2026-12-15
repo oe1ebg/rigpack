@@ -2,17 +2,20 @@
 
 Playwright in headless Chromium (one project) over a harness page. SPEC R15, ADR 0030 step 3.
 
-- `harness/` is test code only: `index.html`, `main.ts`, `vite.config.ts`, the second theme `second-theme.css` and the comparison
+- `harness/` is test code only: `index.html`, `main.ts`, `vite.config.ts`, the second theme `second-theme.css`, `fakeRadio.ts` and the comparison
   page (`compare.html`, `compare.ts`, `Own.svelte`, `Bits.svelte`, `Melt.svelte`). The page reads the URL parameters `shell`
   (`advanced`), `theme` (`second`), `scheme` (`dark` or `light`) and `density` (`compact`); without them it mounts the existing App. The page mounts the App from `../../src` with the
   API object of rigpack-js (the workspace package built by `pnpm -r build` from the test product) and an in-memory Platform.
   `openFile` hands out the files the test queued; `saveFile` records every request; `requestTransport` counts and resolves
   nothing, except for the way `bluetooth`: then it calls `requestBluetoothDevice` and returns `webBluetooth` over the chosen
   device. The test reaches them through one hook, `window.rigpackHarness`. The page never touches a file system, a port or a
-  USB device, and never calls a write function.
+  USB device. With the opt-in URL parameter `radio=fake`, `fakeRadio.ts` takes the radio functions from the git-ignored test
+  module of rigpack-js (the fake radios), in the API form of a browser, with an in-memory granted folder as the backup
+  folder (`requestBackup`); the test arms the fake radio with the recorded sessions of a conformance scenario and reads what
+  it saw through `radioLog()`. Without the opt-in the page is as before.
 - `bluetooth.spec.ts` injects a fake `navigator.bluetooth` before the page loads, chooses the picker's Bluetooth entry and
   clicks Identify. It checks the one service filter of the request, the error that names the missing service and that
-  nothing was written. The fake is not a full device: Playwright has no Web Bluetooth device emulation and the harness has no
+  nothing was written. The fake is not a full device: Playwright has no Web Bluetooth device emulation and the default harness page has no
   fake radio, so its device offers no matching service. The identify over a fake GATT device runs in the browser tier of
   rigpack-js and in the UI's integration tier.
 - `edit-export.spec.ts` opens the basic synthetic image, checks that the Findings view comes first, edits the name of slot 1
@@ -22,6 +25,11 @@ Playwright in headless Chromium (one project) over a harness page. SPEC R15, ADR
   light scheme, the dark scheme and the second theme, a keyboard-only run, the focus and 200 percent text size checks, the URL
   parameters and the second theme. It writes one screenshot per step to the review folder `test-results/review/`, inside the
   git-ignored Playwright output folder; nothing there is committed.
+- `write.spec.ts` runs the write panel of the advanced shell in the `radio=fake` mode over the fake radio of the toyclone
+  `success` scenario: the dry run, the typed model name, the live run, the written result, the digest of the live call equal to
+  that of the dry run and the backup stored before the first write-path frame; a second case that changes the document after
+  the dry run and checks that the plan and the confirmation are gone and that the fake radio has zero opens and zero frames;
+  and a check that the page of the existing App shows no write control.
 - `compare.spec.ts` checks the comparison page: keyboard use, visible focus and accessible names for each of three candidates,
   and the second theme on each. See `docs/UI-PROTOTYPE.md`.
 - `harness/size.vite.config.ts` measures the bundle size of one candidate per run (the command is in `docs/UI-PROTOTYPE.md`).

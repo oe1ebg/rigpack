@@ -98,10 +98,23 @@ describe('sources', () => {
     expect(hits(sources, pattern)).toEqual([]);
   });
 
-  it('have no write call, no live option and no write plan', () => {
+  it('call `write` in exactly one module (the write logic), and name no live option or plan anywhere else', () => {
     const w = 'wri' + 'te';
-    const pattern = new RegExp([`\\.${w}\\(`, `api\\.${w}\\b`, `\\b${w}\\s*:`, `\\{\\s*${w}\\b`, `\\bli` + `ve\\s*[?:]`, `${w}Plan`].join('|'));
-    expect(hits(sources, pattern)).toEqual([]);
+    expect(hits(sources, new RegExp([`\\.${w}\\(`, `api\\.${w}\\b`].join('|')))).toEqual(['src/logic/write.ts']);
+    const option = new RegExp([`\\bli` + `ve\\s*[?:]`, `${w}Plan`, `expectedPlan`, `confirmVariant`, `allowUnverified`, `\\bclone\\b`].join('|'));
+    expect(hits(sources, option)).toEqual(['src/logic/write.ts']);
+    // the kit panel has no restore, live get or live set
+    expect(hits(sources, /liveGet|liveSet|api\.restore|restorePlan/)).toEqual([]);
+  });
+
+  it('keep the App, the read panel and every other view free of a write control', () => {
+    const w = new RegExp('\\bwrit(?:e|ing|ten)\\b|\\blive\\b', 'i');
+    const names = sources
+      .filter((f) => f.endsWith('.svelte') && !/WritePanel\.svelte$|AdvancedShell\.svelte$|StatusLine\.svelte$/.test(f))
+      .map(rel);
+    expect(names).toContain('src/App.svelte');
+    expect(names).toContain('src/components/RadioPanel.svelte');
+    expect(hits(sources.filter((f) => names.includes(rel(f))), w)).toEqual([]);
   });
 
   it('hold no real-radio fact: no serial rate literal and no converted-name helper', () => {
@@ -153,6 +166,7 @@ describe('the end-to-end tier', () => {
       'Own.svelte',
       'compare.html',
       'compare.ts',
+      'fakeRadio.ts',
       'index.html',
       'main.ts',
       'second-theme.css',
