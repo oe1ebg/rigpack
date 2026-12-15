@@ -124,7 +124,7 @@ fn a_valid_spec_loads_and_answers_lookups() {
 fn wire_facts() -> Value {
     json!({
         "evidence": "?",
-        "source": ["guess"],
+        "source": ["capture"],
         "frames": [
             {"kind": "start", "first_byte": "a1", "size": 3},
             {"kind": "data", "first_byte": "b2",

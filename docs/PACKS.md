@@ -139,10 +139,10 @@ The example is made up, every value is a guess (`?`), and it describes no real r
 {
   "key": "demo_image", "name": "Demo image", "radio": "Demo",
   "layouts": [{"name": "image", "size": 16, "models": ["D1"]}],
-  "evidence": "?", "source": ["guess"],
+  "evidence": "?", "source": ["capture"],
   "params": {
     "wire": {
-      "evidence": "?", "source": ["guess"],
+      "evidence": "?", "source": ["capture"],
       "frames": [
         {"kind": "start", "first_byte": "a1", "size": 3},
         {"kind": "data", "first_byte": "b2",
