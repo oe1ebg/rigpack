@@ -732,7 +732,11 @@ pub mod mini {
                     At::new(at, "mini_image.rows"),
                     &mut row,
                 )?;
-                row.insert("index".into(), i.into());
+                // a row whose last byte is 0xFF is an empty place: it is not an entry
+                if bytes[at + 3] == 0xFF {
+                    continue;
+                }
+                row.insert("index".into(), rows.len().into());
                 rows.push(Value::Object(row));
             }
             doc.insert("rows".into(), Value::Array(rows));
@@ -758,10 +762,16 @@ pub mod mini {
             let rows = doc
                 .get("rows")
                 .and_then(Value::as_array)
-                .filter(|a| a.len() == 4)
-                .ok_or_else(|| Error::Document("rows: expected a list of 4 entries".into()))?;
+                .filter(|a| a.len() <= 4)
+                .ok_or_else(|| {
+                    Error::Document("rows: expected a list of at most 4 entries".into())
+                })?;
             for (i, r) in rows.iter().enumerate() {
                 c.encode_record("mini.row", r, &mut buf, 10 + 4 * i, EncodeOptions::STRICT)?;
+            }
+            // the places after the last entry are empty
+            for i in rows.len()..4 {
+                buf[10 + 4 * i + 3] = 0xFF;
             }
             apply_unknown_hex(&mut buf, doc.get("unknown_hex"), 0)?;
             Ok(buf)

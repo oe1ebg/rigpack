@@ -293,6 +293,12 @@ fn live_slots(t: &TableDef, doc: &Value) -> Vec<i64> {
         .unwrap_or_default()
 }
 
+/// A place number as an index: None for a negative number or one that does not fit `usize`. The only conversion of
+/// a signed 64-bit place to an index in the edit API.
+pub(crate) fn index_of(n: i64) -> Option<usize> {
+    usize::try_from(n).ok()
+}
+
 fn id_key(spec: &Spec, t: &TableDef) -> Option<String> {
     t.id_field
         .as_deref()
@@ -307,7 +313,7 @@ fn live_entries(spec: &Spec, t: &TableDef, doc: &Value) -> Result<Vec<(usize, i6
         Identity::Slot => {
             let mut live: Vec<i64> = live_slots(t, doc)
                 .into_iter()
-                .filter(|&s| s >= 0 && (s as usize) < all.len())
+                .filter(|&s| index_of(s).is_some_and(|i| i < all.len()))
                 .collect();
             live.sort_unstable();
             live.dedup();
@@ -900,8 +906,8 @@ pub fn channels_set(
     let len = all.len();
     let (at, element, id) = match t.identity {
         Identity::Slot => {
-            if (slot as usize) < len {
-                (Some(slot as usize), slot as usize, None)
+            if let Some(i) = index_of(slot).filter(|&i| i < len) {
+                (Some(i), i, None)
             } else if live.len() >= len {
                 // no free slot at all: the edit answers with the table-full finding
                 (None, len, None)
@@ -912,7 +918,7 @@ pub fn channels_set(
             }
         }
         Identity::Position => {
-            if slot as usize != len {
+            if index_of(slot) != Some(len) {
                 return Err(request(format!(
                     "list {list}: a new entry goes at the end, slot {len}"
                 )));
@@ -1038,7 +1044,7 @@ fn place_of(spec: &Spec, t: &TableDef, doc: &Value, at: Option<i64>) -> Result<P
     }
     Ok(match t.identity {
         Identity::Slot => match at {
-            Some(a) if a as usize >= len => {
+            Some(a) if index_of(a).is_none_or(|i| i >= len) => {
                 return Err(request(format!(
                     "list {list}: slot {a} is out of range (0..{len})"
                 )))
@@ -1047,8 +1053,8 @@ fn place_of(spec: &Spec, t: &TableDef, doc: &Value, at: Option<i64>) -> Result<P
                 return Err(request(format!("list {list}: slot {a} is in use")))
             }
             Some(a) => Place {
-                at: Some(a as usize),
-                element: a as usize,
+                at: index_of(a),
+                element: index_of(a).unwrap_or(len),
                 id: None,
                 slot: Some(a),
             },
@@ -1081,12 +1087,14 @@ fn place_of(spec: &Spec, t: &TableDef, doc: &Value, at: Option<i64>) -> Result<P
                     slot: None,
                 }
             } else {
-                let a = at.map_or(len, |a| a as usize);
-                if a > len {
-                    return Err(request(format!(
-                        "list {list}: place {a} is out of range (0..={len})"
-                    )));
-                }
+                let a = match at {
+                    None => len,
+                    Some(a) => index_of(a).filter(|&i| i <= len).ok_or_else(|| {
+                        request(format!(
+                            "list {list}: place {a} is out of range (0..={len})"
+                        ))
+                    })?,
+                };
                 Place {
                     at: Some(a),
                     element: a,
@@ -1151,6 +1159,14 @@ fn add_core(
     // stored values of a duplicate are not user input: they may hold lossless keys or values with no listed code
     if check_editable {
         validate(spec, &t.record, &entry, None, &derived)?;
+    } else if let (Some(k), Some(n)) = (&idk, place.id) {
+        // the requested id of a duplicate is user input: it keeps to the declared range, as in an add
+        if let Some(f) = spec
+            .fields_of(&t.record)
+            .find(|f| f.doc_key.as_deref() == Some(k.as_str()))
+        {
+            check_value(spec, f, k, &Value::from(n))?;
+        }
     }
     let missing_ok = |f: &Field| {
         f.derived
@@ -1182,6 +1198,19 @@ fn add_core(
     }
     // the place of an entry of a sorted list comes from its sort rule
     let mut slot = place.slot;
+    // an id list sorted by its own id: the id comes first, from the engine's rule, then the position from the id
+    if t.identity == Identity::Id && t.sort.is_some() && place.id.is_none() {
+        if let Some(k) = &idk {
+            if !entry.contains_key(k) {
+                let engine = Engine::new(spec, sdoc.clone(), &loc);
+                let id = engine.next_id(t);
+                entry.insert(k.clone(), id.into());
+                slot = Some(id);
+            } else {
+                slot = entry.get(k).and_then(Value::as_i64);
+            }
+        }
+    }
     let mut shifts = match t.identity {
         Identity::Slot => false,
         _ => place.at.is_some_and(|a| a < all_len),
@@ -1241,6 +1270,12 @@ fn add_core(
                 .iter()
                 .filter_map(|e| e.get(&k)?.as_i64())
                 .find(|id| !before_ids.contains(id));
+        }
+    }
+    // the id that the engine assigned is a changed key too
+    if let (Some(k), Identity::Id) = (&idk, t.identity) {
+        if !changed.contains(k) {
+            changed.push(k.clone());
         }
     }
     if notes.iter().any(|(_, v)| v.is_some()) {
@@ -1364,11 +1399,11 @@ pub fn channels_move(
     let doc = parsed.export(ExportOptions::default())?;
     let from = live_index(spec, t, &doc, slot)?;
     let len = entries(t, &doc)?.len();
-    if to < 0 || to as usize >= len {
+    let Some(to_index) = index_of(to).filter(|&i| i < len) else {
         return Err(request(format!(
             "list {list}: the place {to} is out of range (0..{len})"
         )));
-    }
+    };
     if to == slot {
         return Err(request(format!(
             "list {list}: the entry is already at the place {to}"
@@ -1391,7 +1426,7 @@ pub fn channels_move(
         &[Edit::Move {
             table: t.key.clone(),
             from,
-            to: to as usize,
+            to: to_index,
         }],
     )?);
     if outcome.applied && !attrs.is_empty() {

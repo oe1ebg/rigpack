@@ -210,6 +210,39 @@ fn channels_list_takes_exactly_one_of_pack_and_input() {
 }
 
 #[test]
+fn channels_list_refuses_the_options_of_other_actions() {
+    let d = Dir::new("list-options");
+    let file = d.put("a.tcimg", &toyclone_image());
+    for (opt, val) in [
+        ("at", "5"),
+        ("to", "5"),
+        ("items", "[]"),
+        ("values", "{}"),
+        ("slot", "1"),
+    ] {
+        let flag = format!("--{opt}");
+        for base in [vec!["--pack", "toyclone"], vec![file.as_str()]] {
+            let mut args = vec!["channels", "list"];
+            args.extend(base);
+            args.extend([flag.as_str(), val]);
+            let o = cli(&args);
+            assert_eq!(o.code, NOT_IMPLEMENTED, "{args:?}");
+            assert!(o.out.is_empty(), "{args:?}");
+            assert!(
+                o.err
+                    .contains(&format!("{flag} is not an option of channels list")),
+                "{}",
+                o.err
+            );
+        }
+    }
+    // an unknown action still lists the actions
+    let o = cli(&["channels", "nope", "--at", "5"]);
+    assert_eq!(o.code, NOT_IMPLEMENTED);
+    assert!(o.err.contains("set-many"), "{}", o.err);
+}
+
+#[test]
 fn the_get_actions_print_the_entries_and_the_settings() {
     let d = Dir::new("get");
     let file = d.put("a.tcimg", &toyclone_image());
