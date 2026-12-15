@@ -1232,8 +1232,16 @@ impl Spec {
             ));
         }
         if r.size != o.size {
+            let advice = if r.size > o.size {
+                format!(
+                    "; split the region into a copy region of {} bytes with copy_of and adjacent regions without copy_of for the other bytes",
+                    o.size
+                )
+            } else {
+                String::new()
+            };
             return bad(format!(
-                "copy_of {c} across the embedded format must have equal size: the copy has {} bytes, the original {}",
+                "copy_of {c} across the embedded format must have equal size: the copy has {} bytes, the original {}{advice}",
                 r.size, o.size
             ));
         }
@@ -2073,12 +2081,27 @@ impl Spec {
     }
 }
 
-/// Build a [`Spec`] from files that `include_str!` embeds at compile time:
-/// `embed_spec!("path/to/dir", ["fields.json", "version.json"])`. The directory is relative to the file that calls
-/// the macro. The result is a `Result<Spec>`; a pack keeps the value in a `OnceLock`.
+/// Build a [`Spec`] from files that `include_str!` embeds at compile time. The result is a `Result<Spec>`; a pack
+/// keeps the value in a `OnceLock`.
+///
+/// The directory is any expression that the compiler evaluates to a string while it expands macros. Two forms:
+///
+/// * A literal, relative to the file that calls the macro:
+///   `embed_spec!("path/to/dir", ["fields.json", "version.json"])`.
+/// * `env!` and `concat!` of these, for files that the pack's build script wrote, for example into a folder of
+///   `OUT_DIR` (an absolute path), or a path the build script passed on with `cargo:rustc-env`:
+///   `embed_spec!(concat!(env!("OUT_DIR"), "/spec"), ["fields.json", "version.json"])`. `env!` is resolved for the
+///   crate that calls the macro.
+///
+/// A missing file stops the build. A value known only at run time is no directory; it does not compile:
+///
+/// ```compile_fail
+/// let dir = String::from("spec");
+/// let _ = rigpack_spec::embed_spec!(dir, ["fields.json", "version.json"]);
+/// ```
 #[macro_export]
 macro_rules! embed_spec {
-    ($dir:literal, [$($file:literal),+ $(,)?]) => {{
+    ($dir:expr, [$($file:literal),+ $(,)?]) => {{
         const FILES: &[(&str, &str)] = &[$(($file, include_str!(concat!($dir, "/", $file)))),+];
         $crate::Spec::new(FILES)
     }};

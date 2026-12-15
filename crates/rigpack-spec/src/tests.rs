@@ -2275,6 +2275,73 @@ fn a_copy_across_the_embedding_in_the_wrong_direction_or_deeper_is_refused() {
     );
 }
 
+/// A block of 16 bytes that is larger than the 4-byte region it copies, declared as two adjacent regions: the copy
+/// of `demo_image.head` and 12 own bytes, in the given order. The layout is 36 bytes: head (4), image (16), block (16).
+fn split_block(own_first: bool) -> Vec<(&'static str, Value)> {
+    with(outer(json!({})), "fields.json", |v| {
+        v["formats"][1]["layouts"][0]["size"] = json!(36);
+        let (copy_at, own_at) = if own_first { (32, 20) } else { (20, 24) };
+        let regions = v["regions"].as_array_mut().unwrap();
+        regions.pop();
+        regions.extend([
+            marks(
+                json!({"key": "demo_outer.block_copy", "format": "demo_outer", "layouts": ["image"],
+                "offset": copy_at, "size": 4, "kind": "structure", "name": "Block copy",
+                "copy_of": "demo_image.head"}),
+            ),
+            marks(
+                json!({"key": "demo_outer.block_own", "format": "demo_outer", "layouts": ["image"],
+                "offset": own_at, "size": 12, "kind": "unknown", "name": "Block own"}),
+            ),
+        ]);
+    })
+}
+
+#[test]
+fn a_block_larger_than_its_original_loads_as_a_copy_region_and_an_own_region_in_either_order() {
+    for own_first in [false, true] {
+        let s = build(split_block(own_first)).expect("the split block loads");
+        // the own region is not taken for the embedded part
+        assert_eq!(s.embedded_offset("demo_outer", "image"), Some(4));
+        let (e, slot) = s.embedded_slot("demo_outer", "image").unwrap();
+        assert_eq!((e, slot.key.as_str()), ("demo_image", "demo_outer.image"));
+        let copy = s.region("demo_outer.block_copy").unwrap();
+        assert_eq!(copy.copy_of.as_deref(), Some("demo_image.head"));
+        assert!(copy.copy_transform.is_none() && !copy.authority_is_copy());
+    }
+}
+
+#[test]
+fn the_one_region_form_of_a_larger_block_is_refused_with_the_advice_to_split() {
+    let one = with(outer(json!({})), "fields.json", |v| {
+        v["formats"][1]["layouts"][0]["size"] = json!(36);
+        let m = &mut v["regions"][5];
+        m["size"] = json!(16);
+        m["copy_of"] = json!("demo_image.head");
+    });
+    let e = err(build(one));
+    for want in [
+        "demo_outer.mirror",
+        "demo_image.head",
+        "must have equal size",
+        "the copy has 16 bytes, the original 4",
+        "split the region",
+    ] {
+        assert!(e.contains(want), "{want}: {e}");
+    }
+    // a copy that is smaller than its original has no advice to split
+    let small = with(outer(json!({})), "fields.json", |v| {
+        v["regions"][5]["size"] = json!(2);
+        v["regions"][5]["copy_of"] = json!("demo_image.body");
+        v["formats"][1]["layouts"][0]["size"] = json!(34);
+    });
+    let e = err(build(small));
+    assert!(
+        e.contains("must have equal size") && !e.contains("split"),
+        "{e}"
+    );
+}
+
 // ---------------------------------------------------------------------------------------------- in_use (0.1.15)
 
 /// The demo spec whose body is six two-byte items (a value byte and a live byte), a bitmap in the head, and `edit`.

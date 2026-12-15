@@ -82,6 +82,27 @@ pub fn toyclone_spec() -> &'static Spec {
 }
 ```
 
+A pack whose build script selects or derives dictionaries builds its spec from the folder that the script filled.
+The directory of `embed_spec!` is any expression that the compiler evaluates to a string at compile time, so
+`concat!` and `env!` work:
+
+```rust
+embed_spec!(
+    concat!(env!("OUT_DIR"), "/ble_only"),
+    ["fields.json", "enums.json", "undecoded.json", "check.json", "version.json", "protocol.json"]
+)
+.expect("the spec is valid")
+```
+
+`env!` is resolved for the pack's crate. A build script can also compute a path and pass it on with
+`cargo:rustc-env`. A path from `OUT_DIR` is absolute; a literal is relative to the file that calls the macro. The
+files are still embedded at compile time: a missing file stops the build, and a value that is known only at run time
+(a `String`) does not compile. The spec check tool reads source folders only and does not see generated files; the
+pack's tests validate them by building the spec. The Bluetooth-only variant of toypacket (`toypacketble`) is the
+example: its `build.rs` writes the six spec files of the variant (the five `tpble_*` formats renamed, `enums.json` and
+`version.json` as they are, `protocol.json` without `usb` and `ports`) into one folder of `OUT_DIR`, and writes the
+gate protocol without `usb` to a separate file.
+
 `fields.json` and `version.json` are required. Another `*.json` file in the list is kept raw (`Spec::dictionary`).
 `Spec::new` also checks unique keys, that references resolve, that fields lie inside their records and that the
 regions of every fixed layout tile it without a gap.
@@ -1371,6 +1392,29 @@ offset, width or slot rule of its own.
   `kept_values`, `copy_differences`) place the original at the offset of the embedded part. Called for the embedded
   format alone, the copy is not among its pairs, so the embedded image builds and checks on its own. A lossless
   document does not keep a differing cross-format copy: a build rewrites it from the original.
+- **A block that is larger than the region it copies** (no schema change). A cross-format `copy_of` needs equal
+  sizes, and the `prefix` transform is for the opposite case, a copy that is smaller than its original. When a block
+  of format `b` starts with a repeat of a region of the embedded format `a` and the other bytes are its own, split
+  the block into adjacent top-level regions: one with `copy_of` whose size equals the original's size, and one or
+  more without `copy_of` for the own bytes. The own bytes may lie before or after the copy. The own region is decoded
+  through its own `record` or is of kind `unknown`. Each byte has one owner: the copy is derived from the original,
+  the own bytes are decoded or kept as they are. The copy functions write and compare only the copy region. A field
+  cannot span the border between the two regions, because each region has its own record. The own region must not
+  look like the embedded part: a region of kind `structure` without `record` and with the size of the embedded
+  layout would match the rule that finds the embedded part (`Spec::embedded_slot`); use another size, another kind or
+  a `record`. The same split works for a copy of a region of the same format. Example, a 4-byte original `a.head`,
+  a 16-byte block in format `b` made of a 4-byte copy (offset 20) and 12 own bytes (offset 24):
+
+  ```json
+  {"key": "b.block_copy", "format": "b", "layouts": ["l"], "offset": 20, "size": 4, "kind": "structure",
+   "name": "Block copy", "copy_of": "a.head"},
+  {"key": "b.block_own", "format": "b", "layouts": ["l"], "offset": 24, "size": 12, "kind": "unknown",
+   "name": "Block own bytes"}
+  ```
+
+  The two regions are adjacent: 20 + 4 = 24, and together they cover the 16 bytes of the block. The loader refuses the
+  one-region form (`size` 16 with `copy_of` `a.head`) and its error advises the split. The made-up toyclone container
+  is the working example, with the own bytes before the copy: the opaque blob followed by the settings mirror.
 - **`in_use`** (schema 0.1.15, a counted region with a record; ADR 0035). Which records are in use, with evidence marks,
   and exactly one of two sources: `bitmap`, the key of a bitmap field (bit `n` set, in the field's `bit_order`, means
   logical record `n` is in use; the record of the bitmap is held by a region without a count in every layout of
