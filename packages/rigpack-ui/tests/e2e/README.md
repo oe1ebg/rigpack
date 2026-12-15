@@ -2,7 +2,9 @@
 
 Playwright in headless Chromium (one project) over a harness page. SPEC R15, ADR 0030 step 3.
 
-- `harness/` is test code only: `index.html`, `main.ts` and `vite.config.ts`. The page mounts the App from `../../src` with the
+- `harness/` is test code only: `index.html`, `main.ts`, `vite.config.ts`, the second theme `second-theme.css` and the comparison
+  page (`compare.html`, `compare.ts`, `Own.svelte`, `Bits.svelte`, `Melt.svelte`). The page reads the URL parameters `shell`
+  (`advanced`), `theme` (`second`), `scheme` (`dark` or `light`) and `density` (`compact`); without them it mounts the existing App. The page mounts the App from `../../src` with the
   API object of rigpack-js (the workspace package built by `pnpm -r build` from the test product) and an in-memory Platform.
   `openFile` hands out the files the test queued; `saveFile` records every request; `requestTransport` counts and resolves
   nothing, except for the way `bluetooth`: then it calls `requestBluetoothDevice` and returns `webBluetooth` over the chosen
@@ -16,6 +18,13 @@ Playwright in headless Chromium (one project) over a harness page. SPEC R15, ADR
 - `edit-export.spec.ts` opens the basic synthetic image, checks that the Findings view comes first, edits the name of slot 1
   and the squelch setting through the page, exports the lossless document as JSON and saves the edited file. It compares both
   with the expected case `conformance/toyclone/ui_e2e/` that `tools/make_fixtures.py` writes.
+- `shell.spec.ts` runs the review scenarios (a file with a finding, open, find, edit, undo, save) on the advanced shell in the
+  light scheme, the dark scheme and the second theme, a keyboard-only run, the focus and 200 percent text size checks, the URL
+  parameters and the second theme. It writes one screenshot per step to the review folder `test-results/review/`, inside the
+  git-ignored Playwright output folder; nothing there is committed.
+- `compare.spec.ts` checks the comparison page: keyboard use, visible focus and accessible names for each of three candidates,
+  and the second theme on each. See `docs/UI-PROTOTYPE.md`.
+- `harness/size.vite.config.ts` measures the bundle size of one candidate per run (the command is in `docs/UI-PROTOTYPE.md`).
 - `support/corpus.ts` reads the synthetic files in Node, relative to this folder.
 
 Run: `pnpm -r build`, then `just browser-tier` (once), then `pnpm --filter rigpack-ui run test:e2e`. `tools/ci.sh --integration`

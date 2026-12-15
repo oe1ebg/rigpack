@@ -4,6 +4,8 @@
   import type { Platform, RigpackApi } from '../logic/platform.js';
   import { entriesOf, linkSummary, modelsOf, progressText, runIdentify, runRead } from '../logic/radio.js';
   import type { Session } from '../logic/session.js';
+  import { radioStatus } from '../state/ui.js';
+  import type { RadioStatus } from '../state/ui.js';
 
   interface Props {
     api: RigpackApi;
@@ -11,8 +13,10 @@
     session: Session;
     /** Called after an image was read and opened. */
     onopened?: () => void;
+    /** Called when a read starts and when it ends (the shell's status line shows it). */
+    onstatus?: (status: RadioStatus) => void;
   }
-  let { api, platform, session, onopened }: Props = $props();
+  let { api, platform, session, onopened, onstatus }: Props = $props();
 
   // the radios come from the descriptors of `radios()` and nothing else
   const radios = $derived.by(() => {
@@ -43,8 +47,10 @@
     failure = '';
     message = '';
     progress = null;
+    onstatus?.(radioStatus('reading'));
     const outcome = await runRead(api, platform, radio, model.code, (p) => (progress = p), entry.way);
     busy = false;
+    onstatus?.(radioStatus(outcome.status));
     if (outcome.status === 'cancelled') {
       message = 'No transport was chosen; nothing was read.';
     } else if (outcome.status === 'failed') {
