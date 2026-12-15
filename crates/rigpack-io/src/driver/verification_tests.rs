@@ -249,6 +249,7 @@ fn options(dir: &Path, switches: [bool; 3]) -> DriverOptions {
         clone: false,
         allow_secret_change,
         operator_values: Default::default(),
+        expected_plan: None,
     }
 }
 

@@ -1,4 +1,5 @@
 """The status documents agree with each other and with the code (issue 27)."""
+import json
 import pathlib
 import re
 import subprocess
@@ -939,3 +940,16 @@ def test_the_freeze_wording_is_in_spec_and_the_docs():
     assert '## Schema versions and the 1.0 freeze' in arch and 'ADR 0041' in arch
     assert 'spec/schema/frozen.json' in arch and 'DEVELOPMENT.md#schema-versions' in arch
     assert '**Status:**' not in arch
+
+
+def test_the_expected_plan_option_is_named_the_same_in_every_text():
+    """ADR 0044 S2: one name per shell, and the safety document says what the refusal and the digest are."""
+    binding = json.loads(read('spec/dictionary/binding_api.json'))['machines']['doc']
+    for text in (binding, read('AGENTS.md'), read('docs/SAFETY.md')):
+        for name in ('--expected-plan', 'expected_plan', 'expectedPlan'):
+            assert name in text
+    assert 'expectedPlan' in read('packages/rigpack-js/README.md')
+    safety = read('docs/SAFETY.md')
+    for word in ('plan-differs', 'plan_digest', 'image_sha256', 'backup folder', 'per-run secret'):
+        assert word in safety
+    assert 'plan-differs' in binding and 'restore has no such option' in binding

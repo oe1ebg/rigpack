@@ -11,7 +11,7 @@ use crate::radio::{
     driver_failed, openers, overwrite_ok, pick, run_failed, RadioEntry, RadioIo, Watch,
 };
 use crate::util::{line, read};
-use crate::{Call, FAILED, OK, REFUSED};
+use crate::{Call, FAILED, NOT_IMPLEMENTED, OK, REFUSED};
 
 const WRITE_PHASES: &[&str] = &["backup", "write", "read-back"];
 
@@ -29,6 +29,15 @@ fn write_run(
     radios: &[RadioEntry],
 ) -> Result<u8, u8> {
     let v = call.values;
+    // the confirmed plan (ADR 0044 S2): its form is checked before anything is read or opened
+    let expected_plan = v.one("expected-plan");
+    if expected_plan.is_some_and(|d| !is_plan_digest(d)) {
+        line(
+            call.err,
+            "usage: --expected-plan needs the plan_digest of a dry run: 64 lower-case hex characters",
+        );
+        return Err(NOT_IMPLEMENTED);
+    }
     let file = v.one("file").unwrap_or_default();
     let image = read(call, file).ok_or(FAILED)?;
     let entry = pick(call, radios, v.one("radio"), Some(&image))?;
@@ -103,6 +112,7 @@ fn write_run(
         clone: v.flag("clone"),
         allow_secret_change: v.flag("allow-secret-change"),
         operator_values,
+        expected_plan: expected_plan.map(str::to_owned),
         sources: Some(sources),
         ..DriverOptions::default()
     };
@@ -136,6 +146,11 @@ fn write_run(
         }
     }
     Ok(if saved { OK } else { FAILED })
+}
+
+/// Whether `text` has the form of a plan digest: 64 lower-case hex characters.
+fn is_plan_digest(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The operator values of the `--operator-value KEY=VALUE` options: an entry without `=` or with an empty key, and a key
@@ -249,6 +264,13 @@ fn print_report(call: &mut Call, report: &Report, folder: &Result<std::path::Pat
                         .and_then(|s| s.as_str().map(str::to_string))
                         .unwrap_or_default(),
                     p.allow_unverified
+                ),
+            );
+            line(
+                call.out,
+                &format!(
+                    "  plan digest (--expected-plan): {}",
+                    rigpack_io::plan_digest(p)
                 ),
             );
             print_preserve_plan(call, &p.preserve);

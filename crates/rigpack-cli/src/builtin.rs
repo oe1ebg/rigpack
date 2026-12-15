@@ -511,6 +511,11 @@ static WRITE: CommandSpec = CommandSpec {
             "Allow, for this run only, an image whose secret bytes differ from the radio's (without it such a write ends with secret-differs after the privileged backup read, before the backup is saved and before any write frame)",
         ),
         ArgSpec::option(
+            "expected-plan",
+            ValueType::Text,
+            "The plan_digest of the dry run you confirmed (64 lower-case hex characters): a live write whose own plan has another digest ends with plan-differs before any line opens; a dry run ignores it",
+        ),
+        ArgSpec::option(
             "operator-value",
             ValueType::Text,
             "An operator value for this write only, KEY=VALUE (a decimal unsigned integer), for a pack that declares the slot; the dry run lists the slots. Nothing is remembered for a later run",

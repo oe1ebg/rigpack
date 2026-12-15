@@ -12,7 +12,7 @@ import { MemoryTarget, RecordingTransport, ScriptedSession, errorEnd, okEnd, pac
 interface Asked {
   radio: string;
   image: Uint8Array;
-  options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; allowSecretChange?: boolean; operatorValues?: Record<string, number | string> };
+  options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; allowSecretChange?: boolean; operatorValues?: Record<string, number | string>; expectedPlan?: string };
 }
 
 function module(asked: Asked[], script: (StepOut | EndOut)[] = [okEnd({ kind: 'dry-run' })]): RadioModule {
@@ -139,6 +139,22 @@ describe('write passes the live flag only for the literal true', () => {
     await api.write({ radio: 'radio-a', image, transport: new RecordingTransport('stream'), allowSecretChange: true, backup: { dir: tempDir() } });
     await api.write({ radio: 'radio-a', image, transport: new RecordingTransport('stream'), backup: { dir: tempDir() } });
     expect(asked.at(-1)?.options.allowSecretChange).toBe(false);
+  });
+
+  it('passes expectedPlan only as a string and never keeps it for the next write', async () => {
+    const asked: Asked[] = [];
+    const api = radioApi(module(asked));
+    const digest = 'a'.repeat(64);
+    await api.write({ radio: 'radio-a', image, transport: new RecordingTransport('stream'), expectedPlan: digest, backup: { dir: tempDir() } });
+    expect(asked.at(-1)?.options.expectedPlan).toBe(digest);
+    await api.write({ radio: 'radio-a', image, transport: new RecordingTransport('stream'), backup: { dir: tempDir() } });
+    expect(Object.keys(asked.at(-1)?.options ?? {})).not.toContain('expectedPlan');
+    for (const value of [1, true, {}, null]) {
+      await expect(
+        api.write({ radio: 'radio-a', image, transport: new RecordingTransport('stream'), expectedPlan: value as unknown as string, backup: { dir: tempDir() } }),
+      ).rejects.toMatchObject({ kind: 'request' });
+    }
+    expect(asked).toHaveLength(2);
   });
 
   it('passes operatorValues as given for this write only and never keeps them for the next write', async () => {

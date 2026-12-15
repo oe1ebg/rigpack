@@ -578,3 +578,27 @@ describe('a USB device that re-enumerates after the write', () => {
     expect((e as RigpackError).message).toContain('usb-device-replaced');
   });
 });
+
+describe('the expected plan of a write (ADR 0044 S2)', () => {
+  for (const pack of Object.keys(PACKS)) {
+    it(`${pack}: the dry run's digest writes, another one ends with plan-differs and sends nothing`, async () => {
+      const meta = firstSession(pack, 'success');
+      const allBlocks = (meta as { all_blocks?: boolean }).all_blocks === true;
+      const dir = path.join(tempDir(), 'backups');
+      const options = { radio: radioOf(pack), image: imageOf(pack, 'success'), allBlocks, backup: { dir } };
+      const plan = await api.write({ ...options, transport: fakeFor(pack, 'success') });
+      expect(validateResult('dry_run', plan)).toEqual([]);
+      const digest = (plan as unknown as { plan_digest: string }).plan_digest;
+      expect(digest).toMatch(/^[0-9a-f]{64}$/);
+
+      const refused = fakeFor(pack, 'success');
+      await expect(api.write({ ...options, transport: refused, live: true, expectedPlan: '0'.repeat(64) })).rejects.toMatchObject({ kind: 'driver', code: 'plan-differs' });
+      expect(refused.fake.opens()).toBe(0);
+      expect(pathsOf(refused)).toEqual([]);
+      expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
+
+      const written = await api.write({ ...options, transport: fakeFor(pack, 'success'), live: true, expectedPlan: digest });
+      expect(written.kind).toBe('written');
+    });
+  }
+});

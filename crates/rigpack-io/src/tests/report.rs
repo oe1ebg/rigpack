@@ -133,6 +133,7 @@ fn pairs() -> Vec<(String, Value)> {
 #[test]
 fn every_kind_follows_its_definition() {
     let plan = DryRunPlan {
+        image_sha256: "0".repeat(64),
         operator_values: Vec::new(),
         identity: id(),
         image_size: 64,
@@ -169,7 +170,9 @@ fn every_kind_follows_its_definition() {
         }],
         allow_secret_change: true,
     };
+    let digest = crate::plan_digest(&plan);
     let j = report_json(&Report::DryRun(plan), &[]);
+    assert_eq!(j["plan_digest"], digest);
     assert_eq!(
         j["secret_views"],
         json!([{"key": "keys", "ranges": [{"offset": 8, "size": 4}]}])
@@ -829,6 +832,7 @@ fn a_leave_outcome_is_in_the_error_json_and_never_changes_the_code() {
 fn restore_plan() -> RestorePlan {
     RestorePlan {
         write: DryRunPlan {
+            image_sha256: "0".repeat(64),
             operator_values: Vec::new(),
             identity: id(),
             image_size: 64,

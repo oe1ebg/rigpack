@@ -541,3 +541,68 @@ fn the_operator_values_argument_takes_integers_and_decimal_strings_only() {
         assert!(super::operator_values(&args(bad)).is_err());
     }
 }
+
+#[test]
+fn the_write_argv_carries_the_expected_plan_to_a_live_write_only() {
+    let o = WriteOptions {
+        expected_plan: Some("a".repeat(64)),
+        ..WriteOptions::default()
+    };
+    let want = format!("--expected-plan={}", "a".repeat(64));
+    assert!(!write_argv(None, "r", &o, None, "t").contains(&want));
+    assert!(write_argv(None, "r", &o, Some(Path::new("d")), "t").contains(&want));
+    assert!(!restore_argv(None, "r", &[], &o, Some(Path::new("d")), "t")
+        .iter()
+        .any(|a| a.contains("expected-plan")));
+}
+
+static TC_RADIOS: [crate::RadioEntry; 1] =
+    [crate::RadioEntry::of::<rigpack_pack_toyclone::gate::TcGate>(|_| None)];
+
+/// The plain test product with one radio, so that `radio_write` reaches the core.
+static WITH_RADIO: crate::Product = crate::Product {
+    name: "toykit",
+    version: "1.2.3",
+    about: "A test product",
+    kit: PLAIN.kit,
+    extensions: &[],
+    radios: &TC_RADIOS,
+};
+
+#[test]
+fn a_token_with_another_planned_digest_ends_with_plan_differs_and_opens_nothing() {
+    let dir = std::env::temp_dir().join(format!("rigpack-mcp-plan-{}", std::process::id()));
+    let backups = dir.join("bk");
+    std::fs::create_dir_all(&backups).unwrap();
+    let image = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../conformance/toyclone/files/image_a_edit.tcimg"),
+    )
+    .unwrap();
+    let file = dir.join("image.tcimg");
+    std::fs::write(&file, &image).unwrap();
+    let tier = WriteTier::new(backups.clone());
+    let token = tier
+        .issue(PlanKind::Image {
+            port: Some("PORT1".into()),
+            radio: "toyclone".into(),
+            file: file.to_string_lossy().into_owned(),
+            sha256: sha256_hex(&image),
+            options: WriteOptions {
+                expected_plan: Some("0".repeat(64)),
+                ..WriteOptions::default()
+            },
+        })
+        .unwrap();
+    // the opener of this `RadioIo` has no session: a run that opened the line would end with an I/O error instead
+    let (r, _) = run_tool(
+        Some(&tier),
+        &WITH_RADIO,
+        "radio_write",
+        json!({"token": token}),
+    );
+    let e = r.unwrap_err();
+    assert!(e.contains("plan-differs"), "{e}");
+    assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}

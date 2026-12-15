@@ -129,6 +129,7 @@ impl Scenario {
                 })
                 .unwrap_or_default(),
             sources: Some(rigpack_proto::Snapshot::fixed()),
+            expected_plan: None,
         }
     }
 

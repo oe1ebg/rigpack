@@ -494,6 +494,54 @@ fn a_live_write_with_a_folder_asks_for_it_first_and_an_unusable_one_ends_it() {
 }
 
 #[test]
+fn the_expected_plan_reaches_a_live_write_and_a_dry_run_ignores_it() {
+    let cell = registered();
+    let dir = base().join("neutral-backups");
+    let other = "0".repeat(64);
+    let start = |id: &str, live: bool, expected: Option<&str>| {
+        RadioSession::write_in_confirming(
+            &cell,
+            id,
+            image_of(id),
+            live,
+            dir.to_str(),
+            false,
+            false,
+            false,
+            false,
+            false,
+            Default::default(),
+            Some(rigpack_proto::Snapshot::fixed()),
+            expected.map(str::to_owned),
+        )
+        .unwrap()
+    };
+    for id in [TcGate::ID, TpGate::ID] {
+        // the folder step comes first in both runs; a dry run only names the folder
+        let dry = |expected: Option<&str>| {
+            let mut s = start(id, false, expected);
+            let mut out = s.start();
+            if kind(&out.value) == "folder" {
+                out = s
+                    .step(&json!({"kind": "folder", "usable": true}), None)
+                    .unwrap();
+            }
+            out.value
+        };
+        let plan = dry(None);
+        assert_eq!(plan["result"]["plan_digest"].as_str().unwrap().len(), 64);
+        assert_eq!(dry(Some(&other)), plan);
+        let mut s = start(id, true, Some(&other));
+        assert_eq!(kind(&s.start().value), "folder");
+        let end = s
+            .step(&json!({"kind": "folder", "usable": true}), None)
+            .unwrap();
+        // the run ends at once: no open, receive or store step came before
+        assert_eq!(end.value["error"]["code"], "plan-differs", "{}", end.value);
+    }
+}
+
+#[test]
 fn a_write_of_an_unknown_radio_is_a_request_error_and_the_id_is_the_entrys() {
     let cell = registered();
     assert!(RadioSession::write_in(&cell, "no-such-radio", vec![1], false, None, false).is_err());
@@ -724,6 +772,7 @@ fn opens(cell: &OnceLock<Registry>, radio: &str) -> [Value; 3] {
         false,
         Default::default(),
         Some(rigpack_proto::Snapshot::fixed()),
+        None,
     )
     .unwrap();
     [

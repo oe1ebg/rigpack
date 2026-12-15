@@ -88,6 +88,9 @@ pub(crate) struct WriteOptions {
     /// live write uses the planned values and no others. Nothing is remembered from an earlier plan. A restore plan
     /// carries its own.
     pub operator_values: Vec<(String, String)>,
+    /// The `plan_digest` of the plan's dry run (ADR 0044 S2): the live write gets it as its expected plan, so a run whose
+    /// own plan differs ends with `plan-differs` before any frame. It is no tool argument. A restore carries none.
+    pub expected_plan: Option<String>,
 }
 
 impl std::fmt::Debug for WriteOptions {
@@ -99,6 +102,7 @@ impl std::fmt::Debug for WriteOptions {
             .field("clone", &self.clone)
             .field("allow_secret_change", &self.allow_secret_change)
             .field("operator_values", &self.operator_values)
+            .field("expected_plan", &self.expected_plan)
             .field(
                 "host_values",
                 &(self.host_name.is_some(), self.adapter_address.is_some()),
@@ -259,7 +263,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
         ToolDef {
             name: "radio_write_plan".to_owned(),
             tier: WRITE,
-            about: "Plan a write of a radio image file: the dry run of the `write` command (the image must be of a radio of the product; every planned frame goes through the write-path gate). Opens no port and sends nothing. Returns the plan and a single-use plan token (valid 10 minutes, bound to the port, the radio, the sha256 of the file and every option), which radio_write needs.".to_owned(),
+            about: "Plan a write of a radio image file: the dry run of the `write` command (the image must be of a radio of the product; every planned frame goes through the write-path gate). Opens no port and sends nothing. Returns the plan, its plan_digest and a single-use plan token (valid 10 minutes, bound to the port, the radio, the sha256 of the file, every option and the plan_digest), which radio_write needs.".to_owned(),
             schema: props(
                 vec![
                     ("port", st("Serial port of the radio (never picked for you, also not when only one port is a programming port; a packet radio needs none; radio_list_ports lists the ports).")),
@@ -281,7 +285,7 @@ pub(crate) fn tools() -> Vec<ToolDef> {
         ToolDef {
             name: "radio_write".to_owned(),
             tier: WRITE,
-            about: "Write the radio with the plan of a plan token from radio_write_plan or a write-tier tool; the token is the confirmation. Refused without a valid token (unknown, used, expired), when another write runs and when the file changed since the plan. Then the live flow of the `write` command: a full backup read into the server's backup directory, the identity and size checks, the write, the read-back and the comparison.".to_owned(),
+            about: "Write the radio with the plan of a plan token from radio_write_plan or a write-tier tool; the token is the confirmation. Refused without a valid token (unknown, used, expired), when another write runs and when the file changed since the plan. Then the live flow of the `write` command: a full backup read into the server's backup directory, the identity and size checks, the write, the read-back and the comparison. A live run whose plan has another plan_digest than the planned one ends with plan-differs before any frame.".to_owned(),
             schema: props(vec![("token", st("The plan token."))], &["token"]),
             run: Run::Builtin(radio_write),
         },
@@ -394,6 +398,10 @@ pub(crate) fn write_argv(
     for (k, value) in &options.operator_values {
         v.push(format!("--operator-value={k}={value}"));
     }
+    // only the live write compares; a dry run ignores the option
+    if let (Some(_), Some(d)) = (live, &options.expected_plan) {
+        v.push(format!("--expected-plan={d}"));
+    }
     v.push("--".into());
     v.push(target.to_owned());
     v
@@ -465,7 +473,8 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
             "`port` is required for a serial radio: a write never picks a port (radio_list_ports lists them). {NOTHING}"
         ));
     }
-    let options = WriteOptions {
+    let mut options = WriteOptions {
+        expected_plan: None,
         all_blocks: flag(a, "all_blocks"),
         host_name: opt_s(a, "host_name").map(str::to_owned),
         adapter_address: opt_s(a, "adapter_address").map(str::to_owned),
@@ -488,6 +497,16 @@ fn radio_write_plan(c: &mut Ctx, a: &Args) -> Result<Value, String> {
         return Err(format!(
             "the dry run did not complete, so there is no plan to write: {}. {NOTHING}",
             ran.out.trim()
+        ));
+    }
+    // the token carries the planned digest; a plan without one cannot be confirmed
+    options.expected_plan = plan
+        .get("plan_digest")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if options.expected_plan.is_none() {
+        return Err(format!(
+            "the dry run reported no plan_digest, so there is no plan to write. {NOTHING}"
         ));
     }
     let token = tier.issue(PlanKind::Image {

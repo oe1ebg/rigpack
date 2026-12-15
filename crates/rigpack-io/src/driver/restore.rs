@@ -306,6 +306,8 @@ fn restore<'a>(
             let write_options = DriverOptions {
                 clone: false,
                 allow_secret_change: false,
+                // ADR 0044 S2: a restore takes no expected plan
+                expected_plan: None,
                 ..options.clone()
             };
             // the write step asks no interrupt after its compare: in an interruptible run the restart step asks it first.

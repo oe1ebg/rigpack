@@ -431,6 +431,7 @@ pub(crate) fn plan(
         secret_views: Vec::new(),
         allow_secret_change: false,
         operator_values: Vec::new(),
+        image_sha256: String::new(),
     }
 }
 

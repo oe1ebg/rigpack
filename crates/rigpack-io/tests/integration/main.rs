@@ -44,6 +44,7 @@ mod live_set;
 mod model_access;
 mod packet_driver;
 mod payload;
+mod plan_digest;
 mod prepared_read;
 mod preserve;
 mod purge;

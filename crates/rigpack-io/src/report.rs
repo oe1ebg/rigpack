@@ -154,7 +154,9 @@ pub fn preserve_json(p: &PreserveRecord) -> Value {
     })
 }
 
-fn dry_run(p: &DryRunPlan) -> Value {
+/// The JSON of a write dry-run plan without its digest: what a restore shows for its write step, and what
+/// [`crate::plan_digest`] is computed over.
+pub(crate) fn dry_run(p: &DryRunPlan) -> Value {
     json!({
         "kind": "dry-run",
         "identity": identity(&p.identity),
@@ -172,6 +174,13 @@ fn dry_run(p: &DryRunPlan) -> Value {
         "allow_secret_change": p.allow_secret_change,
         "operator_values": planned_operator_values_json(&p.operator_values),
     })
+}
+
+/// The JSON of the dry run of a write: the plan with its `plan_digest` (ADR 0044 S2).
+fn write_dry_run(p: &DryRunPlan) -> Value {
+    let mut plan = dry_run(p);
+    plan["plan_digest"] = json!(crate::plan_digest(p));
+    plan
 }
 
 /// The JSON of the secret views a dry run lists (schema 0.1.15, P48): each view's key and its ranges.
@@ -477,7 +486,7 @@ pub fn report_json_with(r: &Report, events: &[RadioEvent], defs: &[EventDef]) ->
 
 fn report_value(r: &Report) -> Value {
     match r {
-        Report::DryRun(p) => dry_run(p),
+        Report::DryRun(p) => write_dry_run(p),
         Report::Written(w) => written(w),
         Report::Unchanged(u) => unchanged(u),
     }
