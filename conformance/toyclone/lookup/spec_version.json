@@ -11,7 +11,7 @@
  "expect": {
   "kind": "result",
   "result": {
-   "binding_api_version": "1.0.0",
+   "binding_api_version": "1.1.0",
    "kit_version": "0.2.0",
    "packs": [
     {
@@ -22,13 +22,13 @@
     }
    ],
    "schemas": {
-    "api_edit_case.schema.json": "1.0.0",
-    "binding_api.schema.json": "1.0.0",
+    "api_edit_case.schema.json": "1.1.0",
+    "binding_api.schema.json": "1.1.0",
     "build_result.schema.json": "1.0.0",
     "capture_import.schema.json": "1.0.0",
     "check.schema.json": "1.0.0",
     "check_report.schema.json": "1.0.0",
-    "cli_results.schema.json": "1.0.0",
+    "cli_results.schema.json": "1.1.0",
     "common.schema.json": "1.0.0",
     "conversion.schema.json": "1.0.0",
     "convert.schema.json": "1.0.0",
@@ -39,12 +39,12 @@
     "dump.schema.json": "1.0.0",
     "edit_case.schema.json": "1.0.0",
     "enums.schema.json": "1.0.0",
-    "fields.schema.json": "1.0.0",
+    "fields.schema.json": "1.1.0",
     "findings.schema.json": "1.0.0",
     "info.schema.json": "1.0.0",
     "lookup_case.schema.json": "1.0.0",
     "machine_results.schema.json": "1.1.0",
-    "mcp_results.schema.json": "1.1.0",
+    "mcp_results.schema.json": "1.2.0",
     "normalisation.schema.json": "1.0.0",
     "normalisation_case.schema.json": "1.0.0",
     "pack.schema.json": "1.0.0",
