@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/api_edit_case.schema.json",
   "title": "conformance/<pack>/api_edits/<case>.json: one edit API case",
-  "x-schema-version": "1.0.0",
-  "description": "A fixture of the pack, one call of the edit API (channels_set on a live entry or that creates one, channels_delete, settings_set) and the outcome: the expected bytes of the edited file (a file next to this one) or the findings of a refusal (`applied` false, no document). The edit API of rigpack-codec, and every shell over it, must give exactly this outcome. The expected bytes are made by the generator from its own copy of the made-up facts, never by the code under test.",
+  "x-schema-version": "1.1.0",
+  "description": "A fixture of the pack, one call of the edit API (channels_set on a live entry or that creates one, channels_delete, settings_set; schema 1.1.0: channels_add, channels_duplicate, channels_move, channels_set_many) and the outcome: the expected bytes of the edited file (a file next to this one) or the findings of a refusal (`applied` false, no document), or (schema 1.1.0) the kind of the error that the call ends with. The edit API of rigpack-codec, and every shell over it, must give exactly this outcome. The expected bytes are made by the generator from its own copy of the made-up facts, never by the code under test.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -94,6 +94,121 @@
               "type": "string"
             },
             "value": {}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fn",
+            "list",
+            "values"
+          ],
+          "properties": {
+            "fn": {
+              "const": "channels_add"
+            },
+            "list": {
+              "type": "string"
+            },
+            "values": {
+              "type": "object"
+            },
+            "at": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Where the new entry goes; absent: the next free place."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fn",
+            "list",
+            "slot"
+          ],
+          "properties": {
+            "fn": {
+              "const": "channels_duplicate"
+            },
+            "list": {
+              "type": "string"
+            },
+            "slot": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "at": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Where the new entry goes; absent: the next free place."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fn",
+            "list",
+            "slot",
+            "to"
+          ],
+          "properties": {
+            "fn": {
+              "const": "channels_move"
+            },
+            "list": {
+              "type": "string"
+            },
+            "slot": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "to": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fn",
+            "list",
+            "items"
+          ],
+          "properties": {
+            "fn": {
+              "const": "channels_set_many"
+            },
+            "list": {
+              "type": "string"
+            },
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "slot",
+                  "values"
+                ],
+                "properties": {
+                  "slot": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "values": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
           }
         }
       ]
@@ -192,6 +307,23 @@
               }
             }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "error"
+          ],
+          "properties": {
+            "kind": {
+              "const": "error"
+            },
+            "error": {
+              "type": "string",
+              "description": "Schema 1.1.0. An error kind of spec/dictionary/binding_api.json: the call is a request error, not a refusal."
+            }
+          }
         }
       ]
     },
@@ -201,7 +333,7 @@
       "items": {
         "type": "string"
       },
-      "description": "What the case exercises: set-in-place, set-create, delete, setting-enum, setting-range, dangling-reference."
+      "description": "What the case exercises: set-in-place, set-create, delete, setting-enum, setting-range, dangling-reference, add, duplicate, move, set-many, out-of-range."
     },
     "schema_version": {
       "type": "string",
