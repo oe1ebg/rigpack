@@ -224,7 +224,7 @@ published and there is no registry configuration (ADR 0025).
 - `pnpm --filter rigpack-ui test` is the type check and the unit tier: data-free, a small fake API object and a recording Platform,
   component tests in jsdom (`*.component.test.ts`), logic tests in node. It reads no `conformance/` file and no built module.
 - `pnpm --filter rigpack-ui run test:integration` is the integration tier over the built rigpack-js: the edit cases of
-  `conformance/<pack>/api_edits/` through the App, and the read panel over the fake radios of the test module.
+  `conformance/<pack>/api_edits/` through the App, the read panel and the write panel of the advanced shell over the fake radios of the test module (the writes, their refusals and the per-run secret, with the backup folder under the temporary folder).
 - `tools/ci.sh` runs all three through `pnpm -r`; with `--coverage` one vitest run of rigpack-ui writes `coverage/ui/lcov.info` and
   `tools/check_coverage.py --js` applies its floor (`rigpack-ui`, 90 percent of lines of `src/**/*.ts`; v8 cannot remap the
   `.svelte` files).

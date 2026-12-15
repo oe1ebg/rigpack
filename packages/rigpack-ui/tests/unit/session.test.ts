@@ -532,3 +532,25 @@ describe('session: side effects of the dependency rules', () => {
     expect(session.state.effects).toEqual([]);
   });
 });
+
+describe('imageForWrite', () => {
+  it('builds the image of the working document again on each call and changes no state', () => {
+    let built = 0;
+    const api = fakeApi({ build: () => ({ bytes: 1, sha256: 'x', notes: [], errors: 0, warnings: 0, data: new Uint8Array([++built]) }) });
+    const session = createSession(api);
+    expect(session.imageForWrite()).toEqual({ ok: false, error: 'no file is open' });
+    session.open('made.bin', file('made.bin').bytes);
+    const before = session.state;
+    expect(session.imageForWrite()).toEqual({ ok: true, value: new Uint8Array([1]) });
+    expect(session.imageForWrite()).toEqual({ ok: true, value: new Uint8Array([2]) });
+    expect(session.state).toBe(before);
+  });
+
+  it('answers a refusal of the core as data, with no banner', () => {
+    const api = fakeApi({ build: () => { throw new Error('made-up build refusal'); } });
+    const session = createSession(api);
+    session.open('made.bin', file('made.bin').bytes);
+    expect(session.imageForWrite()).toEqual({ ok: false, error: 'made-up build refusal' });
+    expect(session.state.error).toBeNull();
+  });
+});

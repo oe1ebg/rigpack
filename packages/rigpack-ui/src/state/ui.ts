@@ -12,7 +12,7 @@ export interface RadioStatus {
   text: string;
 }
 
-export type ViewId = 'overview' | 'list' | 'settings' | 'bytes' | 'diff' | 'export' | 'radio';
+export type ViewId = 'overview' | 'list' | 'settings' | 'bytes' | 'diff' | 'export' | 'radio' | 'write';
 
 export interface UiState {
   view: ViewId;
@@ -40,6 +40,34 @@ export const radioStatus = (phase: RadioPhase): RadioStatus => {
       return { phase, text: 'Read failed' };
     case 'cancelled':
       return { phase, text: 'Read cancelled' };
+  }
+};
+
+export type WriteStatusPhase = 'none' | 'planning' | 'planned' | 'running' | 'done' | 'failed';
+
+export interface WriteStatus {
+  phase: WriteStatusPhase;
+  /** The text of the status item: its own texts, apart from the read texts. */
+  text: string;
+}
+
+export const NO_WRITE: WriteStatus = { phase: 'none', text: 'No write' };
+
+/** The status of a write run, from the phase of the write controller (`idle` is no status). */
+export const writeStatus = (phase: 'idle' | 'planning' | 'planned' | 'running' | 'done' | 'failed'): WriteStatus => {
+  switch (phase) {
+    case 'idle':
+      return NO_WRITE;
+    case 'planning':
+      return { phase, text: 'Planning a write' };
+    case 'planned':
+      return { phase, text: 'Write planned' };
+    case 'running':
+      return { phase, text: 'Writing' };
+    case 'done':
+      return { phase, text: 'Write done' };
+    case 'failed':
+      return { phase, text: 'Write failed' };
   }
 };
 

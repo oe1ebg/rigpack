@@ -45,3 +45,10 @@ export async function attemptAsync<T>(fn: () => Promise<T>): Promise<Outcome<T>>
     return kind === undefined ? { ok: false, error: describeError(e) } : { ok: false, error: describeError(e), kind };
   }
 }
+
+/** The stable code of a driver error of the session core (for example `plan-differs`), or `undefined` for any other throw. */
+export function driverCode(e: unknown): string | undefined {
+  if (!isRigpackError(e)) return undefined;
+  const code = (e as { code?: unknown }).code;
+  return typeof code === 'string' && code !== '' ? code : undefined;
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Column } from '../../src/logic/channels.js';
 import { findEntries } from '../../src/state/find.js';
-import { NO_RADIO, createUiState, radioStatus } from '../../src/state/ui.js';
+import { NO_RADIO, NO_WRITE, createUiState, radioStatus, writeStatus } from '../../src/state/ui.js';
 
 const col = (key: string): Column => ({ key, type: 'text', kind: 'text', choices: null, readOnly: false, editable: true, blockedBy: null, reason: null, effects: [] });
 const columns = [col('label'), col('mode')];
@@ -68,5 +68,15 @@ describe('findEntries', () => {
     expect(findEntries(entries, columns, 'ALPHA').map((m) => m.index)).toEqual([0, 2]);
     expect(findEntries(entries, columns, 'two')).toEqual([{ index: 1, entry: entries[1] }]);
     expect(findEntries(entries, columns, 'nothing')).toEqual([]);
+  });
+});
+
+describe('writeStatus', () => {
+  it('has texts of its own, apart from the read texts', () => {
+    expect(writeStatus('idle')).toBe(NO_WRITE);
+    const texts = (['planning', 'planned', 'running', 'done', 'failed'] as const).map((p) => writeStatus(p).text);
+    expect(texts).toEqual(['Planning a write', 'Write planned', 'Writing', 'Write done', 'Write failed']);
+    for (const p of ['none', 'reading', 'done', 'failed', 'cancelled'] as const) expect(texts).not.toContain(radioStatus(p).text);
+    expect(writeStatus('running').phase).toBe('running');
   });
 });

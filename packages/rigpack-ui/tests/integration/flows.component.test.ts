@@ -161,7 +161,9 @@ describe.each(PACKS)('%s: the read panel over the fake radio', (pack) => {
     const platform = memoryPlatform({ transport: (radio: RadioInfo) => fakeTransport(packOfRadio(radio), 'success'), backup });
     const session = createSession(api);
     render(App, { props: { api, platform, session } });
-    expect('write' in api).toBe(false);
+    // the API object has `write`, and the App still shows no control that names a write or a live run
+    expect(api.write).toBeTypeOf('function');
+    expect(screen.queryByRole('button', { name: /write|live/i })).toBeNull();
 
     await fireEvent.click(screen.getByRole('button', { name: 'Read from a radio…' }));
     const radio = api.radios().find((r) => packOfRadio(r) === pack);

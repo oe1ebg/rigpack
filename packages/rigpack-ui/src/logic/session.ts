@@ -424,6 +424,17 @@ export class Session implements Readable<SessionState> {
     return { ok: true, value: built };
   }
 
+  /**
+   * The image of the working document for a write: built again from the document on every call, with no change to the session
+   * state (no `built`, no error banner). The core checks the image; nothing is kept.
+   */
+  imageForWrite(): Outcome<Uint8Array> {
+    const doc = this.state.document;
+    if (!doc || !this.state.source) return { ok: false, error: 'no file is open' };
+    const r = attempt(() => this.api.build(doc, this.template()));
+    return r.ok ? { ok: true, value: r.value.data } : r;
+  }
+
   private failOutcome(error: string): Outcome<never> {
     this.patch({ error });
     return { ok: false, error };

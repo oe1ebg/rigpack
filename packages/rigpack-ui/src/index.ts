@@ -25,6 +25,7 @@ export { default as FindingsTable } from './components/FindingsTable.svelte';
 export { default as Overview } from './components/Overview.svelte';
 export { default as RadioPanel } from './components/RadioPanel.svelte';
 export { default as SettingsForm } from './components/SettingsForm.svelte';
+export { default as WritePanel } from './components/WritePanel.svelte';
 
 export interface MountOptions {
   target: HTMLElement;

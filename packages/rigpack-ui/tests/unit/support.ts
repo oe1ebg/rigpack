@@ -87,7 +87,7 @@ export type FakeApi = RigpackApi & { calls: Record<string, unknown[][]> };
 /** A fake API object: every function records its arguments in `calls`; `over` replaces functions by name. */
 export function fakeApi(over: Partial<Record<keyof RigpackApi, Fn>> = {}): FakeApi {
   const calls: Record<string, unknown[][]> = {};
-  const base: Record<keyof RigpackApi, Fn> = {
+  const base: Record<Exclude<keyof RigpackApi, 'write'>, Fn> = {
     detect: (bytes) => {
       if ((bytes as Uint8Array)[0] === 0x7b) throw Object.assign(new Error('not a known file'), { name: 'RigpackError', kind: 'unknown_format' });
       return { pack: 'madeup', format: 'madeup_img', layout: 'main', radio: 'Made Up 1', size: (bytes as Uint8Array).length, attributes: {}, notes: ['made-up note'] };
@@ -124,8 +124,10 @@ export function fakeApi(over: Partial<Record<keyof RigpackApi, Fn>> = {}): FakeA
     read: async () => ({ kind: 'read', image: new Uint8Array([9, 8, 7, 6]) }),
   };
   const api: Record<string, unknown> = { calls };
-  for (const name of Object.keys(base) as Array<keyof RigpackApi>) {
-    const impl = over[name] ?? base[name];
+  // `write` is an optional key: a fake API object has it only when a test gives it
+  const names = [...(Object.keys(base) as Array<keyof RigpackApi>), ...(over.write ? (['write'] as const) : [])];
+  for (const name of names) {
+    const impl = over[name] ?? base[name as keyof typeof base];
     api[name] = (...args: unknown[]) => {
       (calls[name] ??= []).push(args);
       return impl(...args);

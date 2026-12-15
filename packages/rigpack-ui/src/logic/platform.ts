@@ -6,7 +6,8 @@ import type { BackupOption, RadioInfo, Transport } from 'rigpack-js';
 
 /**
  * The part of rigpack-js that the UI calls: the file functions, the six edit functions, and the radio functions that read.
- * It has no key that changes a radio.
+ * The one key that can change a radio is the optional `write` (ADR 0044): only the write panel of the advanced shell calls it.
+ * There is no key for restore, live get or live set.
  */
 export type RigpackApi = Pick<
   typeof Rigpack,
@@ -29,7 +30,10 @@ export type RigpackApi = Pick<
   | 'radios'
   | 'identify'
   | 'read'
->;
+> & {
+  /** The write function of rigpack-js. Without it the host offers no write: the advanced shell has no Write section. */
+  write?: typeof Rigpack.write;
+};
 
 export interface OpenedFile {
   /** The file name without its directory. */
@@ -59,4 +63,9 @@ export interface Platform {
   requestTransport(radio: RadioInfo, way?: RadioWay): Promise<Transport | null | undefined>;
   /** Where the full backup of a read goes; handed to `read` unchanged. */
   backup?: BackupOption;
+  /**
+   * Ask the user for a backup folder; the option it returns goes to `write` unchanged, nothing when the user cancels. Without
+   * this member the panel uses `backup`. The core alone decides whether the folder is usable.
+   */
+  requestBackup?(): Promise<BackupOption | null | undefined>;
 }
