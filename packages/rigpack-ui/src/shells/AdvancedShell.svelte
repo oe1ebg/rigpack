@@ -186,7 +186,7 @@ import type { WriteState } from '../logic/write.js';
           {api}
           {platform}
           {session}
-          locked={wst?.phase === 'planning' || wst?.phase === 'running'}
+          locked={wst?.phase === 'planning' || wst?.phase === 'running' || wst?.locked === true || readBusy}
           onbusy={(b) => (readBusy = b)}
           onopened={() => store.selectView('overview')}
           onstatus={(s) => store.setRadio(s)}

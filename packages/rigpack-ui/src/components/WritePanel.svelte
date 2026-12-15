@@ -33,7 +33,7 @@
   });
 
   const entries = $derived(controller.entries());
-  const active = $derived(w.phase === 'planning' || w.phase === 'running');
+  const active = $derived(w.phase === 'planning' || w.phase === 'running' || w.locked);
   const locked = $derived(active || blocked);
   const plan = $derived(w.plan);
   const typed = $derived({ model: typedModel, secretChange: typedSecret });
@@ -143,6 +143,9 @@
             Type the model name <code>{w.confirmModel}</code> to confirm this plan
             <input type="text" autocomplete="off" bind:value={typedModel} disabled={locked} />
           </label>
+          {#if w.hadSecret}
+            <p role="status" data-field="secret-again">The plan was made with a secret. Enter the secret again in the field above before the live run.</p>
+          {/if}
           {#if w.allowSecretChange}
             <label>
               Type <code>{CHANGE_SECRET_TEXT}</code> to allow a change of secret bytes

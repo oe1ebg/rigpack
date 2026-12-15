@@ -247,12 +247,23 @@ describe('toyclone: refusals and failures of the real core, shown through the pa
     expect(rig.transport.sentPaths()).not.toContain('write');
   });
 
-  // the core gives no gate-refused or policy-refused for an image write through this panel (the panel never confirms a
-  // variant, and no driver scenario gives a gate refusal): these two codes are injected at the API boundary
-  it.each(['gate-refused', 'policy-refused'])('%s, injected at the API boundary, is shown with its code and text', async (code) => {
+  // the core's own policy-refused: a deleted slot changes the bitmap, which is outside the writable ranges of the pack
+  it('policy-refused comes from the real core for an edit outside the writable ranges: the radio was not changed, no write frame', async () => {
+    const rig = await mountShell('toyclone', 'success');
+    expect(rig.session.deleteChannels('tc.channels', [1, 3]), rig.session.state.error ?? '').toBe(true);
+    await dryRun();
+    await confirmAndWrite();
+    const text = await failure();
+    expect(text).toContain('policy-refused');
+    expect(text).toContain('The radio was not changed');
+    expect(rig.transport.sentPaths()).not.toContain('write');
+  });
+
+  // no driver scenario gives a gate refusal for an image write through this panel: this one code is injected at the API boundary
+  it('gate-refused, injected at the API boundary, is shown with its code and text', async () => {
     const over: Partial<RigpackApi> = {
       write: async (o) => {
-        if (o.live === true) throw Object.assign(new Error(`made-up core text ${code}`), { name: 'RigpackError', kind: 'driver', code });
+        if (o.live === true) throw Object.assign(new Error('made-up core text gate-refused'), { name: 'RigpackError', kind: 'driver', code: 'gate-refused' });
         return api.write!(o);
       },
     };
@@ -260,9 +271,9 @@ describe('toyclone: refusals and failures of the real core, shown through the pa
     await dryRun();
     await confirmAndWrite();
     const text = await failure();
-    expect(text).toContain(code);
-    expect(text).toContain(`made-up core text ${code}`);
-    expect(text).toContain(code === 'gate-refused' ? 'not known whether' : 'The radio was not changed');
+    expect(text).toContain('gate-refused');
+    expect(text).toContain('made-up core text gate-refused');
+    expect(text).toContain('not known whether');
   });
 });
 

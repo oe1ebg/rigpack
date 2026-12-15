@@ -105,6 +105,10 @@ export interface WriteState {
   confirmModel: string | null;
   /** The plan has no digest: no live run is offered. */
   noDigest: boolean;
+  /** A run or a folder chooser is active in this controller: every control is locked. */
+  locked: boolean;
+  /** The secret field held a value at the dry run (a flag, never the value): the live run asks for it again. */
+  hadSecret: boolean;
   /** The progress reports of the live run, in order. */
   steps: string[];
   result: WrittenResult | null;
@@ -153,6 +157,8 @@ const initial = (entryKey: string, folder: string): WriteState => ({
   plan: null,
   confirmModel: null,
   noDigest: false,
+  locked: false,
+  hadSecret: false,
   steps: [],
   result: null,
   failure: null,
@@ -162,7 +168,7 @@ const initial = (entryKey: string, folder: string): WriteState => ({
 export class WriteController implements Readable<WriteState> {
   private readonly store;
   private planned: Planned | null = null;
-  private running = false;
+  private running_ = false;
   private hasSecret = false;
   private chosen: BackupOption | undefined;
   private readonly unsubscribe: () => void;
@@ -218,6 +224,16 @@ export class WriteController implements Readable<WriteState> {
     return this.chosen ?? this.platform.backup;
   }
 
+  private get running(): boolean {
+    return this.running_;
+  }
+
+  /** Set the run flag and publish it in the state, so the panel locks its controls while a chooser or a run is active. */
+  private set running(v: boolean) {
+    this.running_ = v;
+    if (this.state.locked !== v) this.patch({ locked: v });
+  }
+
   /** Whether a run is active, here or in another panel of the shell. */
   get locked(): boolean {
     return this.running || (this.options.blocked?.() ?? false);
@@ -226,7 +242,7 @@ export class WriteController implements Readable<WriteState> {
   /** Remove the plan and the confirmation and return to idle. */
   private drop(message: string): void {
     this.planned = null;
-    this.patch({ phase: this.running ? this.state.phase : 'idle', plan: null, confirmModel: null, noDigest: false, message });
+    this.patch({ phase: this.running ? this.state.phase : 'idle', plan: null, confirmModel: null, noDigest: false, hadSecret: false, message });
   }
 
   private change(apply: () => void, why: string): void {
@@ -279,7 +295,7 @@ export class WriteController implements Readable<WriteState> {
   reset(): void {
     if (this.locked) return;
     this.planned = null;
-    this.patch({ phase: 'idle', plan: null, confirmModel: null, noDigest: false, steps: [], result: null, failure: null, message: '' });
+    this.patch({ phase: 'idle', plan: null, confirmModel: null, noDigest: false, hadSecret: false, steps: [], result: null, failure: null, message: '' });
   }
 
   private refuse(message: string): false {
@@ -296,7 +312,7 @@ export class WriteController implements Readable<WriteState> {
     if (!entry || !this.api.write || !document || !source) return this.refuse('Open a file and choose a radio first.');
     this.running = true;
     this.planned = null;
-    this.patch({ phase: 'planning', plan: null, confirmModel: null, noDigest: false, steps: [], result: null, failure: null, message: '' });
+    this.patch({ phase: 'planning', plan: null, confirmModel: null, noDigest: false, hadSecret: false, steps: [], result: null, failure: null, message: '' });
     const folder = backupLabel(this.backup());
     try {
       const image = this.session.imageForWrite();
@@ -334,7 +350,7 @@ export class WriteController implements Readable<WriteState> {
               refilled: false,
             };
       this.hasSecret = false;
-      this.patch({ phase: 'planned', plan: result, confirmModel: result.identity.model, noDigest: digest === null, message: digest === null ? 'The core gave no plan digest: no live run is offered.' : '' });
+      this.patch({ phase: 'planned', plan: result, confirmModel: result.identity.model, hadSecret: digest !== null && secret !== '', noDigest: digest === null, message: digest === null ? 'The core gave no plan digest: no live run is offered.' : '' });
       return true;
     } catch (e) {
       this.patch({ phase: 'failed', allowSecretChange: false, failure: failureOf(e, folder) });
@@ -376,7 +392,7 @@ export class WriteController implements Readable<WriteState> {
     this.planned = null;
     this.hasSecret = false;
     const folder = backupLabel(this.backup());
-    this.patch({ phase: 'running', plan: p.plan, confirmModel: null, steps: [], result: null, failure: null, message: '' });
+    this.patch({ phase: 'running', plan: p.plan, confirmModel: null, hadSecret: false, steps: [], result: null, failure: null, message: '' });
     try {
       const image = this.session.imageForWrite();
       if (!image.ok) {
