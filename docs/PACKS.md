@@ -82,6 +82,27 @@ pub fn toyclone_spec() -> &'static Spec {
 }
 ```
 
+A pack whose build script selects or derives dictionaries builds its spec from the folder that the script filled.
+The directory of `embed_spec!` is any expression that the compiler evaluates to a string at compile time, so
+`concat!` and `env!` work:
+
+```rust
+embed_spec!(
+    concat!(env!("OUT_DIR"), "/ble_only"),
+    ["fields.json", "enums.json", "undecoded.json", "check.json", "version.json", "protocol.json"]
+)
+.expect("the spec is valid")
+```
+
+`env!` is resolved for the pack's crate. A build script can also compute a path and pass it on with
+`cargo:rustc-env`. A path from `OUT_DIR` is absolute; a literal is relative to the file that calls the macro. The
+files are still embedded at compile time: a missing file stops the build, and a value that is known only at run time
+(a `String`) does not compile. The spec check tool reads source folders only and does not see generated files; the
+pack's tests validate them by building the spec. The Bluetooth-only variant of toypacket (`toypacketble`) is the
+example: its `build.rs` writes the six spec files of the variant (the five `tpble_*` formats renamed, `enums.json` and
+`version.json` as they are, `protocol.json` without `usb` and `ports`) into one folder of `OUT_DIR`, and writes the
+gate protocol without `usb` to a separate file.
+
 `fields.json` and `version.json` are required. Another `*.json` file in the list is kept raw (`Spec::dictionary`).
 `Spec::new` also checks unique keys, that references resolve, that fields lie inside their records and that the
 regions of every fixed layout tile it without a gap.

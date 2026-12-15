@@ -70,3 +70,35 @@ fn the_models_are_toypackets_and_the_pack_spec_has_no_port_rules() {
     let out = rigpack_proto::classify_ports(&packs, &ports).unwrap();
     assert_eq!(out[0]["packs"], serde_json::json!(["toypacket"]));
 }
+
+#[test]
+fn the_spec_has_six_dictionaries_from_one_folder_related_to_toypackets_files() {
+    let spec = TOYPACKET_BLE.spec();
+    let mut names: Vec<&str> = spec.dictionary_names().collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "check.json",
+            "enums.json",
+            "fields.json",
+            "protocol.json",
+            "undecoded.json",
+            "version.json"
+        ]
+    );
+    let own = |name: &str| -> Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("spec")
+            .join(name);
+        json(&std::fs::read_to_string(path).unwrap())
+    };
+    for name in ["enums.json", "version.json"] {
+        assert_eq!(spec.dictionary(name).unwrap(), &own(name), "{name}");
+    }
+    let mut expected = own("protocol.json");
+    let map = expected.as_object_mut().unwrap();
+    map.remove("usb");
+    map.remove("ports");
+    assert_eq!(spec.dictionary("protocol.json").unwrap(), &expected);
+}
