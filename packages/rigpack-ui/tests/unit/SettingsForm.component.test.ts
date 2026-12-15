@@ -90,6 +90,19 @@ describe('SettingsForm: dependency rules', () => {
     expect(container.querySelector('[data-reason="theme"]')).toBeNull();
   });
 
+  it('selects a locked setting by a click or the focus of its row', async () => {
+    const { session } = openSession(ruled);
+    const selected: string[] = [];
+    const { container } = render(SettingsForm, { props: { st: session.state, session, onselect: (key: string) => selected.push(key) } });
+    const row = container.querySelector('#s-volume')!.closest('.setting') as HTMLElement;
+    expect(row.getAttribute('tabindex')).toBe('0');
+    await fireEvent.click(row);
+    await fireEvent.focusIn(row);
+    expect(selected).toEqual(['volume', 'volume']);
+    await fireEvent.click(screen.getByText('theme', { selector: 'label' }));
+    expect(selected.at(-1)).toBe('theme');
+  });
+
   it('shows the declared side effects of a setting as a hint next to its control', () => {
     const { session } = openSession(ruled);
     const { container } = render(SettingsForm, { props: { st: session.state, session } });

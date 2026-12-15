@@ -1,0 +1,84 @@
+/* The kit's design tokens (SPEC R15, ADR 0043): CSS custom properties with the prefix --rp-.
+   Colour: light by default; dark by data-rp-scheme="dark", or by the system setting when no scheme attribute is set.
+   Density: comfortable by default; data-rp-density="compact" gives smaller spacing and controls.
+   A product themes the kit by redeclaring these properties, never by styling a kit class. */
+:root,
+[data-rp-scheme='light'] {
+  /* colour */
+  --rp-color-bg: #fafbfc;
+  --rp-color-surface: #ffffff;
+  --rp-color-text: #1b2330;
+  --rp-color-muted: #5d6879;
+  --rp-color-line: #d6dbe3;
+  --rp-color-accent: #2554a8;
+  --rp-color-accent-text: #ffffff;
+  --rp-color-error: #b3261e;
+  --rp-color-warn: #8a5a00;
+  --rp-color-ok: #1d6b45;
+  --rp-color-selected: #fff3c4;
+  /* type */
+  --rp-text-sm: 0.85rem;
+  --rp-text-md: 0.95rem;
+  --rp-text-lg: 1.25rem;
+  --rp-weight-normal: 400;
+  --rp-weight-strong: 650;
+  /* font family */
+  --rp-font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --rp-font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  /* spacing and density (comfortable) */
+  --rp-space-1: 4px;
+  --rp-space-2: 8px;
+  --rp-space-3: 12px;
+  --rp-space-4: 16px;
+  --rp-control-height: 2.25rem;
+  /* radius */
+  --rp-radius: 6px;
+  /* focus */
+  --rp-focus-color: #1a73e8;
+  --rp-focus-width: 3px;
+  --rp-focus-offset: 2px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-rp-scheme]) {
+    --rp-color-bg: #14181f;
+    --rp-color-surface: #1b2029;
+    --rp-color-text: #e8ecf2;
+    --rp-color-muted: #9aa5b6;
+    --rp-color-line: #333b48;
+    --rp-color-accent: #7ba3f0;
+    --rp-color-accent-text: #0d1320;
+    --rp-color-error: #ff8a80;
+    --rp-color-warn: #f0c060;
+    --rp-color-ok: #6fd3a0;
+    --rp-color-selected: #3a3420;
+    --rp-focus-color: #8ab4f8;
+  }
+}
+
+:root[data-rp-scheme='dark'],
+[data-rp-scheme='dark'] {
+  --rp-color-bg: #14181f;
+  --rp-color-surface: #1b2029;
+  --rp-color-text: #e8ecf2;
+  --rp-color-muted: #9aa5b6;
+  --rp-color-line: #333b48;
+  --rp-color-accent: #7ba3f0;
+  --rp-color-accent-text: #0d1320;
+  --rp-color-error: #ff8a80;
+  --rp-color-warn: #f0c060;
+  --rp-color-ok: #6fd3a0;
+  --rp-color-selected: #3a3420;
+  --rp-focus-color: #8ab4f8;
+}
+
+:root[data-rp-density='compact'],
+[data-rp-density='compact'] {
+  --rp-text-sm: 0.8rem;
+  --rp-text-md: 0.88rem;
+  --rp-space-1: 2px;
+  --rp-space-2: 4px;
+  --rp-space-3: 6px;
+  --rp-space-4: 8px;
+  --rp-control-height: 1.75rem;
+}

@@ -12,7 +12,6 @@ export default defineConfig({
   plugins: [svelte()],
   resolve: { conditions: ['browser'] },
   optimizeDeps: { exclude: ['rigpack-js'] },
-  build: { target: 'esnext' },
   server: {
     host: '127.0.0.1',
     strictPort: true,

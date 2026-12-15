@@ -28,18 +28,30 @@ const hits = (files: string[], pattern: RegExp): string[] => files.filter((f) =>
 describe('package.json', () => {
   const pkg = JSON.parse(read(path.join(packageDir, 'package.json'))) as Record<string, unknown>;
 
-  it('is a private ESM package with the two source exports and no build', () => {
+  it('is a private ESM package with the source exports and no build', () => {
     expect(pkg['name']).toBe('rigpack-ui');
     expect(pkg['private']).toBe(true);
     expect(pkg['type']).toBe('module');
     expect(pkg['version']).toBe('0.1.0');
     expect(pkg['license']).toBe('MIT');
     expect((pkg['engines'] as Record<string, string>)['node']).toBe('>=26.0.0');
-    const exports = pkg['exports'] as Record<string, Record<string, string>>;
-    expect(Object.keys(exports)).toEqual(['.', './logic']);
+    const exports = pkg['exports'] as Record<string, Record<string, string> | string>;
+    expect(Object.keys(exports)).toEqual(['.', './logic', './tokens.css']);
+    expect(exports['./tokens.css']).toBe('./src/design/tokens.css');
     expect(exports['.']).toEqual({ types: './src/index.ts', svelte: './src/index.ts', default: './src/index.ts' });
     expect(exports['./logic']).toEqual({ types: './src/logic/index.ts', default: './src/logic/index.ts' });
     expect(JSON.stringify(exports)).not.toContain('dist');
+  });
+
+  it('pins the three component-base candidates exactly as devDependencies, for the harness comparison page only', () => {
+    const dev = pkg['devDependencies'] as Record<string, string>;
+    expect(dev['bits-ui']).toBe('2.22.0');
+    expect(dev['melt']).toBe('0.44.0');
+    expect(dev['@internationalized/date']).toBe('3.12.4');
+    expect(dev['@melt-ui/svelte']).toBeUndefined();
+    expect(pkg['dependencies']).toBeUndefined();
+    expect(Object.values(pkg['peerDependencies'] as Record<string, string>)).toEqual(['*', '5.59.2']);
+    for (const [name, range] of Object.entries(dev)) expect(range, name).not.toMatch(/^[\^~><*]/);
   });
 
   it('runs no generator and has rigpack-js as a plain-range peer and a workspace dev dependency', () => {
@@ -62,6 +74,16 @@ describe('sources', () => {
     expect(logicFiles.length).toBeGreaterThan(5);
     expect(hits(logicFiles, /from\s+['"]svelte|\.svelte['"]/)).toEqual([]);
     expect(sources.filter((f) => /generated|menu/i.test(rel(f)))).toEqual([]);
+  });
+
+  it('keep the shared UI state free of Svelte', () => {
+    const stateFiles = sources.filter((f) => f.includes(`${path.sep}state${path.sep}`));
+    expect(stateFiles.length).toBeGreaterThan(1);
+    expect(hits(stateFiles, /from\s+['"]svelte|\.svelte['"]/)).toEqual([]);
+  });
+
+  it('import no component-base candidate: those are for the harness comparison page only', () => {
+    expect(hits(sources, /['"](?:bits-ui|melt|@internationalized\/date)(?:\/[^'"]*)?['"]/)).toEqual([]);
   });
 
   it('import only types from rigpack-js, and load no module', () => {
@@ -94,10 +116,13 @@ describe('tests', () => {
   it('have a component test for every component and import every logic module', () => {
     const unit = tests.filter((f) => f.includes(`${path.sep}unit${path.sep}`));
     const names = unit.map((f) => path.basename(f));
-    for (const component of sources.filter((f) => f.endsWith('.svelte') && f.includes('components'))) {
+    for (const component of sources.filter((f) => f.endsWith('.svelte') && /[\\/](?:components|shells)[\\/]/.test(f))) {
       expect(names, component).toContain(`${path.basename(component, '.svelte')}.component.test.ts`);
     }
     const unitText = unit.map(read).join('\n');
+    for (const module of sources.filter((f) => f.includes(`${path.sep}state${path.sep}`))) {
+      expect(unitText, module).toContain(`state/${path.basename(module, '.ts')}.js`);
+    }
     for (const module of sources.filter((f) => f.includes(`${path.sep}logic${path.sep}`) && !f.endsWith('index.ts'))) {
       expect(unitText, module).toContain(`logic/${path.basename(module, '.ts')}.js`);
     }
@@ -122,7 +147,18 @@ describe('the end-to-end tier', () => {
   const harness = e2e.filter((f) => f.includes(`${path.sep}harness${path.sep}`));
 
   it('has a harness page, a spec and one chromium project, and no other browser', () => {
-    expect(harness.map((f) => path.basename(f)).sort()).toEqual(['index.html', 'main.ts', 'vite.config.ts']);
+    expect(harness.map((f) => path.basename(f)).sort()).toEqual([
+      'Bits.svelte',
+      'Melt.svelte',
+      'Own.svelte',
+      'compare.html',
+      'compare.ts',
+      'index.html',
+      'main.ts',
+      'second-theme.css',
+      'size.vite.config.ts',
+      'vite.config.ts',
+    ]);
     expect(e2e.some((f) => f.endsWith('.spec.ts'))).toBe(true);
     const config = read(path.join(packageDir, 'playwright.config.ts'));
     expect(config.match(/name:\s*'[^']+'/g)).toEqual(["name: 'chromium'"]);
@@ -140,7 +176,7 @@ describe('the end-to-end tier', () => {
 
   it('keeps the exports of the package and imports nothing of tests/ into src', () => {
     const pkg = JSON.parse(read(path.join(packageDir, 'package.json'))) as { exports: Record<string, unknown> };
-    expect(Object.keys(pkg.exports)).toEqual(['.', './logic']);
+    expect(Object.keys(pkg.exports)).toEqual(['.', './logic', './tokens.css']);
     expect(hits(sources, /from\s+['"][^'"]*tests\//)).toEqual([]);
   });
 

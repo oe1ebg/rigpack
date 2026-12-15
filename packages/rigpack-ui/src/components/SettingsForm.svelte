@@ -7,8 +7,10 @@
   interface Props {
     st: SessionState;
     session: Session;
+    /** Called with the key of a setting when it is clicked or takes the focus (the shell's inspector shows that setting). */
+    onselect?: (key: string) => void;
   }
-  let { st, session }: Props = $props();
+  let { st, session, onselect }: Props = $props();
 
   let errors: Record<string, string> = $state({});
   // the form is built from `settingsGet` at run time: type, choices, range, unit and read-only flag of each setting
@@ -45,7 +47,19 @@
     {/if}
     <div class="settings">
       {#each fields as f (f.key)}
-        <div class="setting" class:bad={errors[f.key]} class:locked={!f.editable && !f.readOnly}>
+        <!-- a locked or read-only setting has no control that takes the focus: its row does, so it can be selected -->
+        {@const rowFocus = onselect !== undefined && (!f.editable || f.readOnly || f.kind === 'complex' || f.kind === 'redacted')}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div
+          class="setting"
+          class:bad={errors[f.key]}
+          class:locked={!f.editable && !f.readOnly}
+          role={rowFocus ? 'group' : undefined}
+          aria-label={rowFocus ? `Details of ${f.key}` : undefined}
+          tabindex={rowFocus ? 0 : undefined}
+          onfocusin={() => onselect?.(f.key)}
+          onclick={() => onselect?.(f.key)}
+        >
           <label for={`s-${f.key}`}>{f.key}</label>
           {#if f.kind === 'redacted'}
             <code class="json redacted" id={`s-${f.key}`}>{displayValue(f.value, true)}</code>
@@ -70,3 +84,10 @@
     </div>
   {/if}
 </section>
+
+<style>
+  /* a click on a disabled control reaches its row, which selects the setting */
+  .setting :disabled {
+    pointer-events: none;
+  }
+</style>

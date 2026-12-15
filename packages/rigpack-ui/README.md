@@ -42,6 +42,21 @@ pnpm --filter rigpack-ui lint              # eslint and svelte-check
 pnpm --filter rigpack-ui test:e2e          # the end-to-end test in Chromium (`just browser-tier` once; `pnpm -r build` first)
 ```
 
+## The advanced shell and the design tokens (ADR 0043)
+
+- `mount({ target, api, platform, shell: 'advanced' })` starts the advanced shell (toolbar, navigation, workspace, inspector, a
+  findings area that takes no space when empty, a status line with file, changes, check and radio items) over the same session.
+  Without `shell` the existing `App` starts. The shell also takes `scheme` (`light` or `dark`), `density` (`comfortable` or
+  `compact`) and a `header` snippet for the named header slot.
+- `import 'rigpack-ui/tokens.css'` loads the design tokens: CSS custom properties with the prefix `--rp-` for colour, type, font
+  family, spacing, radius and focus. `data-rp-scheme="dark"` and `data-rp-density="compact"` choose the dark scheme and the
+  compact density. A product themes the kit by redeclaring these properties, never by styling a kit class.
+- The shared UI state (selection, find text, radio status) is in `src/state/`, without Svelte.
+- The harness page reads the URL parameters `shell=advanced`, `theme=second`, `scheme=dark` and `density=compact`. The review
+  screens of the end-to-end scenarios go to `test-results/review/` (git-ignored). The comparison of three component bases is on
+  `/compare.html` of the harness and written up in `docs/UI-PROTOTYPE.md`. The target is accessibility by keyboard, visible focus
+  and text labels; the package claims no conformance to a standard.
+
 `tests/e2e/` holds the end-to-end test (Playwright, Chromium only): a harness page that mounts the App from source with the
 built rigpack-js and an in-memory Platform, and one test that edits a synthetic image through the page. See
 `tests/e2e/README.md`. It is outside coverage.

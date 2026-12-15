@@ -26,7 +26,10 @@ export function kindCss(): string {
   return (
     `:root{${vars(KIND_COLOURS.light)}}` +
     `@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){${vars(KIND_COLOURS.dark)}}}` +
-    `:root[data-theme="dark"]{${vars(KIND_COLOURS.dark)}}`
+    `:root[data-theme="dark"]{${vars(KIND_COLOURS.dark)}}` +
+    // a scheme forced by the shell's `data-rp-scheme` wins over the system setting and `data-theme`
+    `:root[data-rp-scheme="light"],[data-rp-scheme="light"]{${vars(KIND_COLOURS.light)}}` +
+    `:root[data-rp-scheme="dark"],[data-rp-scheme="dark"]{${vars(KIND_COLOURS.dark)}}`
   );
 }
 
