@@ -20,7 +20,7 @@ function walk(dir: string): string[] {
 const read = (file: string): string => readFileSync(file, 'utf-8');
 const sources = walk(path.join(packageDir, 'src'));
 const tests = walk(path.join(packageDir, 'tests')).filter((f) => path.basename(f) !== SELF);
-const rel = (f: string): string => path.relative(packageDir, f);
+const rel = (f: string): string => path.relative(packageDir, f).split(path.sep).join('/');
 
 /** The files whose text matches `pattern`. */
 const hits = (files: string[], pattern: RegExp): string[] => files.filter((f) => pattern.test(read(f))).map(rel);
