@@ -120,6 +120,50 @@ fn a_valid_spec_loads_and_answers_lookups() {
     assert_eq!(s.normalisation_rules_of_kind("x").count(), 0);
 }
 
+/// The made-up description of a clone stream (guesses, no real radio).
+fn wire_facts() -> Value {
+    json!({
+        "evidence": "?",
+        "source": ["guess"],
+        "frames": [
+            {"kind": "start", "first_byte": "a1", "size": 3},
+            {"kind": "data", "first_byte": "b2",
+             "length": {"offset": 1, "width": 1},
+             "address": {"offset": 2, "width": 1, "order": "be", "meaning": "byte address in the image"},
+             "payload_from": 3}
+        ],
+        "checksum": {"kind": "sum8", "covers": "all earlier bytes of the frame", "stored": "last byte"},
+        "assembly": {"image_size": 16, "by": "address", "sent": [[0, 8], [12, 16]], "fill": "ff"}
+    })
+}
+
+#[test]
+fn clone_stream_facts_live_in_the_format_params() {
+    let files = with(demo(), "fields.json", |v| {
+        v["formats"][0]["params"] = json!({"wire": wire_facts()});
+    });
+    let s = build(files).expect("params.wire loads");
+    let p = &s.format("demo_image").unwrap().params;
+    assert_eq!(p["wire"], wire_facts());
+    assert_eq!(p["wire"]["frames"][1]["first_byte"], "b2");
+    assert_eq!(p["wire"]["checksum"]["kind"], "sum8");
+    assert_eq!(p["wire"]["assembly"]["sent"], json!([[0, 8], [12, 16]]));
+
+    let files = with(demo(), "fields.json", |v| {
+        v["formats"][0]["wire"] = wire_facts();
+    });
+    let e = err(build(files));
+    assert!(
+        e.contains("fields.json")
+            && e.contains("wire")
+            && e.contains("the property is not allowed"),
+        "{e}"
+    );
+
+    let s = build(demo()).unwrap();
+    assert!(s.format("demo_image").unwrap().params.is_null());
+}
+
 #[test]
 fn layouts_belong_to_models() {
     let s = build(demo()).unwrap();
