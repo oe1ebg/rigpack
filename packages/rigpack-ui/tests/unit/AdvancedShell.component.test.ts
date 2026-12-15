@@ -166,6 +166,35 @@ describe('AdvancedShell', () => {
     expect(bare.querySelector('header')?.textContent).toContain('rigpack');
   });
 
+  it('follows the findings of the current report after an edit', async () => {
+    const found = [finding({ code: 'after-edit-code' })];
+    const check = (bytes: unknown) => {
+      const edited = new TextDecoder().decode(bytes as Uint8Array).includes('edited');
+      return { format: 'madeup_img', findings: edited ? found : [], notes: [], ok: !edited };
+    };
+    await open({ check });
+    expect(screen.queryByRole('region', { name: 'Findings' })).toBeNull();
+    await go(LIST);
+    await fireEvent.click(screen.getByText('Two'));
+    await fireEvent.change(screen.getByLabelText('label'), { target: { value: 'Zwei' } });
+    expect(screen.getByRole('region', { name: 'Findings' }).textContent).toContain('after-edit-code');
+    expect(status().textContent).toContain('1 finding');
+    await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.queryByRole('region', { name: 'Findings' })).toBeNull();
+    expect(status().textContent).toContain('No findings');
+  });
+
+  it('shows why a list cannot be read instead of an empty table', async () => {
+    await open({
+      channelsGet: () => {
+        throw new Error('no template for the redacted secret');
+      },
+    });
+    await go(LIST);
+    expect(screen.getByRole('alert').textContent).toContain('no template for the redacted secret');
+    expect(screen.queryByText('This list is empty.')).toBeNull();
+  });
+
   it('shows the refusal of an edit in the inspector, not as a banner', async () => {
     await open({ channelsSet: () => ({ document: null, applied: false, created: false, changed: [], findings: [finding({ code: 'refused-code' })] }) });
     await go(LIST);

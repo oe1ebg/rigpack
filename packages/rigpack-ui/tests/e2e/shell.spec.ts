@@ -142,9 +142,16 @@ async function tabTo(page: Page, target: Locator): Promise<void> {
       const el = document.activeElement as HTMLElement | null;
       if (!el || el === document.body) return null;
       const s = getComputedStyle(el);
-      return { outline: s.outlineStyle !== 'none' && s.outlineWidth !== '0px', shadow: s.boxShadow !== 'none' };
+      // the focus tokens as computed values, resolved where the control is
+      const probe = document.createElement('span');
+      probe.style.outline = 'var(--rp-focus-width) solid var(--rp-focus-color)';
+      (el.closest('.rp-shell') ?? document.body).append(probe);
+      const t = getComputedStyle(probe);
+      const tokens = [t.outlineStyle, t.outlineWidth, t.outlineColor];
+      probe.remove();
+      return { got: [s.outlineStyle, s.outlineWidth, s.outlineColor], tokens };
     });
-    if (focus) expect(focus.outline || focus.shadow).toBe(true);
+    if (focus) expect(focus.got).toEqual(focus.tokens);
     if (await target.evaluate((el) => el === document.activeElement).catch(() => false)) return;
   }
   throw new Error('the Tab key never reached the control');
@@ -225,6 +232,33 @@ test('the URL parameters choose the shell, the scheme, the density and the secon
   expect(comfortable).toBe('16px');
   await ready(page, 'shell=advanced&density=compact');
   expect(await page.locator('.rp-shell').evaluate((el) => getComputedStyle(el).getPropertyValue('--rp-space-4'))).toBe('8px');
+});
+
+test('a forced scheme also colours the byte map, the status line keeps its height and a locked setting can be selected', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const zero: string[] = [];
+  for (const scheme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme: scheme === 'dark' ? 'light' : 'dark' });
+    await ready(page, `shell=advanced&scheme=${scheme}`);
+    zero.push(await page.locator('.rp-shell').evaluate((el) => getComputedStyle(el).getPropertyValue('--c-zero')));
+  }
+  expect(zero).toEqual(['#2c3038', '#eceef2']);
+
+  await queue(page, BASE, base);
+  await toolbar(page).getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(statusLine(page)).toContainText(BASE);
+  const box = (await statusLine(page).boundingBox())!;
+  expect(box.height).toBeLessThan(120);
+
+  await ready(page, 'shell=advanced');
+  const toypacket = corpusOf('toypacket');
+  await queue(page, 'image_a_basic.tpimg', toypacket.bytesOf('files', 'image_a_basic.tpimg'));
+  await toolbar(page).getByRole('button', { name: 'Open', exact: true }).click();
+  await sections(page).getByRole('button', { name: 'Settings', exact: true }).click();
+  const locked = page.locator('.setting.locked').first();
+  await locked.click();
+  const key = (await locked.locator('label').innerText()).trim();
+  await expect(inspector(page).getByRole('heading', { name: key, exact: true })).toBeVisible();
 });
 
 test('the second theme changes colours, fonts and density through tokens only, and fills the header slot', async ({ page }) => {

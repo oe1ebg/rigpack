@@ -81,6 +81,22 @@ describe('Inspector', () => {
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
   });
 
+  it('shows a raw code of a choice field as an option without a name', () => {
+    const { session } = openSession({
+      channelsGet: (_d: unknown, list: unknown) => ({
+        pack: 'madeup',
+        list,
+        count: 1,
+        columns: [{ key: 'mode', type: 'enum', choices: ['alpha', 'beta'], range: null, unit: null, read_only: false }],
+        entries: [{ slot: 0, mode: 5 }],
+      }),
+    });
+    render(Inspector, { props: props(session, ui({ entry: 0 })) });
+    const select = screen.getByLabelText('mode') as HTMLSelectElement;
+    expect(select.value).toBe('5');
+    expect(select.selectedOptions[0]?.textContent).toBe('5 (no name)');
+  });
+
   it('shows the help of the current setting', () => {
     const { session } = openSession();
     render(Inspector, { props: { ...props(session, ui({ view: 'settings', setting: 'volume' })) } });

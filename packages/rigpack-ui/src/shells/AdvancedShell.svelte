@@ -174,7 +174,9 @@
         </section>
       {:else if ui.view === 'overview'}<Overview {st} />
       {:else if ui.view === 'list'}
-        {#if list}
+        {#if got && !got.ok}
+          <p class="error-text" role="alert">{got.error}</p>
+        {:else if list}
           <EntryTable
             listName={list.list}
             {columns}
@@ -213,6 +215,7 @@
     --warn: var(--rp-color-warn);
     --ok: var(--rp-color-ok);
     --sel: var(--rp-color-selected);
+    --stroke: var(--rp-color-bg);
     display: grid;
     grid-template-rows: auto auto auto 1fr auto;
     min-height: 100vh;
@@ -220,6 +223,17 @@
     color: var(--rp-color-text);
     font-family: var(--rp-font-family);
     font-size: var(--rp-text-md);
+  }
+  /* a forced scheme also applies to the native controls */
+  .rp-shell[data-rp-scheme='light'] {
+    color-scheme: light;
+  }
+  .rp-shell[data-rp-scheme='dark'] {
+    color-scheme: dark;
+  }
+  /* the findings area (row 3) is absent without findings: the body and the status line keep their rows */
+  .rp-shell > :global(:last-child) {
+    grid-row: 5;
   }
   .rp-shell :global(:focus-visible) {
     outline: var(--rp-focus-width) solid var(--rp-focus-color);
@@ -265,6 +279,7 @@
     overflow: auto;
   }
   .body {
+    grid-row: 4;
     display: grid;
     grid-template-columns: minmax(9rem, 13rem) minmax(0, 1fr) minmax(14rem, 22rem);
     min-height: 0;

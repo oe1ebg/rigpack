@@ -84,6 +84,8 @@
           <label>
             <span class="label">{c.key}</span>
             <select disabled={isLocked(c)} value={String(entry[c.key] ?? '')} onchange={(ev) => commit(c, ev.currentTarget.value, ev.currentTarget)}>
+              <!-- a raw code without a name is still shown -->
+              {#if entry[c.key] !== undefined && !(c.choices ?? []).includes(String(entry[c.key]))}<option value={String(entry[c.key])}>{String(entry[c.key])} (no name)</option>{/if}
               {#each c.choices ?? [] as choice (choice)}<option value={choice}>{choice}</option>{/each}
             </select>
           </label>
