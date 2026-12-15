@@ -62,6 +62,9 @@ for (const { title, native } of candidates) {
     } else {
       await page.keyboard.press('Enter');
       const highlighted = page.locator('[role="option"][data-highlighted]');
+      // start at the first option: not every candidate wraps the arrow keys from the last option to the first
+      await expect(highlighted).toHaveCount(1);
+      await page.keyboard.press('Home');
       for (let i = 0; i <= choices.length; i++) {
         if (((await highlighted.first().innerText().catch(() => '')) || '').trim() === target) break;
         await page.keyboard.press('ArrowDown');

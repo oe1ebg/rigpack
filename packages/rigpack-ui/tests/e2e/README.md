@@ -24,6 +24,7 @@ Playwright in headless Chromium (one project) over a harness page. SPEC R15, ADR
   git-ignored Playwright output folder; nothing there is committed.
 - `compare.spec.ts` checks the comparison page: keyboard use, visible focus and accessible names for each of three candidates,
   and the second theme on each. See `docs/UI-PROTOTYPE.md`.
+- `harness/size.vite.config.ts` measures the bundle size of one candidate per run (the command is in `docs/UI-PROTOTYPE.md`).
 - `support/corpus.ts` reads the synthetic files in Node, relative to this folder.
 
 Run: `pnpm -r build`, then `just browser-tier` (once), then `pnpm --filter rigpack-ui run test:e2e`. `tools/ci.sh --integration`

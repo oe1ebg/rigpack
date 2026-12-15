@@ -156,6 +156,7 @@ describe('the end-to-end tier', () => {
       'index.html',
       'main.ts',
       'second-theme.css',
+      'size.vite.config.ts',
       'vite.config.ts',
     ]);
     expect(e2e.some((f) => f.endsWith('.spec.ts'))).toBe(true);

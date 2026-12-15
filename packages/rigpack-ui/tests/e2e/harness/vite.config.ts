@@ -12,8 +12,6 @@ export default defineConfig({
   plugins: [svelte()],
   resolve: { conditions: ['browser'] },
   optimizeDeps: { exclude: ['rigpack-js'] },
-  // `vite build` over this config builds both pages: the sizes of the comparison page's candidate chunks (docs/UI-PROTOTYPE.md)
-  build: { target: 'esnext', rollupOptions: { input: { index: path.resolve(here, 'index.html'), compare: path.resolve(here, 'compare.html') } } },
   server: {
     host: '127.0.0.1',
     strictPort: true,
