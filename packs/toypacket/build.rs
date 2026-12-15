@@ -1,10 +1,12 @@
 //! Derives the spec of the Bluetooth-only variant (`src/ble_only.rs`) from toypacket's own spec files into `OUT_DIR`,
 //! so there is no second hand-written copy of any of them.
 //!
-//! * `protocol.json`: the protocol without `usb`; the compiled-in gate protocol of the variant.
-//! * `pack_protocol.json`: the same without `ports` too, for the variant pack's spec: a radio that is reached only over
-//!   Bluetooth owns no serial port, so it adds nothing to the port classes of a kit that also holds toypacket.
-//! * `fields.json`, `check.json`, `undecoded.json`: the format names (and the region keys under them) renamed.
+//! * `ble_only/`: the six files of the variant's spec, built by one `embed_spec!` call: `fields.json`, `check.json` and
+//!   `undecoded.json` with the format names (and the region keys under them) renamed, `enums.json` and `version.json`
+//!   as they are, and `protocol.json` without `usb` and without `ports` (a radio that is reached only over Bluetooth
+//!   owns no serial port, so it adds nothing to the port classes of a kit that also holds toypacket).
+//! * `ble_only_gate.json`: the protocol without `usb`; the compiled-in gate protocol of the variant. It stays apart
+//!   from the spec's `protocol.json`.
 
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -63,7 +65,8 @@ fn write(out: &Path, name: &str, value: &Value) {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("ble_only");
+    let base = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    let out = base.join("ble_only");
     fs::create_dir_all(&out).expect("OUT_DIR accepts folders");
 
     let mut protocol = read("protocol.json");
@@ -71,15 +74,18 @@ fn main() {
     map.remove("usb")
         .expect("toypacket's protocol declares usb");
     assert!(map.contains_key("ble"), "toypacket's protocol declares ble");
-    write(&out, "protocol.json", &protocol);
+    write(&base, "ble_only_gate.json", &protocol);
     if let Some(map) = protocol.as_object_mut() {
         map.remove("ports");
     }
-    write(&out, "pack_protocol.json", &protocol);
+    write(&out, "protocol.json", &protocol);
 
     for name in ["fields.json", "check.json", "undecoded.json"] {
         let mut value = read(name);
         rename(&mut value);
         write(&out, name, &value);
+    }
+    for name in ["enums.json", "version.json"] {
+        write(&out, name, &read(name));
     }
 }

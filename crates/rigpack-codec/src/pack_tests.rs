@@ -809,3 +809,21 @@ mod defaults_and_rules {
         );
     }
 }
+
+#[test]
+fn embed_spec_takes_an_absolute_directory_from_a_compile_time_expression() {
+    let spec = crate::embed_spec!(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/demo"),
+        [
+            "fields.json",
+            "enums.json",
+            "undecoded.json",
+            "check.json",
+            "normalisation.json",
+            "version.json",
+        ]
+    )
+    .expect("the demo spec is valid");
+    assert_eq!(spec.fields.len(), crate::testkit::demo_spec().fields.len());
+    assert!(spec.dictionary("normalisation.json").is_ok());
+}

@@ -9,7 +9,7 @@
 use std::sync::OnceLock;
 
 use rigpack_codec::format::Format;
-use rigpack_codec::{Detected, Document, FieldType, ImportOptions, Pack, Parsed};
+use rigpack_codec::{embed_spec, Detected, Document, FieldType, ImportOptions, Pack, Parsed};
 use rigpack_proto::{
     ApprovedImage, DeviceInfoDecl, DiagnosticDecl, DriverPack, FileDecl, FileName, GatePack,
     GeneratedValues, Identity, Machine, ModelAccess, OperatorSlot, OperatorValues, ProtoError,
@@ -24,8 +24,7 @@ pub struct TpBleGate;
 
 impl GatePack for TpBleGate {
     const ID: &'static str = "toypacketble";
-    const PROTOCOL: &'static str =
-        include_str!(concat!(env!("OUT_DIR"), "/ble_only/protocol.json"));
+    const PROTOCOL: &'static str = include_str!(concat!(env!("OUT_DIR"), "/ble_only_gate.json"));
     const REFINEMENTS: &'static [Refinement] = <TpGate as GatePack>::REFINEMENTS;
     const RESOLVERS: &'static [Resolver] = <TpGate as GatePack>::RESOLVERS;
 }
@@ -156,28 +155,21 @@ impl DriverPack for TpBleGate {
 
 /// The spec of the variant pack, built once from toypacket's dictionaries and the ones derived from them.
 pub fn tp_ble_spec() -> &'static Spec {
-    const FILES: &[(&str, &str)] = &[
-        (
-            "fields.json",
-            include_str!(concat!(env!("OUT_DIR"), "/ble_only/fields.json")),
-        ),
-        ("enums.json", include_str!("../spec/enums.json")),
-        (
-            "undecoded.json",
-            include_str!(concat!(env!("OUT_DIR"), "/ble_only/undecoded.json")),
-        ),
-        (
-            "check.json",
-            include_str!(concat!(env!("OUT_DIR"), "/ble_only/check.json")),
-        ),
-        ("version.json", include_str!("../spec/version.json")),
-        (
-            "protocol.json",
-            include_str!(concat!(env!("OUT_DIR"), "/ble_only/pack_protocol.json")),
-        ),
-    ];
     static SPEC: OnceLock<Spec> = OnceLock::new();
-    SPEC.get_or_init(|| Spec::new(FILES).expect("the toypacketble spec is valid"))
+    SPEC.get_or_init(|| {
+        embed_spec!(
+            concat!(env!("OUT_DIR"), "/ble_only"),
+            [
+                "fields.json",
+                "enums.json",
+                "undecoded.json",
+                "check.json",
+                "version.json",
+                "protocol.json",
+            ]
+        )
+        .expect("the toypacketble spec is valid")
+    })
 }
 
 /// A format of the variant: a name in its spec that no file matches.
