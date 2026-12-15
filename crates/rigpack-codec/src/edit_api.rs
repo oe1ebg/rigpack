@@ -1148,7 +1148,10 @@ fn add_core(
             }
         }
     }
-    validate(spec, &t.record, &entry, None, &derived)?;
+    // stored values of a duplicate are not user input: they may hold lossless keys or values with no listed code
+    if check_editable {
+        validate(spec, &t.record, &entry, None, &derived)?;
+    }
     let missing_ok = |f: &Field| {
         f.derived
             || derived.contains(f.key.as_str())

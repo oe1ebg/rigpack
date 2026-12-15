@@ -359,7 +359,17 @@ fn settings_text(v: &Value) -> Vec<String> {
 
 /// One line per side effect that an applied edit made (to stderr when the document goes to stdout).
 fn effects(call: &mut Call, facts: &Value, to_stdout: bool) {
-    for e in facts["effects"].as_array().into_iter().flatten() {
+    let nested = facts["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|x| x["effects"].as_array().into_iter().flatten());
+    for e in facts["effects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(nested)
+    {
         let text = format!(
             "side effect: {} {}: {} -> {} (caused by {})",
             e["action"].as_str().unwrap_or_default(),
