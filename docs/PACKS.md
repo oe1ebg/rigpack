@@ -1371,6 +1371,29 @@ offset, width or slot rule of its own.
   `kept_values`, `copy_differences`) place the original at the offset of the embedded part. Called for the embedded
   format alone, the copy is not among its pairs, so the embedded image builds and checks on its own. A lossless
   document does not keep a differing cross-format copy: a build rewrites it from the original.
+- **A block that is larger than the region it copies** (no schema change). A cross-format `copy_of` needs equal
+  sizes, and the `prefix` transform is for the opposite case, a copy that is smaller than its original. When a block
+  of format `b` starts with a repeat of a region of the embedded format `a` and the other bytes are its own, split
+  the block into adjacent top-level regions: one with `copy_of` whose size equals the original's size, and one or
+  more without `copy_of` for the own bytes. The own bytes may lie before or after the copy. The own region is decoded
+  through its own `record` or is of kind `unknown`. Each byte has one owner: the copy is derived from the original,
+  the own bytes are decoded or kept as they are. The copy functions write and compare only the copy region. A field
+  cannot span the border between the two regions, because each region has its own record. The own region must not
+  look like the embedded part: a region of kind `structure` without `record` and with the size of the embedded
+  layout would match the rule that finds the embedded part (`Spec::embedded_slot`); use another size, another kind or
+  a `record`. The same split works for a copy of a region of the same format. Example, a 4-byte original `a.head`,
+  a 16-byte block in format `b` made of a 4-byte copy (offset 20) and 12 own bytes (offset 24):
+
+  ```json
+  {"key": "b.block_copy", "format": "b", "layouts": ["l"], "offset": 20, "size": 4, "kind": "structure",
+   "name": "Block copy", "copy_of": "a.head"},
+  {"key": "b.block_own", "format": "b", "layouts": ["l"], "offset": 24, "size": 12, "kind": "unknown",
+   "name": "Block own bytes"}
+  ```
+
+  The two regions are adjacent: 20 + 4 = 24, and together they cover the 16 bytes of the block. The loader refuses the
+  one-region form (`size` 16 with `copy_of` `a.head`) and its error advises the split. The made-up toyclone container
+  is the working example, with the own bytes before the copy: the opaque blob followed by the settings mirror.
 - **`in_use`** (schema 0.1.15, a counted region with a record; ADR 0035). Which records are in use, with evidence marks,
   and exactly one of two sources: `bitmap`, the key of a bitmap field (bit `n` set, in the field's `bit_order`, means
   logical record `n` is in use; the record of the bitmap is held by a region without a count in every layout of

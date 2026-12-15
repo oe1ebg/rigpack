@@ -1232,8 +1232,16 @@ impl Spec {
             ));
         }
         if r.size != o.size {
+            let advice = if r.size > o.size {
+                format!(
+                    "; split the region into a copy region of {} bytes with copy_of and adjacent regions without copy_of for the other bytes",
+                    o.size
+                )
+            } else {
+                String::new()
+            };
             return bad(format!(
-                "copy_of {c} across the embedded format must have equal size: the copy has {} bytes, the original {}",
+                "copy_of {c} across the embedded format must have equal size: the copy has {} bytes, the original {}{advice}",
                 r.size, o.size
             ));
         }
