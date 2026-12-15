@@ -294,17 +294,25 @@ mod tests {
     #[test]
     fn every_kit_schema_is_at_major_1_and_the_after_1_0_rule_applies() {
         for (name, _) in SCHEMAS {
-            // the transcript schema has the owner-approved editorial patch 1.0.1 (issue 328)
-            let kit = if *name == "transcript.schema.json" {
-                "1.0.1"
-            } else {
-                "1.0.0"
+            // owner-approved changes after the freeze: the transcript editorial patch 1.0.1 (issue 328) and the
+            // additive minor 1.1.0 of the two result schemas (ADR 0044 S2, issue 377)
+            let kit = match *name {
+                "transcript.schema.json" => "1.0.1",
+                "machine_results.schema.json" | "mcp_results.schema.json" => "1.1.0",
+                _ => "1.0.0",
             };
             assert_eq!(schema_version(name).unwrap(), kit, "{name}");
-            for v in ["1.0.0", "1.0.7"] {
+            let minor_1 = kit == "1.1.0";
+            let accepted: &[&str] = if minor_1 {
+                &["1.0.0", "1.0.7", "1.1.0"]
+            } else {
+                &["1.0.0", "1.0.7"]
+            };
+            for v in accepted {
                 check_schema_version(v, name, "d").unwrap();
             }
-            for v in ["0.3.33", "0.1.16", "1.1.0", "2.0.0"] {
+            let next_minor = if minor_1 { "1.2.0" } else { "1.1.0" };
+            for v in ["0.3.33", "0.1.16", next_minor, "2.0.0"] {
                 let e = check_schema_version(v, name, "d").unwrap_err().to_string();
                 assert!(
                     e.contains(&format!(
