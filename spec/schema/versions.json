@@ -2,12 +2,12 @@
   "comment": "Version and sha256 of every kit schema. tools/spec_check.py compares them with the files: a schema change needs a version bump here and in the schema (SPEC R3).",
   "schemas": {
     "api_edit_case.schema.json": {
-      "version": "1.0.0",
-      "sha256": "65a0b5ca7212ac42097a2ecf24e00dead4d07ca044314c51e002d09b7ab3987a"
+      "version": "1.1.0",
+      "sha256": "98f570a782cd269cb408875b8b4ead0c1fa898a5dcf9f6c28e8749ca7857bd0f"
     },
     "binding_api.schema.json": {
-      "version": "1.0.0",
-      "sha256": "657ef5c62cd6cb9d9d3121e70abbf65e965df3b403046c159b4aab8be735aeb7"
+      "version": "1.1.0",
+      "sha256": "ea27d630897d1f9de714b176aa1c46493b3625cdd81b73f7a0c8ceb348a3ab69"
     },
     "build_result.schema.json": {
       "version": "1.0.0",
@@ -26,8 +26,8 @@
       "sha256": "7567bd98d9a939a3acfcde20cbd90e16bd35ec2bbf26b003bc01e988d8c9aa39"
     },
     "cli_results.schema.json": {
-      "version": "1.0.0",
-      "sha256": "32cc891221daf59989c434cebe0c731df56e07747855510fae93987dff55d2ac"
+      "version": "1.1.0",
+      "sha256": "3498969d3ba9de9d21f1be47d541317026d285cd2dc93e99e7aea2789d5d4a59"
     },
     "common.schema.json": {
       "version": "1.0.0",
@@ -70,8 +70,8 @@
       "sha256": "ee2a05d520ae76a4f2c3684085d8de01c5ee08e80b7388011e4cc39a46cab661"
     },
     "fields.schema.json": {
-      "version": "1.0.0",
-      "sha256": "304274043e386be2bc6a2162d6c136c975da6c17b19cea2639669e9e27ae72a4"
+      "version": "1.1.0",
+      "sha256": "516f1c1222e3d274fe780776048af73eed4afa02b963766e42ccbe12e72574fc"
     },
     "findings.schema.json": {
       "version": "1.0.0",
@@ -90,8 +90,8 @@
       "sha256": "60e8e4b82c9f85751c97082d8099a9e001520a071a57eed65f5556d9089d24c8"
     },
     "mcp_results.schema.json": {
-      "version": "1.1.0",
-      "sha256": "b1a92b5b2feb9aa0c57f2331e4442f43ba56acf35b6113c7e92370d1b22e2fa9"
+      "version": "1.2.0",
+      "sha256": "e18d083472d5444c2c48483a4937581f2bf79296b558b230cd2c7e075a0a010a"
     },
     "normalisation.schema.json": {
       "version": "1.0.0",

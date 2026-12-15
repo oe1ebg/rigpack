@@ -490,7 +490,7 @@ def test_the_conversion_dictionary_is_validated_against_its_schema(tree):
 def test_the_conversion_schema_is_versioned_and_a_change_needs_a_bump(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['conversion.schema.json']['version'] == '1.0.0'
-    assert versions['fields.schema.json']['version'] == '1.0.0'
+    assert versions['fields.schema.json']['version'] == '1.1.0'
     p = tree / 'spec' / 'schema' / 'conversion.schema.json'
     schema = load(p)
     schema['description'] += ' (changed)'
@@ -646,7 +646,7 @@ def test_padding_on_a_framing_of_another_kind_does_not_follow_the_schema(packet_
 def test_the_capture_import_schema_is_versioned_and_its_usb_fixtures_are_validated(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['capture_import.schema.json']['version'] == '1.0.0'
-    assert versions['cli_results.schema.json']['version'] == '1.0.0'
+    assert versions['cli_results.schema.json']['version'] == '1.1.0'
     assert problems_of(tree) == []
     p = tree / 'spec' / 'schema' / 'capture_import.schema.json'
     schema = load(p)

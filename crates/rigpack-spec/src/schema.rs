@@ -294,25 +294,28 @@ mod tests {
     #[test]
     fn every_kit_schema_is_at_major_1_and_the_after_1_0_rule_applies() {
         for (name, _) in SCHEMAS {
-            // owner-approved changes after the freeze: the transcript editorial patch 1.0.1 (issue 328) and the
-            // additive minor 1.1.0 of the two result schemas (ADR 0044 S2, issue 377)
+            // owner-approved changes after the freeze: the transcript editorial patch 1.0.1 (issue 328), the additive
+            // minor 1.1.0 of the two result schemas (ADR 0044 S2, issue 377) and the minors for the edit API additions
+            // and the presentation data (ADR 0043 decisions 3 and 5, issue 385)
             let kit = match *name {
                 "transcript.schema.json" => "1.0.1",
-                "machine_results.schema.json" | "mcp_results.schema.json" => "1.1.0",
+                "machine_results.schema.json"
+                | "fields.schema.json"
+                | "binding_api.schema.json"
+                | "api_edit_case.schema.json"
+                | "cli_results.schema.json" => "1.1.0",
+                "mcp_results.schema.json" => "1.2.0",
                 _ => "1.0.0",
             };
             assert_eq!(schema_version(name).unwrap(), kit, "{name}");
-            let minor_1 = kit == "1.1.0";
-            let accepted: &[&str] = if minor_1 {
-                &["1.0.0", "1.0.7", "1.1.0"]
-            } else {
-                &["1.0.0", "1.0.7"]
-            };
-            for v in accepted {
-                check_schema_version(v, name, "d").unwrap();
+            let (_, minor, _) = parse_semver(kit).unwrap();
+            for m in 0..=minor {
+                for v in [format!("1.{m}.0"), format!("1.{m}.7")] {
+                    check_schema_version(&v, name, "d").unwrap();
+                }
             }
-            let next_minor = if minor_1 { "1.2.0" } else { "1.1.0" };
-            for v in ["0.3.33", "0.1.16", next_minor, "2.0.0"] {
+            let next_minor = format!("1.{}.0", minor + 1);
+            for v in ["0.3.33", "0.1.16", next_minor.as_str(), "2.0.0"] {
                 let e = check_schema_version(v, name, "d").unwrap_err().to_string();
                 assert!(
                     e.contains(&format!(
@@ -589,7 +592,7 @@ mod tests {
                 assert_eq!(tier, "read-only", "{name}");
             }
         }
-        assert_eq!(defs.len(), 48);
+        assert_eq!(defs.len(), 52);
     }
 
     #[test]
@@ -735,6 +738,26 @@ mod tests {
                 json!({"list": "l", "removed": 1, "slots": [1], "applied": true, "findings": [], "document": {}}),
             ),
             (
+                "channels_add",
+                "doc_channels_add",
+                json!({"list": "l", "slot": null, "changed": [], "effects": [], "applied": false, "findings": [finding.clone()], "document": null}),
+            ),
+            (
+                "channels_duplicate",
+                "doc_channels_duplicate",
+                json!({"list": "l", "from": 1, "slot": 2, "applied": true, "findings": [], "document": {}}),
+            ),
+            (
+                "channels_move",
+                "doc_channels_move",
+                json!({"list": "l", "from": 1, "to": 2, "applied": true, "findings": [], "document": {}}),
+            ),
+            (
+                "channels_set_many",
+                "doc_channels_set_many",
+                json!({"list": "l", "entries": [{"slot": 1, "changed": ["name"], "effects": []}], "applied": true, "findings": [], "document": {}}),
+            ),
+            (
                 "settings_get",
                 "doc_settings_get",
                 json!({"pack": "p", "setting": null, "settings": []}),
@@ -770,6 +793,75 @@ mod tests {
                 "{cli}"
             );
         }
+    }
+
+    #[test]
+    fn a_field_may_carry_presentation_data() {
+        let check = |k: &str, v: Value| {
+            let mut f = json!({"key": "r.f", "record": "r", "offset": 0, "size": 1, "type": "u8", "kind": "decoded",
+                "evidence": "E", "source": ["capture"], "doc": "d"});
+            if !k.is_empty() {
+                f[k] = v;
+            }
+            validate_def("fields.schema.json", "field", &f, "field")
+        };
+        check("", Value::Null).unwrap();
+        for (k, good, bad) in [
+            ("label", json!("Name"), json!("")),
+            ("display_unit", json!("MHz"), json!("")),
+            ("group", json!("Audio"), json!(["Audio", "Tone"])),
+            ("order", json!(-1), json!(1.5)),
+            (
+                "display_format",
+                json!({"divisor": 1, "decimals": 9}),
+                json!({"divisor": 0, "decimals": 0}),
+            ),
+            (
+                "display_format",
+                json!({"divisor": 1000, "decimals": 0}),
+                json!({"divisor": 1, "decimals": 10}),
+            ),
+            (
+                "display_format",
+                json!({"divisor": 10, "decimals": 1}),
+                json!({"divisor": 10}),
+            ),
+        ] {
+            check(k, good).unwrap();
+            assert!(check(k, bad.clone()).is_err(), "{k}: {bad}");
+        }
+    }
+
+    #[test]
+    fn an_api_edit_case_takes_the_four_list_edits_and_a_request_error() {
+        let check = |call: Value, outcome: Value| {
+            let case = json!({"name": "n", "description": "d", "base": "b", "call": call, "outcome": outcome,
+                "covers": ["add"], "schema_version": "1.1.0"});
+            validate("api_edit_case.schema.json", &case, "case")
+        };
+        let bytes = json!({"kind": "bytes", "file": "f"});
+        for good in [
+            json!({"fn": "channels_add", "list": "l", "values": {}}),
+            json!({"fn": "channels_add", "list": "l", "values": {}, "at": 0}),
+            json!({"fn": "channels_duplicate", "list": "l", "slot": 1}),
+            json!({"fn": "channels_duplicate", "list": "l", "slot": 1, "at": 2}),
+            json!({"fn": "channels_move", "list": "l", "slot": 1, "to": 2}),
+            json!({"fn": "channels_set_many", "list": "l", "items": [{"slot": 1, "values": {}}]}),
+        ] {
+            check(good.clone(), bytes.clone()).unwrap();
+            check(good, json!({"kind": "error", "error": "request"})).unwrap();
+        }
+        for bad in [
+            json!({"fn": "channels_add", "list": "l"}),
+            json!({"fn": "channels_duplicate", "list": "l", "slot": 1, "to": 2}),
+            json!({"fn": "channels_move", "list": "l", "slot": 1}),
+            json!({"fn": "channels_set_many", "list": "l", "items": []}),
+            json!({"fn": "channels_set_many", "list": "l", "items": [{"slot": 1}]}),
+        ] {
+            assert!(check(bad.clone(), bytes.clone()).is_err(), "{bad}");
+        }
+        let move_call = json!({"fn": "channels_move", "list": "l", "slot": 1, "to": 2});
+        assert!(check(move_call, json!({"kind": "error"})).is_err());
     }
 
     #[test]
