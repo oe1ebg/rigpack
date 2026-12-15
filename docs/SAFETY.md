@@ -395,6 +395,31 @@ in every range of the view.
   the flag. A written report carries `secret_guard`: whether the guard checked, the flag, and the differing views with key,
   offset, size and region.
 
+### The expected plan of a write (ADR 0044 S2)
+
+A user interface or a tool confirms a dry-run plan first and writes later. The expected plan refuses the live write when
+the plan of that run is not the confirmed one.
+
+- A write dry run reports `plan_digest`: the lower-case hex SHA-256 of one canonical JSON object. The core defines it
+  once (`plan_digest` of rigpack-io); no shell computes it a second way.
+- The object holds `digest_version` (1), `image_sha256` (the image handed to the write, before the generated values are
+  laid in) and every field of the dry-run plan except `kind`, `missing` and `plan_digest`: identity, image size,
+  sessions, partial write, variants and the variant confirmation, model status, `allow_unverified`, compatibility, the
+  preserved parts and write kind, secret views, `allow_secret_change` and the operator values with the supplied values.
+  Keys are sorted by byte order at every level, arrays keep the plan order, there is no white space, and the text is
+  UTF-8.
+- The digest does not cover the live flag, the backup folder, the port, the host name, the adapter address, the reconnect
+  settings, the sources of the generated values or the per-run secret. A user interface drops a confirmation itself when
+  one of these changes (ADR 0044 decision 4).
+- A live write with an expected plan (CLI `--expected-plan`, Python `expected_plan`, wasm/JS `expectedPlan`) builds its
+  own plan with the same code as the dry run and compares the digests. A difference ends the run with `plan-differs`
+  (exit code 4): the error names both digests, and no line opened, no backup was read, no file was stored and no frame
+  was sent. The check comes after the checks a dry run also makes and after the backup-folder check.
+- MCP has no argument for it: the plan token of `radio_write_plan` carries the digest, and `radio_write` passes it on.
+- The expected plan reaches only this comparison: never a gate, an allowlist, a write set, an opt-in, the image policy,
+  the model access or any other check. With a matching digest the write runs as without the option. It is not
+  remembered. A dry run ignores it, and the restore run has no such option.
+
 ### Stored payload and plan (ADR 0033 WP19, P49)
 
 Every live write, and the write step of a live restore, keeps the exact bytes it sends and the plan of the write, so

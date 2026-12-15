@@ -419,7 +419,7 @@ fn device_info<'py>(
 
 /// `write` over the fakes.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false, operator_values=None, secret=None, secret_env=None, stream=None, packet=None, data_base=None, interrupt_ask=None, gatt=None))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false, operator_values=None, secret=None, secret_env=None, stream=None, packet=None, data_base=None, interrupt_ask=None, gatt=None, expected_plan=None))]
 #[allow(clippy::too_many_arguments)]
 fn write<'py>(
     py: Python<'py>,
@@ -443,6 +443,7 @@ fn write<'py>(
     data_base: Option<PathBuf>,
     interrupt_ask: Option<usize>,
     gatt: Option<Vec<PathBuf>>,
+    expected_plan: Option<&str>,
 ) -> PyResult<Bound<'py, PyAny>> {
     let (secret, secret_env) = rigpack_py::radio::secret_pair(py, secret, secret_env)?;
     let rig = Rig::new(py, stream, packet, data_base, Vec::new())?;
@@ -462,6 +463,7 @@ fn write<'py>(
         allow_secret_change,
         host_name,
         adapter_address,
+        expected_plan,
     };
     let mut io = rig.io_gatt(py, interrupt_ask, gatt)?;
     let r = rigpack_py::guard(py, || write_with(py, &mut io, &args));

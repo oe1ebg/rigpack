@@ -143,6 +143,12 @@ export interface WriteOptions {
    */
   operatorValues?: Record<string, number | string>;
   /**
+   * The `plan_digest` of the dry run the user confirmed (ADR 0044 S2). A live write whose own plan has another digest
+   * rejects with the driver error `plan-differs` before the transport is opened: no backup read, no file, no frame. A
+   * dry run ignores it. It must be a string (anything else is a `request` error) and is never kept for a later write.
+   */
+  expectedPlan?: string;
+  /**
    * There is no option for model compatibility (P45): the product declares, at compile time, which pairs of an image
    * model and a radio model a write accepts (write as is, or convert by a declared rule). The dry run lists them in
    * `compatibility`, and a written result names the outcome there. An undeclared pair ends with `model-mismatch`.
@@ -173,7 +179,7 @@ export interface RadioModule {
   radios(): unknown;
   identify(radio: string): SessionLike;
   read(radio: string, model: string, backupDir?: string, mode?: string, secret?: string): SessionLike;
-  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; clone?: boolean; allowSecretChange?: boolean; operatorValues?: Record<string, number | string>; hostName?: string; adapterAddress?: string; secret?: string }): SessionLike;
+  write(radio: string, image: Uint8Array, options: { live: boolean; backupDir?: string; allBlocks: boolean; confirmVariant?: boolean; allowUnverified?: boolean; clone?: boolean; allowSecretChange?: boolean; operatorValues?: Record<string, number | string>; hostName?: string; adapterAddress?: string; secret?: string; expectedPlan?: string }): SessionLike;
   defaultBackupDir(platform: string, home?: string, xdgDataHome?: string, appData?: string): string;
 }
 
@@ -217,6 +223,13 @@ function secretOf(secret: unknown): string | undefined {
   if (secret === undefined) return undefined;
   if (typeof secret !== 'string') throw new RigpackError('request', 'secret must be a string');
   return secret;
+}
+
+/** The confirmed plan of a write: a string, or none. Any other value is a request error before a session exists. */
+function expectedPlanOf(expectedPlan: unknown): string | undefined {
+  if (expectedPlan === undefined) return undefined;
+  if (typeof expectedPlan !== 'string') throw new RigpackError('request', 'expectedPlan must be a string');
+  return expectedPlan;
 }
 
 /** The radio API over one module. */
@@ -298,6 +311,7 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
       const allBlocks = options.allBlocks === true;
       const confirmVariant = options.confirmVariant === true;
       const secret = secretOf(options.secret);
+      const expectedPlan = expectedPlanOf(options.expectedPlan);
       const session = guard(() =>
         m.write(radio.id, image, {
           live,
@@ -314,6 +328,7 @@ export function radioApi(m: RadioModule, environment: { node?: boolean } = {}): 
           ...(typeof options.adapterAddress === 'string' ? { adapterAddress: options.adapterAddress } : {}),
           // the secret of this run only: handed to the core, never kept here
           ...(secret !== undefined ? { secret } : {}),
+          ...(expectedPlan !== undefined ? { expectedPlan } : {}),
         }),
       );
       const end = await pump(session, options.transport, {

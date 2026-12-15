@@ -250,6 +250,9 @@ mod access_tests;
 mod backup;
 #[cfg(test)]
 mod compat_tests;
+mod digest;
+#[cfg(test)]
+mod digest_tests;
 mod exchange;
 mod files;
 #[cfg(test)]
@@ -325,6 +328,7 @@ use rigpack_spec::Region;
 
 use crate::error::DriverError;
 use crate::transport::{Opener, PacketOpener};
+pub use digest::plan_digest;
 pub use files::{refuse_file_change, FileRequest, FileResult};
 use link::{LinkOpener, Streams};
 pub use link::{PacketLink, SessionLink, StreamLink};
@@ -426,6 +430,13 @@ pub struct DriverOptions {
     /// already admit. They are never remembered across runs and never reach a gate, an allowlist, a write set, an
     /// opt-in, the image policy or the approved image. A restore never takes them.
     pub operator_values: BTreeMap<String, String>,
+    /// The `plan_digest` of the dry run the caller confirmed (ADR 0044 S2), none by default. A live write builds its
+    /// own plan with the dry run's function and compares its [`plan_digest`] with this value; when they differ the run
+    /// ends with `plan-differs` before the generated-value overlay, before any line opens, before the backup read and
+    /// before any file is stored or frame sent. A dry run ignores it, and a restore never takes it. It reaches only that
+    /// comparison: never a gate, an allowlist, a write set, an opt-in, the image policy, the model access or any other
+    /// check, and it is never remembered across runs.
+    pub expected_plan: Option<String>,
 }
 
 impl Default for DriverOptions {
@@ -441,6 +452,7 @@ impl Default for DriverOptions {
             clone: false,
             allow_secret_change: false,
             operator_values: BTreeMap::new(),
+            expected_plan: None,
         }
     }
 }
@@ -527,6 +539,9 @@ pub struct DryRunPlan {
     pub allow_secret_change: bool,
     /// Every operator value slot the pack declares for the image's identity (P52), with the supplied value or none.
     pub operator_values: Vec<crate::operator::PlannedOperatorValue>,
+    /// The SHA-256 of the image handed to the write (hex), before any generated-value overlay (ADR 0044 S2): the
+    /// [`plan_digest`] covers it, so an edited image is another plan.
+    pub image_sha256: String,
 }
 
 /// The result of a live write that was read back and compared.

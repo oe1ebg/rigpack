@@ -48,6 +48,7 @@ fn live(dir: &Path) -> DriverOptions {
         allow_secret_change: false,
         operator_values: Default::default(),
         sources: None,
+        expected_plan: None,
     }
 }
 
@@ -56,6 +57,7 @@ fn partial(dir: &Path) -> DriverOptions {
     DriverOptions {
         all_blocks: false,
         sources: None,
+        expected_plan: None,
         ..live(dir)
     }
 }
@@ -1152,6 +1154,7 @@ mod packets {
             // `plan` leaves the model status to the driver; TP1A is verified in the pack
             assert_eq!(p.model_status, rigpack_spec::ModelStatus::Verified);
             expected.model_status = p.model_status;
+            expected.image_sha256 = p.image_sha256.clone();
             assert_eq!(p, expected);
             assert_eq!(id.model, "TP1A");
             let blocks: Vec<(&str, GatePath, usize, usize)> = p

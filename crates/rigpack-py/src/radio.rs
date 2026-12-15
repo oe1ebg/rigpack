@@ -46,6 +46,7 @@ mod opt {
     pub const ALLOW_UNVERIFIED: &str = "--allow-unverified";
     pub const CLONE: &str = "--clone";
     pub const ALLOW_SECRET_CHANGE: &str = "--allow-secret-change";
+    pub const EXPECTED_PLAN: &str = "--expected-plan";
     pub const OPERATOR_VALUE: &str = "--operator-value";
     pub const HOST_NAME: &str = "--host-name";
     pub const ADAPTER_ADDRESS: &str = "--adapter-address";
@@ -484,6 +485,9 @@ pub struct WriteArgs<'a> {
     /// The operator values of this write (`--operator-value KEY=VALUE`, P52), key to decimal text. Nothing is
     /// remembered for a later call.
     pub operator_values: Vec<(String, String)>,
+    /// The `plan_digest` of the confirmed dry run (`--expected-plan`, ADR 0044 S2): a live write whose own plan differs
+    /// ends with `plan-differs` before any line opens.
+    pub expected_plan: Option<&'a str>,
     /// The secret of this run only (ADR 0040 WP-A4), handed over in process, never through the arguments.
     pub secret: Option<&'a str>,
     /// The name of the variable that holds the secret of this run (`--secret-env NAME`).
@@ -570,6 +574,9 @@ pub fn write_with<'py>(
     }
     for (k, v) in &a.operator_values {
         tail.push(format!("{}={k}={v}", opt::OPERATOR_VALUE));
+    }
+    if let Some(d) = a.expected_plan {
+        tail.push(format!("{}={d}", opt::EXPECTED_PLAN));
     }
     secret_source(py, io, &mut tail, a.secret, a.secret_env)?;
     // the image comes last, after a `--`: a path that starts with a dash is still a path
@@ -881,7 +888,7 @@ pub fn device_info<'py>(
 /// Write the image `path` to the radio. A dry run (the plan) unless `live`; a live write reads and stores a full
 /// backup first and reads back after.
 #[pyfunction]
-#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false, operator_values=None, secret=None, secret_env=None))]
+#[pyo3(signature = (path, *, radio=None, port=None, live=false, backup_dir=None, all_blocks=false, confirm_variant=false, host_name=None, adapter_address=None, allow_unverified=false, clone=false, allow_secret_change=false, operator_values=None, secret=None, secret_env=None, expected_plan=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn write<'py>(
     py: Python<'py>,
@@ -900,6 +907,7 @@ pub fn write<'py>(
     operator_values: Option<&Bound<'py, pyo3::types::PyDict>>,
     secret: Option<&Bound<'py, PyAny>>,
     secret_env: Option<&Bound<'py, PyAny>>,
+    expected_plan: Option<&str>,
 ) -> PyResult<Bound<'py, PyAny>> {
     guard(py, || {
         let (secret, secret_env) = secret_pair(py, secret, secret_env)?;
@@ -919,6 +927,7 @@ pub fn write<'py>(
             allow_secret_change,
             host_name,
             adapter_address,
+            expected_plan,
         };
         write_with(py, &mut RadioIo::system(), &args)
     })

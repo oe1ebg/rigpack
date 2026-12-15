@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rigpack_codec::format::walker::sha256_hex;
 use rigpack_proto::write_policy::AccessPath;
 use rigpack_proto::{
     Action, ApprovedImage, BlockPlan, CompatResult, GatePath, GeneratedValues, Identity, Millis,
@@ -738,52 +739,61 @@ pub(crate) fn write_guarded<'a>(
                 options.allow_unverified,
             );
             and(block_plan_of(pack.protocol), move |block_plan| {
-                match (options.live, dir) {
-                    (false, _) => {
-                        let decls = (pack.readback)(&identity);
-                        // P48: the declared secret views, listed only; nothing is compared in a dry run
-                        let secret_views = decls
-                            .secret_view()
-                            .filter(|_| guard)
-                            .map(|v| PlannedSecretView {
-                                key: v.key.clone(),
-                                ranges: v.ranges.clone(),
-                            })
-                            .into_iter()
-                            .collect();
-                        let operator_values = crate::operator::planned(
-                            &(pack.operator_slots)(&identity),
-                            &options.operator_values,
-                        );
-                        let planned = plan(
-                            &block_plan,
-                            identity,
-                            image.len(),
-                            missing,
-                            options.all_blocks,
-                        );
-                        done(Ok(Report::DryRun(DryRunPlan {
-                            variants: (pack.variants)().variants_of(&planned.identity.model),
-                            variant_confirmed,
-                            compatibility: (pack.compat)().planned_for(&planned.identity.model),
-                            preserve: (pack.radio_owned)().planned(kind),
-                            model_status,
-                            allow_unverified: options.allow_unverified,
-                            sessions: plan_drift(
-                                planned.sessions,
-                                &block_plan,
-                                decls.drift_check(),
-                            ),
-                            secret_views,
-                            allow_secret_change: options.allow_secret_change,
-                            operator_values,
-                            ..planned
-                        })))
+                // the dry-run plan of this run: the dry run reports it, and a live write with an expected plan
+                // compares its digest (ADR 0044 S2), so both come from this one function
+                let build = |identity: Identity| {
+                    let decls = (pack.readback)(&identity);
+                    // P48: the declared secret views, listed only; nothing is compared in a dry run
+                    let secret_views = decls
+                        .secret_view()
+                        .filter(|_| guard)
+                        .map(|v| PlannedSecretView {
+                            key: v.key.clone(),
+                            ranges: v.ranges.clone(),
+                        })
+                        .into_iter()
+                        .collect();
+                    let operator_values = crate::operator::planned(
+                        &(pack.operator_slots)(&identity),
+                        &options.operator_values,
+                    );
+                    let planned = plan(
+                        &block_plan,
+                        identity,
+                        image.len(),
+                        missing,
+                        options.all_blocks,
+                    );
+                    DryRunPlan {
+                        variants: (pack.variants)().variants_of(&planned.identity.model),
+                        variant_confirmed,
+                        compatibility: (pack.compat)().planned_for(&planned.identity.model),
+                        preserve: (pack.radio_owned)().planned(kind),
+                        model_status,
+                        allow_unverified: options.allow_unverified,
+                        sessions: plan_drift(planned.sessions, &block_plan, decls.drift_check()),
+                        secret_views,
+                        allow_secret_change: options.allow_secret_change,
+                        operator_values,
+                        image_sha256: sha256_hex(&image),
+                        ..planned
                     }
+                };
+                match (options.live, dir) {
+                    (false, _) => done(Ok(Report::DryRun(build(identity)))),
                     (true, None) => done(Err(DriverError::BackupDirMissing {
                         path: options.backup_dir.clone(),
                     })),
                     (true, Some(dir)) => {
+                        // ADR 0044 S2: after every check a dry run makes and after the backup-folder check, and
+                        // before the overlay, any line, the backup read, any stored file and any frame, the run's own
+                        // plan must have the digest the caller confirmed. The value reaches only this comparison.
+                        if let Some(expected) = options.expected_plan.clone() {
+                            let actual = super::digest::plan_digest(&build(identity.clone()));
+                            if actual != expected {
+                                return done(Err(DriverError::PlanDiffers { expected, actual }));
+                            }
+                        }
                         // P33: the generated values are laid in once, before any line opens and before the backup
                         // read, so a refusal sends nothing; the image policy (rule 7) then sees the overlaid image
                         let decls = (pack.generated)(&identity);

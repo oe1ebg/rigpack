@@ -244,4 +244,5 @@ def write(
     operator_values: Optional[Mapping[str, Union[int, str]]] = None,
     secret: Optional[str] = None,
     secret_env: Optional[str] = None,
+    expected_plan: Optional[str] = None,
 ) -> Dict[str, Any]: ...

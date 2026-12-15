@@ -516,6 +516,7 @@ impl RadioSession {
             false,
             Default::default(),
             None,
+            None,
         )
     }
 
@@ -531,7 +532,8 @@ impl RadioSession {
     /// explicit per-write flag (P48): it lets an image whose secret bytes differ from the radio's be written in this run,
     /// reaches only the driver's secret guard and the reports, and is never remembered. `operator_values` are the operator
     /// values of this write only (P52): slot key to decimal text, checked by the driver against the slots of the image's
-    /// identity before anything is opened, and never remembered.
+    /// identity before anything is opened, and never remembered. `expected_plan` is the `plan_digest` of the confirmed
+    /// dry run (ADR 0044 S2): the driver refuses a live write whose own plan differs, and nothing else reads it.
     #[allow(clippy::too_many_arguments)]
     pub fn write_sourced(
         radio: &str,
@@ -545,6 +547,7 @@ impl RadioSession {
         allow_secret_change: bool,
         operator_values: std::collections::BTreeMap<String, String>,
         sources: Option<rigpack_proto::Snapshot>,
+        expected_plan: Option<String>,
     ) -> Result<RadioSession, BindError> {
         Self::write_in_confirming(
             &REGISTRY,
@@ -559,6 +562,7 @@ impl RadioSession {
             allow_secret_change,
             operator_values,
             sources,
+            expected_plan,
         )
     }
 
@@ -584,6 +588,7 @@ impl RadioSession {
             false,
             Default::default(),
             None,
+            None,
         )
     }
 
@@ -601,6 +606,7 @@ impl RadioSession {
         allow_secret_change: bool,
         operator_values: std::collections::BTreeMap<String, String>,
         sources: Option<rigpack_proto::Snapshot>,
+        expected_plan: Option<String>,
     ) -> Result<RadioSession, BindError> {
         let e = entry(registry_in(cell)?, radio)?;
         let options = DriverOptions {
@@ -612,6 +618,7 @@ impl RadioSession {
             allow_secret_change,
             operator_values,
             sources,
+            expected_plan,
             ..DriverOptions::default()
         };
         let core = match e.link()? {

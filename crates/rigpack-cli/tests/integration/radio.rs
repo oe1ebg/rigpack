@@ -682,6 +682,70 @@ fn a_dry_run_prints_the_plan_and_sends_nothing() {
 }
 
 #[test]
+fn a_live_write_takes_the_digest_of_its_dry_run_and_refuses_another_before_any_open() {
+    for (pack, name) in [("toyclone", "success"), ("toypacket", "success")] {
+        let d = Dir::new(&format!("plan-{pack}"));
+        std::fs::create_dir(d.0.join("bk")).unwrap();
+        let rig = Rig::new(
+            transcripts("toyclone", "success"),
+            transcripts("toypacket", "success"),
+        );
+        let image = image_of(pack, name);
+        let port: &[&str] = if pack == "toyclone" {
+            &["--port", "p"]
+        } else {
+            &[]
+        };
+        let o = rig.run(&[&["write", "--json", &image], port].concat());
+        assert_eq!(o.code, 0, "{pack}: {}", o.err);
+        let plan = one_json(&o);
+        machine_schema("report", &plan);
+        let digest = plan["plan_digest"].as_str().unwrap().to_owned();
+        let t = rig.run(&[&["write", &image], port].concat());
+        assert!(t.out.contains(&digest), "{}", t.out);
+
+        let dir = d.path("bk");
+        let live = |expected: &str| {
+            let args = [
+                "write",
+                "--json",
+                &image,
+                "--live",
+                "--backup-dir",
+                &dir,
+                "--expected-plan",
+                expected,
+            ];
+            rig.run(&[&args[..], port].concat())
+        };
+        for bad in ["", "abc", &"A".repeat(64), &"g".repeat(64)] {
+            let o = live(bad);
+            assert_eq!(o.code, 2, "{pack} {bad:?}: {}", o.err);
+        }
+        let o = live(&"0".repeat(64));
+        assert_eq!(o.code, 4, "{pack}: {}", o.err);
+        let said = format!("{}{}", o.out, o.err);
+        assert!(
+            said.contains("plan-differs") && said.contains(&digest),
+            "{said}"
+        );
+        assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+        assert_eq!(std::fs::read_dir(d.0.join("bk")).unwrap().count(), 0);
+        let o = live(&digest);
+        assert_eq!(o.code, 0, "{pack}: {}", o.err);
+        assert_eq!(one_json(&o)["kind"], "written");
+    }
+}
+
+#[test]
+fn restore_takes_no_expected_plan() {
+    let rig = Rig::new(vec![], vec![]);
+    let o = rig.run(&["restore", "f", "--expected-plan", &"0".repeat(64)]);
+    assert_eq!(o.code, 2, "{}", o.err);
+    assert!(o.err.contains("expected-plan"), "{}", o.err);
+}
+
+#[test]
 fn a_backup_dir_without_the_live_flag_is_refused_naming_live() {
     let d = Dir::new("live-need");
     std::fs::create_dir(d.0.join("bk")).unwrap();

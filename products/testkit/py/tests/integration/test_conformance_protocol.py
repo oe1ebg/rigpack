@@ -303,6 +303,28 @@ def test_a_live_write_without_a_fitting_host_value_is_refused_before_any_line_op
     assert "fixed-host" not in str(e.value)
 
 
+# ---- the expected plan of a write (ADR 0044 S2): plan-differs before any line opens
+
+
+@pytest.mark.parametrize("pack", sorted(PACKS))
+def test_a_live_write_takes_the_digest_of_its_dry_run_and_refuses_another(pack, tmp_path):
+    meta = first_session(pack, "success")
+    image = str(CORPUS / meta["image"])
+    backup = tmp_path / "bk"
+    backup.mkdir()
+    port = {"port": "fake-port"} if pack == "toyclone" else {}
+    args = dict(live=True, backup_dir=str(backup), all_blocks=bool(meta.get("all_blocks")), **port,
+                **feed(pack, "success"))
+    plan, _, _ = fake.write(image, all_blocks=bool(meta.get("all_blocks")), **port, **feed(pack, "success"))
+    validate("machine_results.schema.json#/$defs/dry_run", plan)
+    with pytest.raises(rk.DriverError) as e:
+        fake.write(image, expected_plan="0" * 64, **args)
+    assert e.value.code == "plan-differs" and plan["plan_digest"] in str(e.value)
+    assert e.value.opens == 0 and e.value.sent == [] and not list(backup.iterdir())
+    result, _, sent = fake.write(image, expected_plan=plan["plan_digest"], **args)
+    assert result["kind"] == "written" and sent
+
+
 # ---- the restore run (schema 0.3.17, P31, F25): the generated scenarios of conformance/toyclone/restore/
 
 RESTORE = CORPUS / "toyclone" / "restore"

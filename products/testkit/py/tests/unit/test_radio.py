@@ -272,3 +272,16 @@ def test_device_info_of_an_unknown_radio_or_model_is_a_request_error_and_needs_i
             fn("toypacket")
         with pytest.raises(TypeError):
             fn("toypacket", "TP1A", True)
+
+
+def test_a_write_dry_run_reports_a_plan_digest_and_the_expected_plan_is_passed_only_when_set(image):
+    plan, opens, sent = fake.write(str(image))
+    digest = plan["plan_digest"]
+    assert len(digest) == 64 and set(digest) <= set("0123456789abcdef")
+    # a dry run ignores the value of another plan
+    assert fake.write(str(image), expected_plan="0" * 64)[0] == plan
+    # another option is another plan
+    assert fake.write(str(image), all_blocks=True)[0]["plan_digest"] != digest
+    for bad, error in (("A" * 64, rk.RigpackError), ("", rk.RigpackError), (1, TypeError), (b"0" * 64, TypeError)):
+        with pytest.raises(error):
+            fake.write(str(image), expected_plan=bad)

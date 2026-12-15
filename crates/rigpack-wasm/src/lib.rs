@@ -553,6 +553,23 @@ fn write_options(options: &JsValue) -> (bool, Option<String>, bool, bool, bool, 
     )
 }
 
+/// The `expectedPlan` option of a write (ADR 0044 S2): the `plan_digest` of the confirmed dry run. Absent is none; a value
+/// that is not a string is a `request` error before anything runs.
+fn expected_plan_option(options: &JsValue) -> Result<Option<String>, JsValue> {
+    if !options.is_object() {
+        return Ok(None);
+    }
+    let value =
+        Reflect::get(options, &JsValue::from_str("expectedPlan")).unwrap_or(JsValue::UNDEFINED);
+    if value.is_undefined() || value.is_null() {
+        return Ok(None);
+    }
+    value
+        .as_string()
+        .map(Some)
+        .ok_or_else(|| thrown(BindError::request("expectedPlan: expected a string")))
+}
+
 /// The explicit write kind `clone` of a write (P44): only the boolean `true` of the option `clone` asks for it.
 fn clone_option(options: &JsValue) -> bool {
     options.is_object()
@@ -672,7 +689,7 @@ fn real_sources(hosts: Hosts) -> rigpack_proto::Snapshot {
     rigpack_io::sources::system(hosts.name, hosts.adapter)
 }
 
-/// A write of `image` to the registered radio, through the session core. `options` is `{live, backupDir, allBlocks, confirmVariant, allowUnverified, clone, allowSecretChange}`; only the boolean `true` of `allowSecretChange` lets an image whose secret bytes differ from the radio's privileged backup be written (P48; the driver's secret guard checks it, no gate sees it, and a refusal is the driver error `secret-differs`); only the boolean `true` of `clone` writes as a clone (P44: the pack's radio-owned parts of that write kind are taken from the radio's backup as well; a pack without them refuses it, also in a dry run); only the boolean `true` confirms a variant difference, and only the boolean `true` of `allowUnverified` lets a listed but unverified model be written (P43; an unknown model and a forbidden allowance stay refused).
+/// A write of `image` to the registered radio, through the session core. `options` is `{live, backupDir, allBlocks, confirmVariant, allowUnverified, clone, allowSecretChange, expectedPlan}`; `expectedPlan` is the `plan_digest` of the confirmed dry run (ADR 0044 S2): a live write whose own plan differs ends with the driver error `plan-differs` before anything opens. Only the boolean `true` of `allowSecretChange` lets an image whose secret bytes differ from the radio's privileged backup be written (P48; the driver's secret guard checks it, no gate sees it, and a refusal is the driver error `secret-differs`); only the boolean `true` of `clone` writes as a clone (P44: the pack's radio-owned parts of that write kind are taken from the radio's backup as well; a pack without them refuses it, also in a dry run); only the boolean `true` confirms a variant difference, and only the boolean `true` of `allowUnverified` lets a listed but unverified model be written (P43; an unknown model and a forbidden allowance stay refused).
 /// The image is the core's input file; no argument is bytes to send, a pack or a rule.
 #[wasm_bindgen]
 pub fn write(radio: &str, image: &[u8], options: JsValue) -> Result<Session, JsValue> {
@@ -697,6 +714,7 @@ pub fn write(radio: &str, image: &[u8], options: JsValue) -> Result<Session, JsV
         allow_secret_change_option(&options),
         operator_values_option(&options),
         Some(sources(live, hosts)),
+        expected_plan_option(&options)?,
     ))?;
     Ok(Session {
         inner: with_secret(session, secret),

@@ -976,6 +976,7 @@ fn write_session(pack: &str, rig: &Rig, backup: &Dir) -> Ended<()> {
         assert_result(MCP_SCHEMA, Some("radio_write_plan"), &plan, "plan");
         assert_eq!(plan["token_valid_seconds"], 600);
         assert_eq!(plan["file_sha256"], want_sha);
+        assert_eq!(plan["plan_digest"].as_str().unwrap().len(), 64);
         assert_eq!(c.opened(), 0, "a plan opens nothing");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let token = plan["plan_token"].as_str().unwrap().to_owned();
