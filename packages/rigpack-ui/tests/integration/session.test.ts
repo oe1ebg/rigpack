@@ -5,7 +5,7 @@ import { describeDiff } from '../../src/logic/diffView.js';
 import { REDACTED_TEXT } from '../../src/logic/format.js';
 import { createSession } from '../../src/logic/session.js';
 import { secretKeys } from '../../src/logic/settingsForm.js';
-import { PACKS, api, baseOf, editCase, expectedOf, hex, memoryPlatform, readBytes, readJson } from './support.js';
+import { CALLS_WITHOUT_SESSION, PACKS, api, baseOf, editCase, expectedOf, hex, memoryPlatform, readBytes, readJson } from './support.js';
 import type { ApiEditCase } from './support.js';
 
 const names = (pack: string): string[] =>
@@ -15,9 +15,15 @@ const names = (pack: string): string[] =>
     .map((p) => (p[2] ?? '').slice(0, -'.json'.length));
 
 describe.each(PACKS)('%s: the session over rigpack-js', (pack) => {
-  const cases = names(pack)
-    .map((n) => editCase(pack, n))
-    .filter((c): c is ApiEditCase => c.outcome.kind === 'bytes');
+  const all = names(pack).map((n) => editCase(pack, n));
+  const left = (c: ApiEditCase): boolean => (CALLS_WITHOUT_SESSION as readonly string[]).includes(c.call.fn);
+  const cases = all.filter((c): c is ApiEditCase => c.outcome.kind === 'bytes' && !left(c));
+
+  it('leaves out, by name, the calls that the session does not have, and nothing else', () => {
+    const skipped = new Set(all.filter(left).map((c) => c.call.fn));
+    expect([...skipped].sort()).toEqual([...CALLS_WITHOUT_SESSION].sort());
+    for (const c of cases) expect(['channels_set', 'channels_delete', 'settings_set']).toContain(c.call.fn);
+  });
 
   it('has byte cases to run', () => {
     expect(cases.length).toBeGreaterThan(0);
@@ -28,6 +34,7 @@ describe.each(PACKS)('%s: the session over rigpack-js', (pack) => {
     expect(session.open(path.basename(c.base), baseOf(c))).toBe(true);
     expect(session.state.inputReport?.ok).toBeDefined();
     const call = c.call;
+    if (call.fn !== 'channels_set' && call.fn !== 'channels_delete' && call.fn !== 'settings_set') throw new Error(call.fn);
     const ok =
       call.fn === 'channels_set'
         ? session.setChannel(call.list, call.slot, call.values)
@@ -36,7 +43,7 @@ describe.each(PACKS)('%s: the session over rigpack-js', (pack) => {
           : session.setSetting(call.setting, call.value);
     expect(ok, session.state.error ?? '').toBe(true);
     // the side effects the case expects are shown in the status
-    expect(session.state.effects).toEqual((c.outcome.effects ?? []).map((e) => `${e.action} ${e.target}: ${JSON.stringify(e.old)} → ${JSON.stringify(e.new)}, caused by ${e.cause}`));
+    expect(session.state.effects).toEqual((c.outcome.kind === 'bytes' ? (c.outcome.effects ?? []) : []).map((e) => `${e.action} ${e.target}: ${JSON.stringify(e.old)} → ${JSON.stringify(e.new)}, caused by ${e.cause}`));
     const platform = memoryPlatform();
     expect(await session.saveEdited(platform)).toBe(true);
     expect(hex(platform.saved[0]?.data as Uint8Array)).toBe(hex(expectedOf(c)));

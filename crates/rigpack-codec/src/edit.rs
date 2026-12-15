@@ -568,7 +568,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn sorted_position(&self, t: &TableDef, entry: &Value) -> Result<usize> {
+    pub(crate) fn sorted_position(&self, t: &TableDef, entry: &Value) -> Result<usize> {
         let s = t.sort.as_ref().expect("sorted");
         let new = entry
             .get(&s.key)

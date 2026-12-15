@@ -1,5 +1,5 @@
 {
- "schema_version": "1.0.0",
+ "schema_version": "1.1.0",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -755,6 +755,14 @@
   },
   {
    "key": "tp.channel.freq_khz",
+   "label": "Frequency",
+   "display_unit": "MHz",
+   "display_format": {
+    "divisor": 1000,
+    "decimals": 3
+   },
+   "group": "Radio",
+   "order": 1,
    "record": "tp.channel",
    "offset": 0,
    "size": 4,
@@ -814,6 +822,13 @@
   },
   {
    "key": "tp.channel.dwell",
+   "label": "Dwell time",
+   "display_unit": "s",
+   "display_format": {
+    "divisor": 1000,
+    "decimals": 1
+   },
+   "order": 2,
    "record": "tp.channel",
    "offset": 14,
    "size": 2,
@@ -922,6 +937,9 @@
   },
   {
    "key": "tp.settings.volume",
+   "label": "Volume",
+   "group": "Audio",
+   "order": 1,
    "record": "tp.settings",
    "offset": 2,
    "size": 1,
@@ -939,6 +957,7 @@
   },
   {
    "key": "tp.settings.language",
+   "group": "Audio",
    "record": "tp.settings",
    "offset": 3,
    "size": 1,

@@ -1,0 +1,25 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "at": 2,
+  "fn": "channels_add",
+  "list": "tp.channels",
+  "values": {
+   "dwell_ms": 400,
+   "freq_khz": 433125,
+   "mode": "NFM",
+   "name": "New",
+   "power": 2
+  }
+ },
+ "covers": [
+  "add"
+ ],
+ "description": "A channel added at position 2 renumbers the references to the later channels.",
+ "name": "add_middle",
+ "outcome": {
+  "file": "add_middle.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}

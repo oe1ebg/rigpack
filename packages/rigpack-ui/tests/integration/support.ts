@@ -74,9 +74,16 @@ export interface ApiEditCase {
   call:
     | { fn: 'channels_set'; list: string; slot: number; values: Record<string, unknown> }
     | { fn: 'channels_delete'; list: string; slots: number[] }
-    | { fn: 'settings_set'; setting: string; value: unknown };
-  outcome: { kind: 'bytes'; file: string; effects?: Array<{ target: string; action: string; old: unknown; new: unknown; cause: string }> };
+    | { fn: 'settings_set'; setting: string; value: unknown }
+    | { fn: 'channels_add' | 'channels_duplicate' | 'channels_move' | 'channels_set_many'; list: string };
+  outcome:
+    | { kind: 'bytes'; file: string; effects?: Array<{ target: string; action: string; old: unknown; new: unknown; cause: string }> }
+    | { kind: 'refused' }
+    | { kind: 'error' };
 }
+
+/** The calls of the edit API that the session has no function for yet (the channel editor is the next step, ADR 0043). */
+export const CALLS_WITHOUT_SESSION = ['channels_add', 'channels_duplicate', 'channels_move', 'channels_set_many'] as const;
 
 /** The edit case `<pack>/api_edits/<name>.json`. */
 export function editCase(pack: Pack, name: string): ApiEditCase {
@@ -88,6 +95,7 @@ export function baseOf(c: ApiEditCase): Uint8Array {
 }
 
 export function expectedOf(c: ApiEditCase): Uint8Array {
+  if (c.outcome.kind !== 'bytes') throw new Error(`${c.name}: the case has no expected file`);
   return readBytes(c.pack, 'api_edits', c.outcome.file);
 }
 

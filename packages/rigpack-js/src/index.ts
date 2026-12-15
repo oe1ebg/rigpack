@@ -4,13 +4,17 @@
 // `RigpackError`. The radio functions (`identify`, `read`, `write`) run the Rust session core over a transport through an async
 // pump (ADR 0028): a transport sends only the bytes of a send step of the core, as a `SendFrame` only the pump makes. A
 // write takes the image as the core's input file and a live write needs `live === true`. The edit functions (channel lists,
-// channels, settings; ADR 0030) change documents only. There is no live get or set and no capture.
+// channels with add, duplicate, move and set-many, settings; ADR 0030, ADR 0043) change documents only. There is no live get or set and no capture.
 export {
   build,
   channelLists,
+  channelsAdd,
   channelsDelete,
+  channelsDuplicate,
   channelsGet,
+  channelsMove,
   channelsSet,
+  channelsSetMany,
   check,
   classifyPorts,
   commandDescribe,
@@ -34,8 +38,12 @@ export {
 } from './api.js';
 export type {
   BuildOptions,
+  ChannelsAddOptions,
   ChannelsDeleteOptions,
+  ChannelsDuplicateOptions,
   ChannelsGetOptions,
+  ChannelsMoveOptions,
+  ChannelsSetManyOptions,
   ChannelsSetOptions,
   CheckOptions,
   ConvertOptions,

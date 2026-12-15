@@ -486,6 +486,47 @@ fn an_applied_edit_reports_and_prints_each_side_effect() {
 }
 
 #[test]
+fn set_many_prints_the_side_effects_of_each_entry() {
+    let d = Dir::new("many-effects");
+    let fixture = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../conformance/toypacket/proto/radio_edit.tpimg"),
+    )
+    .unwrap();
+    let file = d.put("a.tpimg", &fixture);
+    let g = json_of(&cli(&[
+        "--json",
+        "channels",
+        "get",
+        &file,
+        "--list",
+        "tp.channels",
+    ]));
+    let slot = g["entries"][0]["slot"].clone();
+    let items = json!([{"slot": slot, "values": {"mode": "AM"}}]).to_string();
+    let args = [
+        "channels",
+        "set-many",
+        &file,
+        "--list",
+        "tp.channels",
+        "--items",
+        &items,
+    ];
+    let o = cli(&args);
+    assert_eq!(o.code, OK, "{}", o.err);
+    // the document goes to stdout: the effects of the nested entries go to stderr
+    assert!(o.err.contains("side effect: set power"), "{}", o.err);
+    assert!(o.err.contains("caused by mode"), "{}", o.err);
+    let out = d.path("o.json");
+    let mut with_out = args.to_vec();
+    with_out.extend(["-o", &out]);
+    let o = cli(&with_out);
+    assert_eq!(o.code, OK, "{}", o.err);
+    assert!(o.out.contains("side effect: set power"), "{}", o.out);
+}
+
+#[test]
 fn an_output_that_is_the_input_or_the_template_is_refused_before_anything_is_written() {
     let d = Dir::new("same");
     let (file, doc_file) = populated(&d);
@@ -575,6 +616,187 @@ fn bad_arguments_of_the_edit_actions_are_usage_errors() {
         .code,
         FAILED
     );
+}
+
+#[test]
+fn the_new_actions_run_and_their_bad_arguments_name_the_option() {
+    let d = Dir::new("new-actions");
+    let (file, doc) = populated(&d);
+    // add, duplicate, move and set-many on a radio file and on a document with a template
+    let built = d.path("built.tcimg");
+    let b = cli(&["import", &doc, "-o", &built, "--secrets-from", &file]);
+    assert_eq!(b.code, OK, "{}", b.err);
+    for input in [
+        vec![built.clone()],
+        vec![doc.clone(), "--template".into(), file.clone()],
+    ] {
+        let run = |words: &[&str]| {
+            let mut w: Vec<&str> = words.to_vec();
+            w.extend(input.iter().map(String::as_str));
+            cli(&w)
+        };
+        for (words, key) in [
+            (
+                vec!["--json", "channels", "add", "--list", LIST, "--values", NEW],
+                "changed",
+            ),
+            (
+                vec![
+                    "--json",
+                    "channels",
+                    "duplicate",
+                    "--list",
+                    LIST,
+                    "--slot",
+                    "1",
+                ],
+                "from",
+            ),
+            (
+                vec![
+                    "--json", "channels", "move", "--list", LIST, "--slot", "1", "--to", "9",
+                ],
+                "to",
+            ),
+            (
+                vec![
+                    "--json",
+                    "channels",
+                    "set-many",
+                    "--list",
+                    LIST,
+                    "--items",
+                    r#"[{"slot": 0, "values": {"name": "A"}}]"#,
+                ],
+                "entries",
+            ),
+        ] {
+            let o = run(&words);
+            assert_eq!(o.code, OK, "{words:?} {input:?}: {}", o.err);
+            assert!(json_of(&o).get(key).is_some(), "{words:?}");
+        }
+    }
+    let bad: [(Vec<&str>, &str); 9] = [
+        (vec!["channels", "add", &file, "--list", LIST], "--values"),
+        (
+            vec![
+                "channels", "add", &file, "--list", LIST, "--values", NEW, "--at", "x",
+            ],
+            "--at",
+        ),
+        (
+            vec![
+                "channels", "add", &file, "--list", LIST, "--values", NEW, "--to", "1",
+            ],
+            "--to",
+        ),
+        (
+            vec!["channels", "duplicate", &file, "--list", LIST],
+            "--slot",
+        ),
+        (
+            vec!["channels", "move", &file, "--list", LIST, "--slot", "1"],
+            "--to",
+        ),
+        (
+            vec![
+                "channels", "move", &file, "--list", LIST, "--slot", "1", "--to", "y",
+            ],
+            "--to",
+        ),
+        (
+            vec!["channels", "set-many", &file, "--list", LIST],
+            "--items",
+        ),
+        (
+            vec![
+                "channels", "set-many", &file, "--list", LIST, "--items", "[1]",
+            ],
+            "--items",
+        ),
+        (
+            vec![
+                "channels", "delete", &file, "--list", LIST, "--slot", "1", "--items", "[]",
+            ],
+            "--items",
+        ),
+    ];
+    for (args, option) in bad {
+        let o = cli(&args);
+        assert_eq!(o.code, NOT_IMPLEMENTED, "{args:?}");
+        assert!(o.err.contains(option), "{args:?}: {}", o.err);
+    }
+    // a request error has the exit code of a request error and writes nothing
+    let out = d.path("never.json");
+    let o = cli(&[
+        "channels", "move", &file, "--list", LIST, "--slot", "1", "--to", "1", "-o", &out,
+    ]);
+    assert_eq!(o.code, NOT_IMPLEMENTED);
+    assert!(!std::path::Path::new(&out).exists());
+    // the help and the unknown-action message list all eight actions
+    let o = cli(&["channels", "frobnicate"]);
+    for a in [
+        "list",
+        "get",
+        "set",
+        "delete",
+        "add",
+        "duplicate",
+        "move",
+        "set-many",
+    ] {
+        assert!(o.err.contains(a), "{a}: {}", o.err);
+    }
+}
+
+#[test]
+fn the_presentation_data_of_a_field_is_in_its_column_and_setting_only_when_declared() {
+    let d = Dir::new("presentation");
+    let file = d.put("a.tcimg", &toyclone_image());
+    let g = json_of(&cli(&["--json", "channels", "get", &file, "--list", LIST]));
+    let col = |k: &str| {
+        g["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["key"] == k)
+            .unwrap()
+            .clone()
+    };
+    let rx = col("rx_hz");
+    assert_eq!(rx["display_unit"], "MHz");
+    assert_eq!(
+        rx["display_format"],
+        json!({"divisor": 1000000, "decimals": 4})
+    );
+    assert_eq!(
+        (
+            rx["label"].is_string(),
+            rx["group"].is_string(),
+            rx["order"].is_i64()
+        ),
+        (true, true, true)
+    );
+    let tone = col("tone");
+    for k in ["label", "display_unit", "display_format", "group", "order"] {
+        assert!(tone.get(k).is_none(), "{k}");
+    }
+    let all = json_of(&cli(&["--json", "settings", "get", &file]));
+    let lock = all["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "lock_code")
+        .unwrap()
+        .clone();
+    assert!(lock.get("label").is_none() && lock.get("group").is_none());
+    let groups: Vec<&Value> = all["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s.get("group"))
+        .collect();
+    assert!(groups.len() >= 2 && groups.iter().all(|g| *g == groups[0]));
 }
 
 // ---- the MCP tools -------------------------------------------------------------------------------------------------------
@@ -818,6 +1040,10 @@ fn every_new_tool_is_read_only_with_a_closed_schema() {
         "doc_channels_get",
         "doc_channels_set",
         "doc_channels_delete",
+        "doc_channels_add",
+        "doc_channels_duplicate",
+        "doc_channels_move",
+        "doc_channels_set_many",
         "doc_settings_get",
         "doc_settings_set",
     ];

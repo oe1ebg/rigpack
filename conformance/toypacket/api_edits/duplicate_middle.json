@@ -1,0 +1,19 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "at": 2,
+  "fn": "channels_duplicate",
+  "list": "tp.channels",
+  "slot": 1
+ },
+ "covers": [
+  "duplicate"
+ ],
+ "description": "A copy of channel 1 goes to position 2; the references to the later channels are renumbered.",
+ "name": "duplicate_middle",
+ "outcome": {
+  "file": "duplicate_middle.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}

@@ -20,7 +20,9 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use rigpack_spec::{AttributeDef, Error, Field, Identity, RefDef, Result, Spec, TableDef};
+use rigpack_spec::{
+    AttributeDef, DisplayFormat, Error, Field, Identity, RefDef, Result, Spec, TableDef,
+};
 
 use crate::attributes;
 use crate::check::{codes, Finding, Severity};
@@ -68,6 +70,18 @@ pub struct FieldInfo {
     pub condition: Option<ConditionInfo>,
     /// The declared side effects of a change of the field (dictionary data).
     pub effects: Vec<EffectInfo>,
+    /// Presentation data (schema 1.1.0, ADR 0043): each key is present only when the field declares it. None of them
+    /// changes a value, a built byte, a check result or an edit result.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_format: Option<DisplayFormat>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order: Option<i64>,
 }
 
 /// An entry field that its condition locks.
@@ -148,6 +162,59 @@ pub struct ChannelsSet {
     pub changed: Vec<String>,
     /// The side effects that the edit applied.
     pub effects: Vec<AppliedEffect>,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+/// The result of [`channels_add`].
+#[derive(Debug, Clone, Serialize)]
+pub struct ChannelsAdd {
+    pub list: String,
+    /// The entry that was added, named as `channels_get` names it (`None` when refused).
+    pub slot: Option<i64>,
+    /// The keys of the new entry (empty when refused).
+    pub changed: Vec<String>,
+    pub effects: Vec<AppliedEffect>,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+/// The result of [`channels_duplicate`].
+#[derive(Debug, Clone, Serialize)]
+pub struct ChannelsDuplicate {
+    pub list: String,
+    /// The source entry, as named in the call.
+    pub from: i64,
+    /// The copy (`None` when refused).
+    pub slot: Option<i64>,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+/// The result of [`channels_move`].
+#[derive(Debug, Clone, Serialize)]
+pub struct ChannelsMove {
+    pub list: String,
+    pub from: i64,
+    pub to: i64,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+/// What one item of [`channels_set_many`] changed.
+#[derive(Debug, Clone, Serialize)]
+pub struct SetManyEntry {
+    pub slot: i64,
+    pub changed: Vec<String>,
+    pub effects: Vec<AppliedEffect>,
+}
+
+/// The result of [`channels_set_many`].
+#[derive(Debug, Clone, Serialize)]
+pub struct ChannelsSetMany {
+    pub list: String,
+    /// One element per item, in the order of the call (empty when refused).
+    pub entries: Vec<SetManyEntry>,
     #[serde(flatten)]
     pub outcome: Outcome,
 }
@@ -284,6 +351,11 @@ fn field_info(spec: &Spec, f: &Field, derived: &BTreeSet<&str>) -> FieldInfo {
         blocked_by: None,
         condition: dependencies::condition_info(spec, f),
         effects: dependencies::effect_infos(spec, f),
+        label: f.label.clone(),
+        display_unit: f.display_unit.clone(),
+        display_format: f.display_format.clone(),
+        group: f.group.clone(),
+        order: f.order,
     }
 }
 
@@ -574,6 +646,11 @@ fn attribute_info(a: &AttributeDef) -> FieldInfo {
         blocked_by: None,
         condition: None,
         effects: Vec::new(),
+        label: None,
+        display_unit: None,
+        display_format: None,
+        group: None,
+        order: None,
     }
 }
 
@@ -916,6 +993,505 @@ pub fn channels_set(
         rebuilt(kit, parsed, &mut outcome, &format!("list {list}"))?;
     }
     Ok(result(true, changed, outcome))
+}
+
+// ---------------------------------------------------------------------------------------------- add, duplicate, move
+
+/// The key of a secret field of the record of `t` (such a list keeps its entries where they are: secrets are restored
+/// by path).
+fn secret_key(spec: &Spec, t: &TableDef) -> Option<String> {
+    record_fields(spec, &t.record)
+        .into_iter()
+        .find(|f| f.secret)
+        .and_then(|f| f.doc_key.clone())
+}
+
+fn secret_refusal(list: &str, key: &str) -> Error {
+    request(format!(
+        "list {list}: the edit would carry or shift the secret field {key}; secrets are restored by path"
+    ))
+}
+
+/// The document with its references as stored values (what the edit engine works on).
+fn stored(spec: &Spec, doc: &Value) -> Result<Value> {
+    crate::names::stripped(spec, doc)
+}
+
+/// Where a new entry goes: the `at` the engine takes, the element index for finding offsets, the id to give, and the
+/// name of the entry when it is known before the edit.
+struct Place {
+    at: Option<usize>,
+    element: usize,
+    id: Option<i64>,
+    slot: Option<i64>,
+}
+
+fn place_of(spec: &Spec, t: &TableDef, doc: &Value, at: Option<i64>) -> Result<Place> {
+    let all = entries(t, doc)?;
+    let len = all.len();
+    let live = live_entries(spec, t, doc)?;
+    let list = &t.key;
+    if let Some(a) = at {
+        if a < 0 {
+            return Err(request(format!("list {list}: the place is negative")));
+        }
+    }
+    Ok(match t.identity {
+        Identity::Slot => match at {
+            Some(a) if a as usize >= len => {
+                return Err(request(format!(
+                    "list {list}: slot {a} is out of range (0..{len})"
+                )))
+            }
+            Some(a) if live.iter().any(|(_, k)| *k == a) => {
+                return Err(request(format!("list {list}: slot {a} is in use")))
+            }
+            Some(a) => Place {
+                at: Some(a as usize),
+                element: a as usize,
+                id: None,
+                slot: Some(a),
+            },
+            None => match (0..len as i64).find(|i| !live.iter().any(|(_, k)| k == i)) {
+                Some(i) => Place {
+                    at: Some(i as usize),
+                    element: i as usize,
+                    id: None,
+                    slot: Some(i),
+                },
+                None => Place {
+                    at: None,
+                    element: len,
+                    id: None,
+                    slot: None,
+                },
+            },
+        },
+        Identity::Position => {
+            if t.sort.is_some() {
+                if at.is_some() {
+                    return Err(request(format!(
+                        "list {list}: a sorted list takes no place; its sort rule gives it"
+                    )));
+                }
+                Place {
+                    at: None,
+                    element: len,
+                    id: None,
+                    slot: None,
+                }
+            } else {
+                let a = at.map_or(len, |a| a as usize);
+                if a > len {
+                    return Err(request(format!(
+                        "list {list}: place {a} is out of range (0..={len})"
+                    )));
+                }
+                Place {
+                    at: Some(a),
+                    element: a,
+                    id: None,
+                    slot: Some(a as i64),
+                }
+            }
+        }
+        Identity::Id => match at {
+            Some(a) if live.iter().any(|(_, k)| *k == a) => {
+                return Err(request(format!("list {list}: id {a} is in use")))
+            }
+            Some(a) => Place {
+                at: None,
+                element: len,
+                id: Some(a),
+                slot: Some(a),
+            },
+            None => Place {
+                at: None,
+                element: len,
+                id: None,
+                slot: None,
+            },
+        },
+    })
+}
+
+/// The shared tail of add and duplicate: validate `entry` against the dictionary, fill defaults, check references and
+/// conditions, add it through the edit engine and set the file-only columns of the new entry.
+#[allow(clippy::too_many_arguments)]
+fn add_core(
+    kit: &Kit,
+    parsed: &Parsed,
+    t: &TableDef,
+    mut entry: Map<String, Value>,
+    notes: &[(usize, Option<String>)],
+    attrs: &[&AttributeDef],
+    at: Option<i64>,
+    check_editable: bool,
+) -> Result<(Option<i64>, Vec<String>, Outcome)> {
+    let pack = pack_of(kit, parsed)?;
+    let spec = pack.spec();
+    let list = &t.key;
+    let doc = parsed.export(ExportOptions::default())?;
+    let loc = kit.locator(parsed)?;
+    let derived = derived_fields(spec);
+    let sdoc = stored(spec, &doc)?;
+    let all_len = entries(t, &doc)?.len();
+    let place = place_of(spec, t, &doc, at)?;
+    let idk = id_key(spec, t);
+    if let (Some(k), Some(n)) = (&idk, place.id) {
+        match entry.get(k) {
+            Some(v) if v.as_i64() != Some(n) => {
+                return Err(request(format!("{k}: the id differs from the place")))
+            }
+            _ => {
+                entry.insert(k.clone(), n.into());
+            }
+        }
+    }
+    // stored values of a duplicate are not user input: they may hold lossless keys or values with no listed code
+    if check_editable {
+        validate(spec, &t.record, &entry, None, &derived)?;
+    }
+    let missing_ok = |f: &Field| {
+        f.derived
+            || derived.contains(f.key.as_str())
+            || (t.identity == Identity::Id && f.doc_key == idk)
+    };
+    let given: Vec<String> = entry
+        .iter()
+        .filter(|(k, v)| {
+            let default = spec
+                .fields_of(&t.record)
+                .find(|f| f.doc_key.as_deref() == Some(k.as_str()))
+                .and_then(|f| f.default.as_ref());
+            default != Some(*v)
+        })
+        .map(|(k, _)| k.clone())
+        .collect();
+    for f in record_fields(spec, &t.record) {
+        let k = f.doc_key.clone().unwrap_or_default();
+        if entry.contains_key(&k) || missing_ok(f) {
+            continue;
+        }
+        match &f.default {
+            Some(d) => {
+                entry.insert(k, d.clone());
+            }
+            None => return Err(request(format!("{k}: the entry needs a value"))),
+        }
+    }
+    // the place of an entry of a sorted list comes from its sort rule
+    let mut slot = place.slot;
+    let mut shifts = match t.identity {
+        Identity::Slot => false,
+        _ => place.at.is_some_and(|a| a < all_len),
+    };
+    if t.sort.is_some() {
+        let engine = Engine::new(spec, sdoc.clone(), &loc);
+        let pos = engine.sorted_position(t, &Value::Object(entry.clone()))?;
+        shifts = pos < all_len;
+        if t.identity == Identity::Position {
+            slot = Some(pos as i64);
+        }
+    }
+    if shifts {
+        if let Some(k) = secret_key(spec, t) {
+            return Err(secret_refusal(list, &k));
+        }
+        if !attrs.is_empty() && t.identity != Identity::Slot {
+            return Err(request(format!(
+                "list {list}: the file-only columns cannot follow a shifted entry"
+            )));
+        }
+    }
+    let path = format!("{}.{}", t.path, place.element);
+    let found = dangling(spec, &doc, &loc, &t.record, place.element, &path, &entry)?;
+    if !found.is_empty() {
+        return Ok((None, Vec::new(), Outcome::refused(found)));
+    }
+    if check_editable {
+        let locked = not_editable(spec, &loc, &t.record, place.element, &path, &given, &entry);
+        if !locked.is_empty() {
+            return Ok((None, Vec::new(), Outcome::refused(locked)));
+        }
+    }
+    let mut changed: Vec<String> = entry.keys().cloned().collect();
+    let before_ids: Vec<i64> = match (&idk, t.identity) {
+        (Some(k), Identity::Id) => entries(t, &doc)?
+            .iter()
+            .filter_map(|e| e.get(k)?.as_i64())
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut outcome = from_edit(kit.edit(
+        parsed,
+        &[Edit::Add {
+            table: t.key.clone(),
+            at: place.at,
+            entry: Value::Object(entry),
+        }],
+    )?);
+    if !outcome.applied {
+        return Ok((None, Vec::new(), outcome));
+    }
+    if t.identity == Identity::Id && slot.is_none() {
+        let k = idk.clone().unwrap_or_default();
+        if let Some(doc) = &outcome.document {
+            slot = entries(t, doc)?
+                .iter()
+                .filter_map(|e| e.get(&k)?.as_i64())
+                .find(|id| !before_ids.contains(id));
+        }
+    }
+    if notes.iter().any(|(_, v)| v.is_some()) {
+        if let (Some(doc), Some(key)) = (outcome.document.as_mut(), slot) {
+            for (i, v) in notes.iter().filter(|(_, v)| v.is_some()) {
+                let a = attrs[*i];
+                attributes::set_value(a, doc, key, v.as_deref());
+                changed.push(a.column.clone());
+            }
+        }
+        rebuilt(kit, parsed, &mut outcome, &format!("list {list}"))?;
+    }
+    Ok((slot, changed, outcome))
+}
+
+/// Add one entry from `values` and the dictionary defaults, at the next free place or at `at`.
+pub fn channels_add(
+    kit: &Kit,
+    parsed: &Parsed,
+    list: &str,
+    values: &Value,
+    at: Option<i64>,
+) -> Result<ChannelsAdd> {
+    let pack = pack_of(kit, parsed)?;
+    let spec = pack.spec();
+    let t = table_of(spec, list)?;
+    let mut values = values
+        .as_object()
+        .ok_or_else(|| request(format!("list {list}: the values are not an object")))?
+        .clone();
+    let attrs = attributes_of(spec, parsed, t);
+    let notes = take_attributes(&attrs, &mut values)?;
+    let (slot, changed, outcome) = add_core(kit, parsed, t, values, &notes, &attrs, at, true)?;
+    Ok(ChannelsAdd {
+        list: list.into(),
+        slot,
+        changed,
+        effects: Vec::new(),
+        outcome,
+    })
+}
+
+/// The live entry named `slot` as stored values, with the keys of its identity and its derived values left out.
+fn live_index(spec: &Spec, t: &TableDef, doc: &Value, slot: i64) -> Result<usize> {
+    live_entries(spec, t, doc)?
+        .iter()
+        .find(|(_, key)| *key == slot)
+        .map(|(i, _)| *i)
+        .ok_or_else(|| request(format!("list {}: the slot is not a live entry", t.key)))
+}
+
+/// Add a copy of the live entry named `slot`, at the next free place or at `at`.
+pub fn channels_duplicate(
+    kit: &Kit,
+    parsed: &Parsed,
+    list: &str,
+    slot: i64,
+    at: Option<i64>,
+) -> Result<ChannelsDuplicate> {
+    let pack = pack_of(kit, parsed)?;
+    let spec = pack.spec();
+    let t = table_of(spec, list)?;
+    let doc = parsed.export(ExportOptions::default())?;
+    let index = live_index(spec, t, &doc, slot)?;
+    if let Some(k) = secret_key(spec, t) {
+        return Err(secret_refusal(list, &k));
+    }
+    let derived = derived_fields(spec);
+    let sdoc = stored(spec, &doc)?;
+    let mut entry = entries(t, &sdoc)?[index]
+        .as_object()
+        .cloned()
+        .ok_or_else(|| request(format!("list {list}: the entry is not an object")))?;
+    entry.remove("index");
+    if let Some(k) = id_key(spec, t).filter(|_| t.identity == Identity::Id) {
+        entry.remove(&k);
+    }
+    for f in record_fields(spec, &t.record) {
+        if f.derived || derived.contains(f.key.as_str()) {
+            if let Some(k) = &f.doc_key {
+                entry.remove(k);
+            }
+        }
+    }
+    let attrs = attributes_of(spec, parsed, t);
+    let notes: Vec<(usize, Option<String>)> = attrs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| attributes::get_value(a, &doc, slot).map(|v| (i, Some(v.to_owned()))))
+        .collect();
+    let (new, _, outcome) = add_core(kit, parsed, t, entry, &notes, &attrs, at, false)?;
+    Ok(ChannelsDuplicate {
+        list: list.into(),
+        from: slot,
+        slot: new,
+        outcome,
+    })
+}
+
+/// Move the live entry named `slot` to the place `to`.
+pub fn channels_move(
+    kit: &Kit,
+    parsed: &Parsed,
+    list: &str,
+    slot: i64,
+    to: i64,
+) -> Result<ChannelsMove> {
+    let pack = pack_of(kit, parsed)?;
+    let spec = pack.spec();
+    let t = table_of(spec, list)?;
+    if t.sort.is_some() {
+        return Err(request(format!(
+            "list {list}: a sorted list cannot be reordered"
+        )));
+    }
+    if t.identity == Identity::Id {
+        return Err(request(format!(
+            "list {list}: an entry of an id list is named by its id, not by its place"
+        )));
+    }
+    let doc = parsed.export(ExportOptions::default())?;
+    let from = live_index(spec, t, &doc, slot)?;
+    let len = entries(t, &doc)?.len();
+    if to < 0 || to as usize >= len {
+        return Err(request(format!(
+            "list {list}: the place {to} is out of range (0..{len})"
+        )));
+    }
+    if to == slot {
+        return Err(request(format!(
+            "list {list}: the entry is already at the place {to}"
+        )));
+    }
+    if t.identity == Identity::Slot && live_entries(spec, t, &doc)?.iter().any(|(_, k)| *k == to) {
+        return Err(request(format!("list {list}: slot {to} is in use")));
+    }
+    if let Some(k) = secret_key(spec, t) {
+        return Err(secret_refusal(list, &k));
+    }
+    let attrs = attributes_of(spec, parsed, t);
+    if !attrs.is_empty() && t.identity != Identity::Slot {
+        return Err(request(format!(
+            "list {list}: the file-only columns cannot follow a moved entry"
+        )));
+    }
+    let mut outcome = from_edit(kit.edit(
+        parsed,
+        &[Edit::Move {
+            table: t.key.clone(),
+            from,
+            to: to as usize,
+        }],
+    )?);
+    if outcome.applied && !attrs.is_empty() {
+        let values: Vec<Option<String>> = attrs
+            .iter()
+            .map(|a| attributes::get_value(a, &doc, slot).map(str::to_owned))
+            .collect();
+        if let Some(d) = outcome.document.as_mut() {
+            for (a, v) in attrs.iter().zip(values) {
+                attributes::set_value(a, d, slot, None);
+                attributes::set_value(a, d, to, v.as_deref());
+            }
+        }
+        rebuilt(kit, parsed, &mut outcome, &format!("list {list}"))?;
+    }
+    Ok(ChannelsMove {
+        list: list.into(),
+        from: slot,
+        to,
+        outcome,
+    })
+}
+
+/// The items of a [`channels_set_many`] call as a shell hands them over: a JSON list of `{slot, values}` objects.
+/// Anything else is a request error.
+pub fn parse_items(v: &Value) -> Result<Vec<(i64, Value)>> {
+    let bad = || request("items: expected a list of {slot, values} objects");
+    v.as_array()
+        .ok_or_else(bad)?
+        .iter()
+        .map(|i| {
+            let o = i.as_object().ok_or_else(bad)?;
+            if o.len() != 2 {
+                return Err(bad());
+            }
+            let slot = o.get("slot").and_then(Value::as_i64).ok_or_else(bad)?;
+            let values = o.get("values").filter(|v| v.is_object()).ok_or_else(bad)?;
+            Ok((slot, values.clone()))
+        })
+        .collect()
+}
+
+/// Change several live entries in one atomic step: every item is applied, or none.
+pub fn channels_set_many(
+    kit: &Kit,
+    parsed: &Parsed,
+    list: &str,
+    items: &[(i64, Value)],
+) -> Result<ChannelsSetMany> {
+    let pack = pack_of(kit, parsed)?;
+    let spec = pack.spec();
+    let t = table_of(spec, list)?;
+    if items.is_empty() {
+        return Err(request(format!("list {list}: no items to set")));
+    }
+    let doc = parsed.export(ExportOptions::default())?;
+    let live = live_entries(spec, t, &doc)?;
+    for (i, (s, _)) in items.iter().enumerate() {
+        if items[..i].iter().any(|(o, _)| o == s) {
+            return Err(request(format!("list {list}: a slot is named twice")));
+        }
+        if !live.iter().any(|(_, k)| k == s) {
+            return Err(request(format!("list {list}: a slot is not a live entry")));
+        }
+    }
+    let mut entries_out = Vec::new();
+    let mut refused: Vec<Finding> = Vec::new();
+    let mut current: Option<(Parsed, Outcome)> = None;
+    for (slot, values) in items {
+        let step = {
+            let base = current.as_ref().map_or(parsed, |(p, _)| p);
+            channels_set(kit, base, list, *slot, values)?
+        };
+        if step.outcome.applied {
+            let bytes = step.outcome.bytes.clone().unwrap_or_default();
+            entries_out.push(SetManyEntry {
+                slot: *slot,
+                changed: step.changed,
+                effects: step.effects,
+            });
+            current = Some((kit.parse(&bytes)?, step.outcome));
+        } else {
+            refused.extend(step.outcome.findings);
+        }
+    }
+    if !refused.is_empty() {
+        return Ok(ChannelsSetMany {
+            list: list.into(),
+            entries: Vec::new(),
+            outcome: Outcome::refused(refused),
+        });
+    }
+    let outcome = current
+        .map(|(_, o)| o)
+        .ok_or_else(|| request(format!("list {list}: no items to set")))?;
+    Ok(ChannelsSetMany {
+        list: list.into(),
+        entries: entries_out,
+        outcome,
+    })
 }
 
 /// Remove the entries named by `slots`, in one atomic step.

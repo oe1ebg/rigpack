@@ -9,10 +9,18 @@ import type {
   BuildOptions as ContractBuildOptions,
   BuiltFile,
   ChannelListsResult,
+  ChannelsAddOptions,
+  ChannelsAddResult,
   ChannelsDeleteOptions,
   ChannelsDeleteResult,
+  ChannelsDuplicateOptions,
+  ChannelsDuplicateResult,
   ChannelsGetOptions,
   ChannelsGetResult,
+  ChannelsMoveOptions,
+  ChannelsMoveResult,
+  ChannelsSetManyOptions,
+  ChannelsSetManyResult,
   ChannelsSetOptions,
   ChannelsSetResult,
   CheckOptions,
@@ -50,7 +58,11 @@ import type {
 import { wasm } from './wasm.js';
 
 export type {
+  ChannelsAddOptions,
   ChannelsDeleteOptions,
+  ChannelsDuplicateOptions,
+  ChannelsMoveOptions,
+  ChannelsSetManyOptions,
   DictLookupOptions,
   DictSearchOptions,
   DocumentSchemaOptions,
@@ -364,6 +376,94 @@ export function channelsDelete(
       textArg(list, 'list'),
       slots.map((s) => intArg(s, 'slots')),
     ) as EditedFile<ChannelsDeleteResult>;
+  });
+}
+
+/**
+ * Add one entry from `values` and the dictionary defaults, at the next free place or at `opts.at` (a slot, a position or an
+ * id, as the list is addressed). The result holds the new entry's `slot`, the edited document and the edited file under
+ * `data`, or the refusal; the input is not changed.
+ */
+export function channelsAdd(
+  document: RigpackDocument,
+  list: string,
+  values: Record<string, unknown>,
+  opts?: ChannelsAddOptions,
+): EditedFile<ChannelsAddResult> {
+  return guard(() => {
+    const o = options('channelsAdd', opts);
+    if (!isRecord(values)) throw new RigpackError('request', 'values must be an object');
+    return wasm.channelsAdd(
+      documentArg(document, 'document'),
+      optionalBytes(o.template, 'template'),
+      textArg(list, 'list'),
+      values,
+      optionalInt(o.at, 'at'),
+    ) as EditedFile<ChannelsAddResult>;
+  });
+}
+
+/** Add a copy of the live entry named `slot`, at the next free place or at `opts.at`. */
+export function channelsDuplicate(
+  document: RigpackDocument,
+  list: string,
+  slot: number,
+  opts?: ChannelsDuplicateOptions,
+): EditedFile<ChannelsDuplicateResult> {
+  return guard(() => {
+    const o = options('channelsDuplicate', opts);
+    return wasm.channelsDuplicate(
+      documentArg(document, 'document'),
+      optionalBytes(o.template, 'template'),
+      textArg(list, 'list'),
+      intArg(slot, 'slot'),
+      optionalInt(o.at, 'at'),
+    ) as EditedFile<ChannelsDuplicateResult>;
+  });
+}
+
+/** Move the live entry named `slot` to the place `to`; references follow or stay as the dictionary declares. */
+export function channelsMove(
+  document: RigpackDocument,
+  list: string,
+  slot: number,
+  to: number,
+  opts?: ChannelsMoveOptions,
+): EditedFile<ChannelsMoveResult> {
+  return guard(() => {
+    const o = options('channelsMove', opts);
+    return wasm.channelsMove(
+      documentArg(document, 'document'),
+      optionalBytes(o.template, 'template'),
+      textArg(list, 'list'),
+      intArg(slot, 'slot'),
+      intArg(to, 'to'),
+    ) as EditedFile<ChannelsMoveResult>;
+  });
+}
+
+/** Change several live entries in one atomic step: every item (`{slot, values}`) is applied, or none. */
+export function channelsSetMany(
+  document: RigpackDocument,
+  list: string,
+  items: { slot: number; values: Record<string, unknown> }[],
+  opts?: ChannelsSetManyOptions,
+): EditedFile<ChannelsSetManyResult> {
+  return guard(() => {
+    const o = options('channelsSetMany', opts);
+    if (!Array.isArray(items)) throw new RigpackError('request', 'items must be a list of slot and values');
+    const checked = items.map((item) => {
+      if (!isRecord(item) || !isRecord(item.values)) {
+        throw new RigpackError('request', 'items must be a list of slot and values');
+      }
+      return { slot: intArg(item.slot, 'slot'), values: item.values };
+    });
+    return wasm.channelsSetMany(
+      documentArg(document, 'document'),
+      optionalBytes(o.template, 'template'),
+      textArg(list, 'list'),
+      checked,
+    ) as EditedFile<ChannelsSetManyResult>;
   });
 }
 

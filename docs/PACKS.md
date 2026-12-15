@@ -1658,6 +1658,43 @@ toypacket shows it as `tp_masked` (`.tpk`): a callsign (`xor_lcg32`, 4-byte seed
 2-byte seed) in the record `tp.masked_settings`. The generator writes `masked_a` and `masked_b` with fixed seeds; the
 tests draw from `DeterministicSeeds`.
 
+## 18. List edits and presentation data (schema 1.1.0, ADR 0043)
+
+**Place rules of add, duplicate and move.** The edit API has `channels_add(list, values, at?)`, `channels_duplicate(list,
+slot, at?)`, `channels_move(list, slot, to)` and `channels_set_many(list, items)`. Each goes through the one edit engine
+(`Kit::edit`), so references are renumbered and derived values are recomputed, and each returns one result (one undo
+step). What `at` and `to` mean depends on the identity of the table:
+
+- **Slot list.** Without `at` an add takes the lowest free slot; with `at` it takes that slot, which must be free and
+  below the table size. A full table is a refusal (`table-full`), not an error. A move goes to a free slot, and the old
+  slot is no longer live.
+- **Position list.** Without `at` an add goes to the end; with `at` (0 to the length) it is inserted there and every
+  reference to a later entry is renumbered. A move shifts the entries between the two places; each reference follows or
+  stays as its `on_move` says. A table with a `sort` rule takes no place: its rule gives it, `at` is a request error and
+  so is a move.
+- **Id list.** `at` is the id of the new entry (the entry that `slot` names in `channels_set`); without it the engine
+  assigns the smallest unused id. An id names an entry, not its order, so a move is a request error.
+- **Request errors and refusals.** A place that is negative, out of range or in use, an unknown or read-only key and a
+  missing value without a default are request errors. A reference to an entry that is not live is refused with
+  `dangling-reference`, a field whose condition does not hold with `field-not-editable`.
+- **Duplicate** copies every document value but the identity (the index, or the id of an id list); derived values are
+  recomputed, references keep naming the source, and file-only columns are copied. **Move** carries the file-only
+  columns of the entry.
+- **Secrets.** Secrets are restored by path, so in a list whose record has a `secret` field a duplicate, a move and an
+  add that shifts later entries are request errors that name the list and the field and hold no value.
+- **Bulk set.** `channels_set_many` changes live entries only, names each slot once and is atomic: when the rules
+  refuse any item the whole call is refused and `findings` holds the findings of every refused item. An invalid item
+  makes the whole call a request error.
+
+**Presentation data.** A field may declare `label`, `display_unit`, `display_format` (`divisor`, `decimals`), `group`
+and `order`. They are for a UI only: a display value is the document value divided by `divisor`, shown with `decimals`
+decimals in `display_unit`; groups are flat; `order` is a hint, because the columns and the settings keep the order of
+the dictionary. `unit` stays the unit of the document value. They appear in the columns of `channels_get` and in the
+settings of `settings_get` only when the field declares them (never as null), and no presentation property changes a
+document value, a built byte, a check result or an edit result. File-only columns have none. A `fields.json` that uses
+one of them declares `schema_version` 1.1.0 or higher; the loader refuses an older file and names the field, the
+property and the needed version. toyclone and toypacket carry made-up sample values.
+
 ## The reference packs
 
 `toyclone` is the synthetic pack for file formats and the block-clone protocol. K1 delivers its formats and check rules;

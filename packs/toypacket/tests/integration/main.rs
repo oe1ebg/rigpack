@@ -398,8 +398,13 @@ fn the_edit_cases_replay_through_kit_edit() {
 #[test]
 fn the_api_edit_cases_replay_through_the_edit_api() {
     let s = rigpack_conformance::api_edits::run(&KIT, &root());
-    assert!(s.applied >= 4 && s.refused >= 1, "{s:?}");
+    assert!(s.applied >= 4 && s.refused >= 1 && s.errors >= 1, "{s:?}");
     for kind in [
+        "add",
+        "duplicate",
+        "move",
+        "set-many",
+        "out-of-range",
         "set-in-place",
         "set-create",
         "delete",

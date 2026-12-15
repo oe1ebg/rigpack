@@ -1,0 +1,23 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "call": {
+  "at": 12,
+  "fn": "channels_add",
+  "list": "tc.channels",
+  "values": {
+   "high_power": true,
+   "name": "Added 2",
+   "rx_hz": 145700000
+  }
+ },
+ "covers": [
+  "add"
+ ],
+ "description": "An entry added at the free slot 12 sets its used bit.",
+ "name": "add_at",
+ "outcome": {
+  "file": "add_at.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}

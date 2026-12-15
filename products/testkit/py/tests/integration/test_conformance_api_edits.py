@@ -20,6 +20,14 @@ def run(call, document, base):
         return rk.channels_set(document, call["list"], call["slot"], call["values"], template=base)
     if fn == "channels_delete":
         return rk.channels_delete(document, call["list"], call["slots"], template=base)
+    if fn == "channels_add":
+        return rk.channels_add(document, call["list"], call["values"], at=call.get("at"), template=base)
+    if fn == "channels_duplicate":
+        return rk.channels_duplicate(document, call["list"], call["slot"], at=call.get("at"), template=base)
+    if fn == "channels_move":
+        return rk.channels_move(document, call["list"], call["slot"], call["to"], template=base)
+    if fn == "channels_set_many":
+        return rk.channels_set_many(document, call["list"], call["items"], template=base)
     assert fn == "settings_set", fn
     return rk.settings_set(document, call["setting"], call["value"], template=base)
 
@@ -27,10 +35,12 @@ def run(call, document, base):
 def test_the_cases_listed_in_the_manifest_are_the_cases_of_the_directories_and_cover_every_kind():
     assert CASES == api_edit_cases_in_manifest() != []
     assert {p for p, _ in CASES} == set(PACKS)
-    assert len(CASES) == 23
+    assert len(CASES) == 46
     for pack in PACKS:
         own = [load(p, n) for p, n in CASES if p == pack]
-        assert {c["call"]["fn"] for c in own} >= {"channels_set", "channels_delete", "settings_set"}
+        assert {c["call"]["fn"] for c in own} >= {
+            "channels_set", "channels_delete", "settings_set", "channels_add", "channels_duplicate",
+            "channels_move", "channels_set_many"}
         assert any(c["outcome"]["kind"] == "refused" for c in own)
 
 
@@ -40,15 +50,21 @@ def test_an_api_edit_case_gives_the_recorded_outcome(pack, name):
     base = (CORPUS / pack / case["base"]).read_bytes()
     document = rk.export(base, lossless=True)
     before = copy.deepcopy(document)
+    outcome = case["outcome"]
+    if outcome["kind"] == "error":
+        with pytest.raises(getattr(rk, outcome["error"].capitalize() + "Error")):
+            run(case["call"], document, base)
+        assert document == before
+        return
     got = run(case["call"], document, base)
     assert document == before, "the input document is not changed"
-    outcome = case["outcome"]
     if outcome["kind"] == "bytes":
         assert got["applied"] is True and got["findings"] == []
         expected = (CORPUS / pack / "api_edits" / outcome["file"]).read_bytes()
         assert isinstance(got["data"], bytes) and got["data"] == expected
         if "effects" in outcome:
-            assert got["effects"] == outcome["effects"]
+            effects = got["effects"] if "effects" in got else [x for e in got["entries"] for x in e["effects"]]
+            assert effects == outcome["effects"]
         # the document of the result is the document of the result file (its `source` facts still name the input)
         drop = lambda d: {k: v for k, v in d.items() if k != "source"}  # noqa: E731
         assert drop(got["document"]) == drop(rk.export(got["data"], lossless=True))

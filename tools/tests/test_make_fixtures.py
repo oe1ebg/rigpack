@@ -943,10 +943,14 @@ def test_every_api_edit_case_has_its_expected_file_follows_the_schema_and_is_rep
         out = case['outcome']
         if out['kind'] == 'bytes':
             assert 'toyclone/api_edits/' + out['file'] in files
+        elif out['kind'] == 'error':
+            assert out['error'] == 'request' and case['schema_version'] == '1.1.0'
         else:
             assert {f['code'] for f in out['findings']} <= {'dangling-reference', 'table-full'}
-    assert calls == {'channels_set', 'channels_delete', 'settings_set'}
-    assert {'set-in-place', 'set-create', 'delete', 'setting-range', 'dangling-reference'} <= covered
+    assert calls == {'channels_set', 'channels_delete', 'settings_set', 'channels_add', 'channels_duplicate',
+                     'channels_move', 'channels_set_many'}
+    assert {'set-in-place', 'set-create', 'delete', 'setting-range', 'dangling-reference', 'add', 'duplicate',
+            'move', 'set-many', 'out-of-range'} <= covered
     again = mf.api_edit_cases(mf.fixture_images())
     assert again == {p: files[p] for p in again}
 

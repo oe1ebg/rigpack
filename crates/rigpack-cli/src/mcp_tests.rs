@@ -374,7 +374,7 @@ fn product_configurations_that_clash_or_break_the_declaration_are_refused() {
 
 // ---- the tool tables ---------------------------------------------------------------------------------------------------
 
-const READ_ONLY: [&str; 31] = [
+const READ_ONLY: [&str; 35] = [
     "file_detect",
     "file_check",
     "file_info",
@@ -396,6 +396,10 @@ const READ_ONLY: [&str; 31] = [
     "doc_channels_get",
     "doc_channels_set",
     "doc_channels_delete",
+    "doc_channels_add",
+    "doc_channels_duplicate",
+    "doc_channels_move",
+    "doc_channels_set_many",
     "doc_settings_get",
     "doc_settings_set",
     "radio_list_ports",

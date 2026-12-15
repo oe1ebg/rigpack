@@ -470,6 +470,67 @@ pub fn channels_delete(
     Ok(edited(json_of(&r)?, bytes))
 }
 
+/// Add one entry to a list, at the next free place or at `at` (the input is not changed).
+pub fn channels_add(
+    document: &Document,
+    template: Option<&[u8]>,
+    list: &str,
+    values: &Value,
+    at: Option<i64>,
+) -> Result<Edited> {
+    let kit = kit()?;
+    let parsed = document_parsed(kit, document, template)?;
+    let mut r = edit_api::channels_add(kit, &parsed, list, values, at)?;
+    let bytes = r.outcome.bytes.take();
+    Ok(edited(json_of(&r)?, bytes))
+}
+
+/// Add a copy of a live entry of a list (the input is not changed).
+pub fn channels_duplicate(
+    document: &Document,
+    template: Option<&[u8]>,
+    list: &str,
+    slot: i64,
+    at: Option<i64>,
+) -> Result<Edited> {
+    let kit = kit()?;
+    let parsed = document_parsed(kit, document, template)?;
+    let mut r = edit_api::channels_duplicate(kit, &parsed, list, slot, at)?;
+    let bytes = r.outcome.bytes.take();
+    Ok(edited(json_of(&r)?, bytes))
+}
+
+/// Move a live entry of a list to another place (the input is not changed).
+pub fn channels_move(
+    document: &Document,
+    template: Option<&[u8]>,
+    list: &str,
+    slot: i64,
+    to: i64,
+) -> Result<Edited> {
+    let kit = kit()?;
+    let parsed = document_parsed(kit, document, template)?;
+    let mut r = edit_api::channels_move(kit, &parsed, list, slot, to)?;
+    let bytes = r.outcome.bytes.take();
+    Ok(edited(json_of(&r)?, bytes))
+}
+
+/// Change several live entries of a list in one atomic step (the input is not changed). `items` is a JSON list of
+/// `{slot, values}`.
+pub fn channels_set_many(
+    document: &Document,
+    template: Option<&[u8]>,
+    list: &str,
+    items: &Value,
+) -> Result<Edited> {
+    let kit = kit()?;
+    let parsed = document_parsed(kit, document, template)?;
+    let items = edit_api::parse_items(items)?;
+    let mut r = edit_api::channels_set_many(kit, &parsed, list, &items)?;
+    let bytes = r.outcome.bytes.take();
+    Ok(edited(json_of(&r)?, bytes))
+}
+
 /// The settings of a lossless document, or one setting.
 pub fn settings_get(
     document: &Document,

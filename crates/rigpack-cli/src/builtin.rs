@@ -233,9 +233,9 @@ static LINK: CommandSpec = CommandSpec {
 
 static CHANNELS: CommandSpec = CommandSpec {
     name: "channels",
-    help: "Work with the channel lists of a document: `channels list|get|set|delete`",
+    help: "Work with the channel lists of a document: `channels list|get|set|delete|add|duplicate|move|set-many`",
     args: &[
-        ArgSpec::positional("action", ValueType::Text, "list, get, set or delete"),
+        ArgSpec::positional("action", ValueType::Text, "list, get, set, delete, add, duplicate, move or set-many"),
         ArgSpec::positional("input", FILE, "A radio file or a JSON or YAML document").optional(),
         ArgSpec::option(
             "pack",
@@ -258,6 +258,17 @@ static CHANNELS: CommandSpec = CommandSpec {
             "values",
             ValueType::Text,
             "The values to set, a JSON object",
+        ),
+        ArgSpec::option(
+            "at",
+            ValueType::Text,
+            "The place of the new entry (add, duplicate)",
+        ),
+        ArgSpec::option("to", ValueType::Text, "The new place of the entry (move)"),
+        ArgSpec::option(
+            "items",
+            ValueType::Text,
+            "The items, a JSON list of {slot, values} (set-many)",
         ),
         ArgSpec::option("out", FILE, "Write the edited document here, not to stdout").short('o'),
         ArgSpec::option("format", ValueType::Text, "json (default) or yaml"),

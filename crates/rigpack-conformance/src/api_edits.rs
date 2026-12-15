@@ -2,7 +2,8 @@
 //! edit API of rigpack-codec, the way a shell calls it: the document of the fixture (lossless export) is built and
 //! parsed again with the fixture as the file that holds its secrets, then the call runs. A case names a fixture of the
 //! pack, one call and the outcome: the expected bytes (made by the fixture generator from its own facts) or the
-//! expected refusal findings (code, severity, offset, region), with `applied` false and no document.
+//! expected refusal findings (code, severity, offset, region), with `applied` false and no document, or (schema 1.1.0)
+//! the kind of the error that the call ends with (`error_kinds` of the binding dictionary).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -24,6 +25,8 @@ pub struct ApiEditsSummary {
     pub applied: usize,
     /// Cases whose outcome is a refusal.
     pub refused: usize,
+    /// Cases whose outcome is an error of the call (a request error).
+    pub errors: usize,
     /// How many cases name each `covers` tag.
     pub covers: BTreeMap<String, usize>,
 }
@@ -48,10 +51,10 @@ pub fn run(kit: &Kit, root: &Path) -> ApiEditsSummary {
         for c in case["covers"].as_array().unwrap() {
             *s.covers.entry(c.as_str().unwrap().to_owned()).or_default() += 1;
         }
-        if case["outcome"]["kind"] == "bytes" {
-            s.applied += 1;
-        } else {
-            s.refused += 1;
+        match case["outcome"]["kind"].as_str().unwrap() {
+            "bytes" => s.applied += 1,
+            "error" => s.errors += 1,
+            _ => s.refused += 1,
         }
     }
     s
@@ -89,16 +92,90 @@ fn call(kit: &Kit, base: &[u8], c: &Value) -> Result<(Outcome, Value), rigpack_s
             edit_api::settings_set(kit, &parsed, c["setting"].as_str().unwrap(), &c["value"])
                 .map(|r| (r.outcome, serde_json::to_value(r.effects).unwrap()))
         }
+        "channels_add" => {
+            edit_api::channels_add(kit, &parsed, list, &c["values"], c["at"].as_i64())
+                .map(|r| (r.outcome, serde_json::to_value(r.effects).unwrap()))
+        }
+        "channels_duplicate" => edit_api::channels_duplicate(
+            kit,
+            &parsed,
+            list,
+            c["slot"].as_i64().unwrap(),
+            c["at"].as_i64(),
+        )
+        .map(|r| (r.outcome, Value::Array(Vec::new()))),
+        "channels_move" => edit_api::channels_move(
+            kit,
+            &parsed,
+            list,
+            c["slot"].as_i64().unwrap(),
+            c["to"].as_i64().unwrap(),
+        )
+        .map(|r| (r.outcome, Value::Array(Vec::new()))),
+        "channels_set_many" => {
+            let items: Vec<(i64, Value)> = c["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| (i["slot"].as_i64().unwrap(), i["values"].clone()))
+                .collect();
+            edit_api::channels_set_many(kit, &parsed, list, &items).map(|r| {
+                let effects: Vec<Value> = r
+                    .entries
+                    .iter()
+                    .flat_map(|e| {
+                        serde_json::to_value(&e.effects)
+                            .unwrap()
+                            .as_array()
+                            .unwrap()
+                            .clone()
+                    })
+                    .collect();
+                (r.outcome, Value::Array(effects))
+            })
+        }
         other => panic!("unknown call {other}"),
+    }
+}
+
+/// The error kind of the binding dictionary (`error_kinds` of `spec/dictionary/binding_api.json`) of an error of the kit.
+fn error_kind(e: &rigpack_spec::Error) -> &'static str {
+    use rigpack_spec::Error;
+    match e {
+        Error::Parse { .. } => "parse",
+        Error::UnknownFormat(_) => "unknown_format",
+        Error::Spec(_) => "spec",
+        Error::Document(_) => "document",
+        Error::FieldType(_) => "field_type",
+        Error::Unsupported(_) => "unsupported",
+        Error::Request(_) => "request",
+        Error::Json(_) => "json",
     }
 }
 
 fn run_case(kit: &Kit, root: &Path, dir: &Path, name: &str, case: &Value) {
     let base = fs::read(root.join(case["base"].as_str().unwrap()))
         .unwrap_or_else(|e| panic!("api edit case {name}: base: {e}"));
+    let want = &case["outcome"];
+    if want["kind"] == "error" {
+        let want_kind = want["error"].as_str().unwrap();
+        match call(kit, &base, &case["call"]) {
+            Ok((out, _)) if out.applied => {
+                panic!("api edit case {name}: expected the error {want_kind}, the call succeeded")
+            }
+            Ok(_) => {
+                panic!("api edit case {name}: expected the error {want_kind}, the call was refused")
+            }
+            Err(e) => assert_eq!(
+                error_kind(&e),
+                want_kind,
+                "api edit case {name}: the error kind differs"
+            ),
+        }
+        return;
+    }
     let (out, effects) =
         call(kit, &base, &case["call"]).unwrap_or_else(|e| panic!("api edit case {name}: {e}"));
-    let want = &case["outcome"];
     match want["kind"].as_str().unwrap() {
         "bytes" => {
             assert!(

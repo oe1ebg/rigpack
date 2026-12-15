@@ -1,0 +1,24 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "call": {
+  "at": 1,
+  "fn": "channels_add",
+  "list": "tc.channels",
+  "values": {
+   "high_power": true,
+   "name": "Added 2",
+   "rx_hz": 145700000
+  }
+ },
+ "covers": [
+  "add",
+  "out-of-range"
+ ],
+ "description": "A place that is in use is a request error.",
+ "name": "add_used_slot",
+ "outcome": {
+  "error": "request",
+  "kind": "error"
+ },
+ "schema_version": "1.1.0"
+}

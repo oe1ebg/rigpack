@@ -1,5 +1,5 @@
-//! `channels list|get|set|delete` and `settings get|set`: the six edit functions of the binding API (ADR 0030, 0031) as
-//! subcommands. The glue below ([`load`], [`run_edit`], [`lists`]) is shared with the MCP `doc_*` tools: every one of them
+//! `channels list|get|set|delete|add|duplicate|move|set-many` and `settings get|set`: the ten edit functions of the
+//! binding API (ADR 0030, 0031, 0043) as subcommands. The glue below ([`load`], [`run_edit`], [`lists`]) is shared with the MCP `doc_*` tools: every one of them
 //! calls the same `rigpack_codec::edit_api` function as the bindings, and the rules are not copied here.
 //!
 //! The input of an edit is a radio file (found by content; its lossless export is the document and the file itself is
@@ -72,6 +72,25 @@ pub(crate) enum EditCall<'a> {
         list: &'a str,
         slots: &'a [i64],
     },
+    ChannelsAdd {
+        list: &'a str,
+        values: &'a Value,
+        at: Option<i64>,
+    },
+    ChannelsDuplicate {
+        list: &'a str,
+        slot: i64,
+        at: Option<i64>,
+    },
+    ChannelsMove {
+        list: &'a str,
+        slot: i64,
+        to: i64,
+    },
+    ChannelsSetMany {
+        list: &'a str,
+        items: &'a [(i64, Value)],
+    },
     SettingsGet {
         setting: Option<&'a str>,
     },
@@ -112,7 +131,26 @@ pub(crate) fn run_edit(kit: &Kit, loaded: &Loaded, call: &EditCall) -> Result<Va
         EditCall::SettingsSet { setting, value } => {
             json_of!(&edit_api::settings_set(kit, &parsed, setting, value)?)
         }
+        EditCall::ChannelsAdd { list, values, at } => {
+            json_of!(&edit_api::channels_add(kit, &parsed, list, values, *at)?)
+        }
+        EditCall::ChannelsDuplicate { list, slot, at } => {
+            json_of!(&edit_api::channels_duplicate(
+                kit, &parsed, list, *slot, *at
+            )?)
+        }
+        EditCall::ChannelsMove { list, slot, to } => {
+            json_of!(&edit_api::channels_move(kit, &parsed, list, *slot, *to)?)
+        }
+        EditCall::ChannelsSetMany { list, items } => {
+            json_of!(&edit_api::channels_set_many(kit, &parsed, list, items)?)
+        }
     })
+}
+
+/// The items of a `channels_set_many` call: a JSON list of `{slot, values}`; anything else is a request error.
+pub(crate) fn parse_items(v: &Value) -> Result<Vec<(i64, Value)>, Error> {
+    edit_api::parse_items(v)
 }
 
 /// The text of a document: pretty JSON, or YAML (as `export` writes it).
@@ -171,6 +209,31 @@ fn slots(call: &mut Call) -> Result<Vec<i64>, u8> {
         }
     }
     Ok(out)
+}
+
+/// A whole-number option that only some actions take: `Ok(None)` when it is not given, a usage error that names the
+/// option when it is malformed or the action does not use it.
+fn number(call: &mut Call, name: &str, actions: &[&str], action: &str) -> Result<Option<i64>, u8> {
+    let Some(text) = call.values.one(name).map(str::to_owned) else {
+        return Ok(None);
+    };
+    if !actions.contains(&action) {
+        line(
+            call.err,
+            &format!("--{name} is not an option of channels {action}"),
+        );
+        return Err(NOT_IMPLEMENTED);
+    }
+    match text.parse() {
+        Ok(n) => Ok(Some(n)),
+        Err(_) => {
+            line(
+                call.err,
+                &format!("--{name} {text:?} is not a whole number"),
+            );
+            Err(NOT_IMPLEMENTED)
+        }
+    }
 }
 
 fn need<'a>(call: &mut Call, v: Option<&'a str>, what: &str, action: &str) -> Result<&'a str, u8> {
@@ -296,7 +359,17 @@ fn settings_text(v: &Value) -> Vec<String> {
 
 /// One line per side effect that an applied edit made (to stderr when the document goes to stdout).
 fn effects(call: &mut Call, facts: &Value, to_stdout: bool) {
-    for e in facts["effects"].as_array().into_iter().flatten() {
+    let nested = facts["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|x| x["effects"].as_array().into_iter().flatten());
+    for e in facts["effects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(nested)
+    {
         let text = format!(
             "side effect: {} {}: {} -> {} (caused by {})",
             e["action"].as_str().unwrap_or_default(),
@@ -396,7 +469,7 @@ pub(crate) fn channels(call: &mut Call) -> u8 {
                 Err(e) => error_exit(call, &e),
             }
         }
-        "get" | "set" | "delete" => {
+        "get" | "set" | "delete" | "add" | "duplicate" | "move" | "set-many" => {
             let (loaded, path, template) = match input(call) {
                 Ok(x) => x,
                 Err(code) => return code,
@@ -414,8 +487,111 @@ pub(crate) fn channels(call: &mut Call) -> u8 {
                 Err(code) => return code,
             };
             let values = values.unwrap_or(Value::Null);
+            let at = match number(call, "at", &["add", "duplicate"], &action) {
+                Ok(n) => n,
+                Err(code) => return code,
+            };
+            let to = match number(call, "to", &["move"], &action) {
+                Ok(n) => n,
+                Err(code) => return code,
+            };
+            let items = match json_arg(call, "items") {
+                Ok(Some(_)) if action != "set-many" => {
+                    line(
+                        call.err,
+                        &format!("--items is not an option of channels {action}"),
+                    );
+                    return NOT_IMPLEMENTED;
+                }
+                Ok(v) => v,
+                Err(code) => return code,
+            };
+            if !matches!(action.as_str(), "set" | "add") && call.values.one("values").is_some() {
+                line(
+                    call.err,
+                    &format!("--values is not an option of channels {action}"),
+                );
+                return NOT_IMPLEMENTED;
+            }
+            let parsed_items = match (&items, action.as_str()) {
+                (Some(v), "set-many") => match parse_items(v) {
+                    Ok(i) => i,
+                    Err(_) => {
+                        line(
+                            call.err,
+                            "--items: expected a JSON list of {slot, values} objects",
+                        );
+                        return NOT_IMPLEMENTED;
+                    }
+                },
+                (None, "set-many") => {
+                    line(call.err, "channels set-many needs --items, a JSON list");
+                    return NOT_IMPLEMENTED;
+                }
+                _ => Vec::new(),
+            };
+            let one_slot = |call: &mut Call| -> Result<i64, u8> {
+                match slot_list[..] {
+                    [slot] => Ok(slot),
+                    _ => {
+                        line(
+                            call.err,
+                            &format!("channels {action} needs exactly one --slot"),
+                        );
+                        Err(NOT_IMPLEMENTED)
+                    }
+                }
+            };
             let edit = match action.as_str() {
                 "get" => EditCall::ChannelsGet { list: &list },
+                "add" => {
+                    if !values.is_object() {
+                        line(call.err, "channels add needs --values, a JSON object");
+                        return NOT_IMPLEMENTED;
+                    }
+                    if !slot_list.is_empty() {
+                        line(call.err, "--slot is not an option of channels add");
+                        return NOT_IMPLEMENTED;
+                    }
+                    EditCall::ChannelsAdd {
+                        list: &list,
+                        values: &values,
+                        at,
+                    }
+                }
+                "duplicate" => match one_slot(call) {
+                    Ok(slot) => EditCall::ChannelsDuplicate {
+                        list: &list,
+                        slot,
+                        at,
+                    },
+                    Err(code) => return code,
+                },
+                "move" => {
+                    let slot = match one_slot(call) {
+                        Ok(s) => s,
+                        Err(code) => return code,
+                    };
+                    let Some(to) = to else {
+                        line(call.err, "channels move needs --to");
+                        return NOT_IMPLEMENTED;
+                    };
+                    EditCall::ChannelsMove {
+                        list: &list,
+                        slot,
+                        to,
+                    }
+                }
+                "set-many" => {
+                    if !slot_list.is_empty() {
+                        line(call.err, "--slot is not an option of channels set-many");
+                        return NOT_IMPLEMENTED;
+                    }
+                    EditCall::ChannelsSetMany {
+                        list: &list,
+                        items: &parsed_items,
+                    }
+                }
                 "set" => {
                     let [slot] = slot_list[..] else {
                         line(call.err, "channels set needs exactly one --slot");
@@ -454,7 +630,7 @@ pub(crate) fn channels(call: &mut Call) -> u8 {
         other => {
             line(
                 call.err,
-                &format!("unknown action {other:?}: expected list, get, set or delete"),
+                &format!("unknown action {other:?}: expected list, get, set, delete, add, duplicate, move or set-many"),
             );
             NOT_IMPLEMENTED
         }

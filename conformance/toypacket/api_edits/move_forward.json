@@ -1,0 +1,19 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_move",
+  "list": "tp.channels",
+  "slot": 1,
+  "to": 4
+ },
+ "covers": [
+  "move"
+ ],
+ "description": "Moving channel 1 to position 4: the references that follow are renumbered, the fixed slots stay.",
+ "name": "move_forward",
+ "outcome": {
+  "file": "move_forward.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}

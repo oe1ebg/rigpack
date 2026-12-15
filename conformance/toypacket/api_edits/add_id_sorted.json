@@ -1,0 +1,26 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_add",
+  "list": "tp.lists",
+  "values": {
+   "members": [
+    1,
+    2
+   ],
+   "name": "Aaa",
+   "priority": 2
+  }
+ },
+ "covers": [
+  "add",
+  "sort"
+ ],
+ "description": "A list added without an id gets the smallest unused id and sorts to the front.",
+ "name": "add_id_sorted",
+ "outcome": {
+  "file": "add_id_sorted.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}

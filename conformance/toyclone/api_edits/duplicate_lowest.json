@@ -1,0 +1,18 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "call": {
+  "fn": "channels_duplicate",
+  "list": "tc.channels",
+  "slot": 1
+ },
+ "covers": [
+  "duplicate"
+ ],
+ "description": "A copy of slot 1 goes to the lowest free slot (6); the references keep naming slot 1.",
+ "name": "duplicate_lowest",
+ "outcome": {
+  "file": "duplicate_lowest.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}

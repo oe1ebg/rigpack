@@ -131,6 +131,32 @@ def channels_set(
 def channels_delete(
     document: Document, list: str, slots: List[int], *, template: Optional[Buffer] = None
 ) -> Dict[str, Any]: ...
+def channels_add(
+    document: Document,
+    list: str,
+    values: Dict[str, Any],
+    *,
+    at: Optional[int] = None,
+    template: Optional[Buffer] = None,
+) -> Dict[str, Any]: ...
+def channels_duplicate(
+    document: Document,
+    list: str,
+    slot: int,
+    *,
+    at: Optional[int] = None,
+    template: Optional[Buffer] = None,
+) -> Dict[str, Any]: ...
+def channels_move(
+    document: Document, list: str, slot: int, to: int, *, template: Optional[Buffer] = None
+) -> Dict[str, Any]: ...
+def channels_set_many(
+    document: Document,
+    list: str,
+    items: List[Dict[str, Any]],
+    *,
+    template: Optional[Buffer] = None,
+) -> Dict[str, Any]: ...
 def settings_get(
     document: Document, setting: Optional[str] = None, *, template: Optional[Buffer] = None
 ) -> Dict[str, Any]: ...

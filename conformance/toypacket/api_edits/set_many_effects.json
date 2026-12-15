@@ -1,0 +1,48 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set_many",
+  "items": [
+   {
+    "slot": 0,
+    "values": {
+     "mode": "AM"
+    }
+   },
+   {
+    "slot": 1,
+    "values": {
+     "name": "Rel2"
+    }
+   }
+  ],
+  "list": "tp.channels"
+ },
+ "covers": [
+  "set-many",
+  "dependency-effects"
+ ],
+ "description": "Channel 0 changes to AM (its power is set and its dwell reset) and channel 1 is renamed in one step.",
+ "name": "set_many_effects",
+ "outcome": {
+  "effects": [
+   {
+    "action": "set",
+    "cause": "mode",
+    "new": 1,
+    "old": 2,
+    "target": "power"
+   },
+   {
+    "action": "reset",
+    "cause": "mode",
+    "new": 0,
+    "old": 300,
+    "target": "dwell_ms"
+   }
+  ],
+  "file": "set_many_effects.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}

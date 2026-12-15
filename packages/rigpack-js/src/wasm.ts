@@ -10,9 +10,13 @@ type Fn = (...args: unknown[]) => unknown;
 export interface WasmModule {
   build: Fn;
   channelLists: Fn;
+  channelsAdd: Fn;
   channelsDelete: Fn;
+  channelsDuplicate: Fn;
   channelsGet: Fn;
+  channelsMove: Fn;
   channelsSet: Fn;
+  channelsSetMany: Fn;
   check: Fn;
   classifyPorts: Fn;
   commandDescribe: Fn;

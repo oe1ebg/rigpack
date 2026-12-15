@@ -599,6 +599,91 @@ pub fn channels_delete<'py>(
     })
 }
 
+/// Add one entry to a list, at the next free place or at `at` (the input is not changed).
+#[pyfunction]
+#[pyo3(signature = (document, list, values, *, at=None, template=None))]
+pub fn channels_add<'py>(
+    py: Python<'py>,
+    document: &Obj<'py>,
+    list: &str,
+    values: &Obj<'py>,
+    at: Option<i64>,
+    template: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let kit = kit(py)?;
+        let parsed = document_parsed(py, kit, document, template)?;
+        let values = from_py(values, "values")?;
+        let mut r = run(py, edit_api::channels_add(kit, &parsed, list, &values, at))?;
+        let bytes = r.outcome.bytes.take();
+        edited(py, json_of(py, &r)?, bytes)
+    })
+}
+
+/// Add a copy of a live entry of a list (the input is not changed).
+#[pyfunction]
+#[pyo3(signature = (document, list, slot, *, at=None, template=None))]
+pub fn channels_duplicate<'py>(
+    py: Python<'py>,
+    document: &Obj<'py>,
+    list: &str,
+    slot: i64,
+    at: Option<i64>,
+    template: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let kit = kit(py)?;
+        let parsed = document_parsed(py, kit, document, template)?;
+        let mut r = run(
+            py,
+            edit_api::channels_duplicate(kit, &parsed, list, slot, at),
+        )?;
+        let bytes = r.outcome.bytes.take();
+        edited(py, json_of(py, &r)?, bytes)
+    })
+}
+
+/// Move a live entry of a list to another place (the input is not changed).
+#[pyfunction]
+#[pyo3(signature = (document, list, slot, to, *, template=None))]
+pub fn channels_move<'py>(
+    py: Python<'py>,
+    document: &Obj<'py>,
+    list: &str,
+    slot: i64,
+    to: i64,
+    template: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let kit = kit(py)?;
+        let parsed = document_parsed(py, kit, document, template)?;
+        let mut r = run(py, edit_api::channels_move(kit, &parsed, list, slot, to))?;
+        let bytes = r.outcome.bytes.take();
+        edited(py, json_of(py, &r)?, bytes)
+    })
+}
+
+/// Change several live entries of a list in one atomic step (the input is not changed). `items` is a list of
+/// `{"slot": int, "values": dict}`.
+#[pyfunction]
+#[pyo3(signature = (document, list, items, *, template=None))]
+pub fn channels_set_many<'py>(
+    py: Python<'py>,
+    document: &Obj<'py>,
+    list: &str,
+    items: &Obj<'py>,
+    template: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
+    guard(py, || {
+        let kit = kit(py)?;
+        let parsed = document_parsed(py, kit, document, template)?;
+        let items = run(py, edit_api::parse_items(&from_py(items, "items")?))?;
+        let mut r = run(py, edit_api::channels_set_many(kit, &parsed, list, &items))?;
+        let bytes = r.outcome.bytes.take();
+        edited(py, json_of(py, &r)?, bytes)
+    })
+}
+
 /// The settings of a lossless document, or one setting.
 #[pyfunction]
 #[pyo3(signature = (document, setting=None, *, template=None))]

@@ -1,0 +1,19 @@
+{
+ "base": "files/image_a_basic.tcimg",
+ "call": {
+  "fn": "channels_move",
+  "list": "tc.channels",
+  "slot": 1,
+  "to": 12
+ },
+ "covers": [
+  "move"
+ ],
+ "description": "Moving slot 1 to the free slot 12 carries its scan list entry; the references that follow name the new slot.",
+ "name": "move_follow",
+ "outcome": {
+  "file": "move_follow.tcimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.1.0"
+}
