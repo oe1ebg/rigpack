@@ -974,5 +974,5 @@ def test_the_ui_write_panel_is_described_the_same_in_every_text():
     for name in ('packages/rigpack-ui/README.md', 'docs/ARCHITECTURE.md', 'AGENTS.md'):
         assert 'requestBackup' in read(name), name
     assert 'read only, with an e2e test' not in read('AGENTS.md')
-    notes = read('SPEC.notes.md').splitlines()
-    assert notes[-1].startswith('2026-12-15 UI workstream step 5 ')
+    notes = [line for line in read('SPEC.notes.md').splitlines() if line.startswith('2026-12-15 UI workstream step 5 ')]
+    assert len(notes) == 1
