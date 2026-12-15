@@ -146,6 +146,58 @@ regions of every fixed layout tile it without a gap.
 - **Normalisation rules**: `writer_step` is a `nearest_value` rule (F16). The generic kinds are in
   `rigpack_codec::normalise`.
 
+### The facts of a clone stream
+
+A radio that clones as a framed stream needs a place for its frame table, checksum rule, address rule and assembly
+rule. That place is `params` of the `formats[]` entry in `fields.json`, a free-form object for the facts of the pack's
+code. Use one member, `params.wire`. A `wire` property directly on the format entry is refused by the schema (`the
+property is not allowed`).
+
+The example is made up, every value is a guess (`?`), and it describes no real radio. It has two frame kinds, a
+`sum8` checksum, an address field and an assembly with a range that is never sent:
+
+```json
+{
+  "key": "demo_image", "name": "Demo image", "radio": "Demo",
+  "layouts": [{"name": "image", "size": 16, "models": ["D1"]}],
+  "evidence": "?", "source": ["capture"],
+  "params": {
+    "wire": {
+      "evidence": "?", "source": ["capture"],
+      "frames": [
+        {"kind": "start", "first_byte": "a1", "size": 3},
+        {"kind": "data", "first_byte": "b2",
+         "length": {"offset": 1, "width": 1},
+         "address": {"offset": 2, "width": 1, "order": "be", "meaning": "byte address in the image"},
+         "payload_from": 3}
+      ],
+      "checksum": {"kind": "sum8", "covers": "all earlier bytes of the frame", "stored": "last byte"},
+      "assembly": {"image_size": 16, "by": "address", "sent": [[0, 8], [12, 16]], "fill": "ff"}
+    }
+  }
+}
+```
+
+The start frame has a fixed size. The size of a data frame comes from its length field. A payload is placed at its
+address, not in arrival order. The `sent` ranges end exclusive. Bytes of a range that is never sent (8 to 12) get the
+fill byte.
+
+Limits of this place:
+
+- The kit does not read or check the content of `params`. The shape is the pack's choice. The pack's code reads it with
+  `Spec::format(key)` and its `params` field, and refuses a missing or malformed member with a spec error. A test of
+  the pack proves the assembly on a synthetic stream. Toypacket's container key, `params.xor_key_hex`, is the working
+  example of reading `params`.
+- The pack writes evidence marks and sources inside `params` itself. The kit checks only the marks of the format entry.
+- Nothing in `params` reaches the gate, the protocol machines or the driver. A fact that the pack's `protocol.json`
+  already states (`framings`, `frame_layouts`, `block_plan`) stays there, is read from there and is not repeated in
+  `params`.
+- The kit has no machine for a stream with start and end frames and no generic assembly code. The pack's code
+  assembles the image.
+
+The unit test `clone_stream_facts_live_in_the_format_params` in `crates/rigpack-spec/src/tests.rs` loads this example
+and checks that `wire` directly on the format entry is refused.
+
 Every dictionary object has an evidence mark (`C` confirmed, `E` empirical, `?` guess) and a generic source. Marks on
 synthetic packs are placeholders.
 
