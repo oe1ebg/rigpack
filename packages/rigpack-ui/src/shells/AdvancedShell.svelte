@@ -4,13 +4,15 @@
   import { kindCss } from '../logic/bytemap.js';
   import { columnsOf } from '../logic/channels.js';
   import type { Rec } from '../logic/doc.js';
-  import { summarize } from '../logic/findings.js';
+  import { Willow } from '@svar-ui/svelte-grid';
+  import { findingTarget, summarize } from '../logic/findings.js';
+  import { slotOf } from '../logic/channels.js';
   import type { Platform, RigpackApi } from '../logic/platform.js';
   import { createSession } from '../logic/session.js';
 import { createWriteController } from '../logic/write.js';
 import type { WriteState } from '../logic/write.js';
   import type { Session, SessionState } from '../logic/session.js';
-  import { findEntries } from '../state/find.js';
+  import { gridRows } from '../state/gridView.js';
   import { createUiState, writeStatus } from '../state/ui.js';
   import type { UiState, ViewId } from '../state/ui.js';
   import BytesView from '../components/BytesView.svelte';
@@ -26,6 +28,7 @@ import type { WriteState } from '../logic/write.js';
   import StatusLine from './StatusLine.svelte';
   import '../app.css';
   import '../design/tokens.css';
+  import './svar.css';
 
   interface Props {
     api: RigpackApi;
@@ -58,8 +61,27 @@ import type { WriteState } from '../logic/write.js';
   });
   let st: SessionState = $state.raw(untrack(() => session.state));
   let ui: UiState = $state.raw(store.state);
-  $effect(() => session.subscribe((v) => (st = v)));
+  $effect(() => session.subscribe((v) => untrack(() => follow(v))));
   $effect(() => store.subscribe((v) => (ui = v)));
+
+  // after an undo or a redo the selection never names an entry the user did not select: a step that added, duplicated, moved
+  // or deleted entries clears it, a step of field values keeps the selected entries by their slots
+  function follow(v: SessionState): void {
+    if (!v.restored || v.restored === st.restored) {
+      st = v;
+      return;
+    }
+    const meta = list;
+    if (v.restored.structural || !meta) {
+      st = v;
+      store.selectEntry(null);
+      return;
+    }
+    const slots = store.state.selection.map((p) => (entries[p] ? slotOf(meta, entries[p], p) : undefined));
+    st = v;
+    const now = entriesOf(meta).map((e, i) => slotOf(meta, e, i));
+    store.selectEntries(slots.map((s) => (s === undefined ? -1 : now.indexOf(s))).filter((p) => p >= 0));
+  }
 
   // a file opened, replaced or closed starts the selection again
   let lastSource: unknown = untrack(() => st.source);
@@ -76,7 +98,22 @@ import type { WriteState } from '../logic/write.js';
   const result = $derived(got && got.ok ? got.value : null);
   const columns = $derived(result ? columnsOf(result) : []);
   const entries: Rec[] = $derived(result ? (result.entries as Rec[]) : []);
-  const matches = $derived(findEntries(entries, columns, ui.find));
+  const visible = $derived(gridRows(entries, columns, { find: ui.find, sort: ui.sort, filters: ui.filters }).rows);
+  // the entries of each list of the current document, read when a finding first asks for them
+  const entriesOf = $derived.by(() => {
+    void st.document;
+    const read: Record<string, Rec[] | undefined> = {};
+    return (l: { list: string }): Rec[] => {
+      let found = read[l.list];
+      if (!found) {
+        const r = session.channels(l.list);
+        found = r.ok ? (r.value.entries as Rec[]) : [];
+        read[l.list] = found;
+      }
+      return found;
+    };
+  });
+  const linkTarget = (path: string) => (st.document ? findingTarget(lists, path, entriesOf) : null);
   const summary = $derived(summarize(st.report));
 
   interface NavItem {
@@ -110,10 +147,25 @@ import type { WriteState } from '../logic/write.js';
   function findKey(ev: { key: string; preventDefault: () => void }): void {
     if (ev.key !== 'Enter') return;
     ev.preventDefault();
-    const first = matches[0];
+    const first = visible[0];
     if (!first || !list) return;
     if (ui.view !== 'list') store.selectList(list.list);
     store.selectEntry(first.index);
+  }
+
+  // a finding that names a field of an entry: open its list, show every entry again, select the entry and focus the field
+  function openFinding(path: string): void {
+    const target = linkTarget(path);
+    if (!target) return;
+    store.selectList(target.list);
+    store.clearView();
+    const found = session.channels(target.list);
+    const meta = lists.find((l) => l.list === target.list);
+    if (found.ok && meta) {
+      const at = (found.value.entries as Rec[]).findIndex((e, i) => slotOf(meta, e, i) === target.slot);
+      if (at >= 0) store.selectEntries([at]);
+    }
+    store.focusField(target.field);
   }
 
   async function openFile(): Promise<void> {
@@ -141,6 +193,7 @@ import type { WriteState } from '../logic/write.js';
     <button type="button" onclick={() => session.undo()} disabled={!st.canUndo}>Undo</button>
     <button type="button" onclick={() => session.redo()} disabled={!st.canRedo}>Redo</button>
     <button type="button" onclick={() => session.saveEdited(platform)} disabled={!st.source}>Save edited file</button>
+    {#if st.forceSave}<button type="button" onclick={() => session.saveWithErrors(platform)}>Save with errors</button>{/if}
     <button type="button" onclick={() => session.saveDocument(platform, 'json')} disabled={!st.source}>Save as JSON</button>
     <label class="find">
       <span>Find</span>
@@ -157,10 +210,11 @@ import type { WriteState } from '../logic/write.js';
   {#if summary.items.length > 0}
     <section class="findings" aria-label="Findings">
       <p class={`verdict ${summary.level}`}>{summary.headline}.</p>
-      <FindingsTable {summary} />
+      <FindingsTable {summary} canLink={(path) => linkTarget(path) !== null} onlink={openFinding} />
     </section>
   {/if}
 
+  <Willow fonts={false}>
   <div class="body">
     <nav class="sections" aria-label="Sections">
       {#each items as item (item.id)}
@@ -203,15 +257,7 @@ import type { WriteState } from '../logic/write.js';
         {#if got && !got.ok}
           <p class="error-text" role="alert">{got.error}</p>
         {:else if list}
-          <EntryTable
-            listName={list.list}
-            {columns}
-            {matches}
-            total={entries.length}
-            find={ui.find}
-            selected={ui.entry}
-            onselect={(i) => store.selectEntry(i)}
-          />
+          <EntryTable {session} {store} {list} {columns} {entries} {ui} />
         {:else}
           <p class="muted">This document has no editable lists.</p>
         {/if}
@@ -224,6 +270,7 @@ import type { WriteState } from '../logic/write.js';
 
     <Inspector {st} {session} {ui} {list} {result} {columns} {entries} />
   </div>
+  </Willow>
 
   <StatusLine {st} radio={ui.radio} write={wst ? writeStatus(wst.phase) : undefined} />
 </div>
@@ -270,6 +317,12 @@ import type { WriteState } from '../logic/write.js';
   .rp-shell :global(select) {
     font-family: inherit;
     border-radius: var(--rp-radius);
+  }
+  /* the plain controls follow the density, as the SVAR controls do through their input height variable: the compact density is smaller */
+  .rp-shell :global(:is(button, select, input:not([type='checkbox'], [type='radio'])):not(.wx-willow-theme *)) {
+    box-sizing: border-box;
+    min-height: var(--rp-control-height);
+    padding-block: 0;
   }
   .top {
     display: flex;

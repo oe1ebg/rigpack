@@ -203,6 +203,13 @@ importers:
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11))
 
   packages/rigpack-ui:
+    dependencies:
+      '@svar-ui/svelte-core':
+        specifier: 2.6.3
+        version: 2.6.3(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+      '@svar-ui/svelte-grid':
+        specifier: 2.7.7
+        version: 2.7.7(svelte@5.59.2(@typescript-eslint/types@8.74.0))
     devDependencies:
       '@eslint/js':
         specifier: 10.0.1
@@ -538,6 +545,50 @@ packages:
 
   '@sinclair/typebox@0.27.12':
     resolution: {integrity: sha512-hhyNJ+nbR6ZR7pToHvllEFun9TL0sbL+tk/ON75lo+Xas054uez98qRbsuNt7MBCyZKK4+8Yli/OAGZhmfBZ/g==}
+
+  '@svar-ui/core-locales@2.6.3':
+    resolution: {integrity: sha512-dubWqGc2cTtyTKSR0yLi3xju9sUdNkIPKST4x2G7XTcpLEuMNHB8g3ZIW6E3HO2/86pI5e0J/j7MW4BaV7MyDQ==}
+
+  '@svar-ui/grid-data-provider@2.7.7':
+    resolution: {integrity: sha512-8zOhrrlrGNW10TyWQDK6ewNULaNgID0KSdAu/RS2p+otmgsoiJmSTr6+593POJZICm67m+0246U++0FO4DAh+A==}
+
+  '@svar-ui/grid-locales@2.7.7':
+    resolution: {integrity: sha512-0GM8hpDRhnSupS5s+rVpUQ/I/ZjmwK+v93MdbVAanPqsxj5MXkyQ72hO9C+/vXW4dyXeKF/6Uyq3mlB3eLHzHg==}
+
+  '@svar-ui/grid-store@2.7.7':
+    resolution: {integrity: sha512-uLO+ipcPEXGXBKwvPmuTshvfIZqufrrJrRWilT4gafqb51h/ziNMVquY1V6Xj1pMTV3858FMXTfsSSbVlT76iw==}
+
+  '@svar-ui/lib-data-provider@1.7.4':
+    resolution: {integrity: sha512-aDNMqd4kKK7aGTkF6F2zrjchaE3cjVKAYNCzm2fsLXKiGLn6gpxUAXGgsEuPrgop5wvOfJVJGr7cO/3dEsdHpA==}
+
+  '@svar-ui/lib-dom@0.14.2':
+    resolution: {integrity: sha512-ROCmvpymhhdPKJTl4K6VGJfVI2J0ofAaYtPZgoH8plePVFIUpxV5eBagfSPnSIrLennNXZ411Xqe4mQ2nd+gqg==}
+
+  '@svar-ui/lib-state@1.10.1':
+    resolution: {integrity: sha512-Gdxm1F0dv6jhy5SM473spM9TX8qH8ZycTRggawHpJikdSME3FN7v6b+ER202PjGB4VnWWlqFRHZqkVWsSyZ8Wg==}
+
+  '@svar-ui/lib-svelte@0.5.3':
+    resolution: {integrity: sha512-7JWwAwpLRKisFC0wTXT3gK63ig0sOdrXMh4zs8D1B+iJbgMRRqSoU5wYoZiniKuPPpRg7Tc1Dx7OOg7AkJgbjA==}
+
+  '@svar-ui/svelte-core@2.6.3':
+    resolution: {integrity: sha512-nrQLvmuQbqC2piRE7F4eIT84Yqs08RIJmOMuo5j2ixdEPmY9FuT+8hUwC5yMBY9yQhRbyHQq6mDY+9j+uyvbPw==}
+    peerDependencies:
+      svelte: ^5.0.0
+
+  '@svar-ui/svelte-grid@2.7.7':
+    resolution: {integrity: sha512-8QtOCNN3UDbr1TMAu+6bXUfDM2i+uE10U/eXM0CrM78p1PYdx049KBCB7L+i8F0UTP0pP0qw9WBXBIr0XlhXLQ==}
+    peerDependencies:
+      svelte: ^5.0.0
+
+  '@svar-ui/svelte-menu@2.6.3':
+    resolution: {integrity: sha512-HrfYe9wBR35NnOzXwjRDjFPNbzW30cepbED6Fef9DSbeQgTvOTUjfkx0+47JasHmYI2ry+31Czifhwzcv0IPSA==}
+    peerDependencies:
+      svelte: ^5.0.0
+
+  '@svar-ui/svelte-toolbar@2.6.3':
+    resolution: {integrity: sha512-PG4cNI8VRbc25+q/fiShgjvxwT1vhZr2E5zfSUK56EMnl9jDzq6wbCHSC64OcZhwoS0/TXCGpmIS4T8L9Hv01A==}
+    peerDependencies:
+      svelte: ^5.0.0
 
   '@sveltejs/acorn-typescript@1.0.13':
     resolution: {integrity: sha512-wgKggnhZVL9Bfx1OaKKTrYY9BFRk6C8UAkQNUcIv1+llzYrIqy+RZm5HPKzn0NpEBvTVhTqB4kQyllZywsRBRQ==}
@@ -1917,6 +1968,63 @@ snapshots:
   '@rolldown/pluginutils@1.1.1': {}
 
   '@sinclair/typebox@0.27.12': {}
+
+  '@svar-ui/core-locales@2.6.3': {}
+
+  '@svar-ui/grid-data-provider@2.7.7':
+    dependencies:
+      '@svar-ui/lib-data-provider': 1.7.4
+
+  '@svar-ui/grid-locales@2.7.7': {}
+
+  '@svar-ui/grid-store@2.7.7':
+    dependencies:
+      '@svar-ui/lib-dom': 0.14.2
+      '@svar-ui/lib-state': 1.10.1
+
+  '@svar-ui/lib-data-provider@1.7.4':
+    dependencies:
+      '@svar-ui/lib-state': 1.10.1
+
+  '@svar-ui/lib-dom@0.14.2': {}
+
+  '@svar-ui/lib-state@1.10.1': {}
+
+  '@svar-ui/lib-svelte@0.5.3':
+    dependencies:
+      '@svar-ui/lib-state': 1.10.1
+
+  '@svar-ui/svelte-core@2.6.3(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+    dependencies:
+      '@svar-ui/core-locales': 2.6.3
+      '@svar-ui/lib-dom': 0.14.2
+      '@svar-ui/lib-svelte': 0.5.3
+      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+
+  '@svar-ui/svelte-grid@2.7.7(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+    dependencies:
+      '@svar-ui/grid-data-provider': 2.7.7
+      '@svar-ui/grid-locales': 2.7.7
+      '@svar-ui/grid-store': 2.7.7
+      '@svar-ui/lib-dom': 0.14.2
+      '@svar-ui/lib-state': 1.10.1
+      '@svar-ui/lib-svelte': 0.5.3
+      '@svar-ui/svelte-core': 2.6.3(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+      '@svar-ui/svelte-menu': 2.6.3(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+      '@svar-ui/svelte-toolbar': 2.6.3(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+
+  '@svar-ui/svelte-menu@2.6.3(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+    dependencies:
+      '@svar-ui/lib-dom': 0.14.2
+      '@svar-ui/svelte-core': 2.6.3(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
+
+  '@svar-ui/svelte-toolbar@2.6.3(svelte@5.59.2(@typescript-eslint/types@8.74.0))':
+    dependencies:
+      '@svar-ui/lib-dom': 0.14.2
+      '@svar-ui/svelte-core': 2.6.3(svelte@5.59.2(@typescript-eslint/types@8.74.0))
+      svelte: 5.59.2(@typescript-eslint/types@8.74.0)
 
   '@sveltejs/acorn-typescript@1.0.13(acorn@8.19.0)':
     dependencies:

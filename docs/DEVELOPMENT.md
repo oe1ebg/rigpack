@@ -216,6 +216,10 @@ published and there is no registry configuration (ADR 0025).
 
 ### The UI shell (`packages/rigpack-ui`)
 
+The package has two runtime dependencies, the SVAR grid and the SVAR core (ADR 0045), pinned exactly in `package.json`; the
+lockfile resolves them. The unit tier runs the SVAR components in jsdom with a stub of `ResizeObserver` (`tests/unit/jsdom-setup.ts`);
+the rendered grid, its keyboard and the focus are tested in Chromium (`tests/e2e/editor.spec.ts`).
+
 `packages/rigpack-ui` (ADR 0030) is source-only: it has no build step, and its integration tier needs `pnpm -r build` first
 (rigpack-js and its test module). It is run with the same commands as the rest of the workspace, or alone:
 

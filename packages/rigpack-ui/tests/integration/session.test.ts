@@ -3,10 +3,31 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { describeDiff } from '../../src/logic/diffView.js';
 import { REDACTED_TEXT } from '../../src/logic/format.js';
+import type { RigpackApi } from '../../src/logic/platform.js';
 import { createSession } from '../../src/logic/session.js';
 import { secretKeys } from '../../src/logic/settingsForm.js';
 import { CALLS_WITHOUT_SESSION, PACKS, api, baseOf, editCase, expectedOf, hex, memoryPlatform, readBytes, readJson } from './support.js';
 import type { ApiEditCase } from './support.js';
+
+/** Run one corpus call through the session function that has its name. */
+function runCall(session: ReturnType<typeof createSession>, call: ApiEditCase['call']): boolean {
+  switch (call.fn) {
+    case 'channels_set':
+      return session.setChannel(call.list, call.slot, call.values);
+    case 'channels_delete':
+      return session.deleteChannels(call.list, call.slots);
+    case 'settings_set':
+      return session.setSetting(call.setting, call.value);
+    case 'channels_add':
+      return session.addChannel(call.list, call.values, call.at) !== null;
+    case 'channels_duplicate':
+      return session.duplicateChannel(call.list, call.slot, call.at) !== null;
+    case 'channels_move':
+      return session.moveChannel(call.list, call.slot, call.to);
+    case 'channels_set_many':
+      return session.setChannels(call.list, call.items);
+  }
+}
 
 const names = (pack: string): string[] =>
   Object.keys(readJson<{ files: Record<string, unknown> }>('MANIFEST.json').files)
@@ -19,10 +40,9 @@ describe.each(PACKS)('%s: the session over rigpack-js', (pack) => {
   const left = (c: ApiEditCase): boolean => (CALLS_WITHOUT_SESSION as readonly string[]).includes(c.call.fn);
   const cases = all.filter((c): c is ApiEditCase => c.outcome.kind === 'bytes' && !left(c));
 
-  it('leaves out, by name, the calls that the session does not have, and nothing else', () => {
-    const skipped = new Set(all.filter(left).map((c) => c.call.fn));
-    expect([...skipped].sort()).toEqual([...CALLS_WITHOUT_SESSION].sort());
-    for (const c of cases) expect(['channels_set', 'channels_delete', 'settings_set']).toContain(c.call.fn);
+  it('has a session function for every call of the corpus', () => {
+    expect(all.filter(left)).toEqual([]);
+    for (const c of cases) expect(['channels_set', 'channels_delete', 'settings_set', 'channels_add', 'channels_duplicate', 'channels_move', 'channels_set_many']).toContain(c.call.fn);
   });
 
   it('has byte cases to run', () => {
@@ -34,16 +54,11 @@ describe.each(PACKS)('%s: the session over rigpack-js', (pack) => {
     expect(session.open(path.basename(c.base), baseOf(c))).toBe(true);
     expect(session.state.inputReport?.ok).toBeDefined();
     const call = c.call;
-    if (call.fn !== 'channels_set' && call.fn !== 'channels_delete' && call.fn !== 'settings_set') throw new Error(call.fn);
-    const ok =
-      call.fn === 'channels_set'
-        ? session.setChannel(call.list, call.slot, call.values)
-        : call.fn === 'channels_delete'
-          ? session.deleteChannels(call.list, call.slots)
-          : session.setSetting(call.setting, call.value);
+    const ok = runCall(session, call);
     expect(ok, session.state.error ?? '').toBe(true);
     // the side effects the case expects are shown in the status
-    expect(session.state.effects).toEqual((c.outcome.kind === 'bytes' ? (c.outcome.effects ?? []) : []).map((e) => `${e.action} ${e.target}: ${JSON.stringify(e.old)} → ${JSON.stringify(e.new)}, caused by ${e.cause}`));
+    const expectedEffects = c.outcome.kind === 'bytes' ? (c.outcome.effects ?? []) : [];
+    expect(session.state.effects).toEqual(expectedEffects.map((e) => `${e.action} ${e.target}: ${JSON.stringify(e.old)} → ${JSON.stringify(e.new)}, caused by ${e.cause}`));
     const platform = memoryPlatform();
     expect(await session.saveEdited(platform)).toBe(true);
     expect(hex(platform.saved[0]?.data as Uint8Array)).toBe(hex(expectedOf(c)));
@@ -176,5 +191,75 @@ describe('toyclone: a secret that differs in the compare view', () => {
     const session = open('image_a_basic', 'image_a_edit');
     const view = describeDiff(session.state.diff);
     expect(view.named.some((r) => r.path === 'settings.lock_code')).toBe(false);
+  });
+});
+
+describe.each(PACKS)('%s: the list edits are one undo step each', (pack) => {
+  const open = (name: string) => {
+    const c = editCase(pack, name);
+    const session = createSession(api);
+    expect(session.open(path.basename(c.base), baseOf(c))).toBe(true);
+    return { c, session };
+  };
+  const byteCases = names(pack)
+    .map((n) => editCase(pack, n))
+    .filter((c) => c.outcome.kind === 'bytes' && ['channels_add', 'channels_duplicate', 'channels_move', 'channels_set_many', 'channels_delete'].includes(c.call.fn));
+
+  it.each(byteCases.map((c) => [c.name, c] as const))('%s: one undo restores the document, one redo the edit', (_, c) => {
+    const session = createSession(api);
+    session.open(path.basename(c.base), baseOf(c));
+    const before = session.state.document;
+    expect(runCall(session, c.call), session.state.error ?? '').toBe(true);
+    const after = session.state.document;
+    expect(after).not.toBe(before);
+    expect(session.undo()).toBe(true);
+    expect(session.state.document).toBe(before);
+    expect(session.state.changed).toBe(false);
+    expect(session.state.canUndo).toBe(false);
+    expect(session.redo()).toBe(true);
+    expect(session.state.document).toBe(after);
+  });
+
+  const refused = names(pack)
+    .map((n) => editCase(pack, n))
+    .filter((c) => c.outcome.kind !== 'bytes' && ['channels_add', 'channels_duplicate', 'channels_move', 'channels_set_many'].includes(c.call.fn));
+
+  it.each(refused.map((c) => [c.name, c] as const))('%s: a refusal leaves the document and the history unchanged and says why', (_, c) => {
+    const session = createSession(api);
+    session.open(path.basename(c.base), baseOf(c));
+    const before = session.state.document;
+    expect(runCall(session, c.call)).toBe(false);
+    expect(session.state.document).toBe(before);
+    expect(session.state.canUndo).toBe(false);
+    expect(session.state.dirty).toBe(false);
+    expect(session.state.error).toBeTruthy();
+  });
+
+  it('a host without the four list edits keeps working and offers none of them', () => {
+    const { c } = open(names(pack).find((n) => n.startsWith('set_'))!);
+    const bare: RigpackApi = { ...api };
+    delete bare.channelsAdd;
+    delete bare.channelsDuplicate;
+    delete bare.channelsMove;
+    delete bare.channelsSetMany;
+    const session = createSession(bare);
+    session.open(path.basename(c.base), baseOf(c));
+    expect(session.can()).toEqual({ add: false, duplicate: false, move: false, setMany: false });
+    expect(session.addChannel('x')).toBeNull();
+    expect(session.duplicateChannel('x', 1)).toBeNull();
+    expect(session.moveChannel('x', 1, 2)).toBe(false);
+    expect(session.setChannels('x', [])).toBe(false);
+    expect(session.state.canUndo).toBe(false);
+  });
+
+  it('a trial delete shows the result and commits nothing', () => {
+    const { c, session } = open('delete_two');
+    const before = session.state.document;
+    const call = c.call as Extract<ApiEditCase['call'], { fn: 'channels_delete' }>;
+    const preview = session.previewDelete(call.list, call.slots);
+    expect(preview.ok && preview.value.document).not.toBeNull();
+    expect(preview.ok && preview.value.removed).toBe(call.slots.length);
+    expect(session.state.document).toBe(before);
+    expect(session.state.canUndo).toBe(false);
   });
 });

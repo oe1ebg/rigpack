@@ -5,6 +5,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import AdvancedShell from '../../src/shells/AdvancedShell.svelte';
+import { columnsOf } from '../../src/logic/channels.js';
+import { headerText, toDisplay } from '../../src/logic/display.js';
 import { createSession } from '../../src/logic/session.js';
 import * as rigpack from 'rigpack-js';
 import { PACKS, api, baseOf, editCase, expectedOf, hex, memoryPlatform } from './support.js';
@@ -35,9 +37,15 @@ describe.each(PACKS)('%s: the advanced shell over the real core', (pack) => {
 
     const inspector = screen.getByRole('complementary', { name: 'Inspector' });
     for (const [key, value] of Object.entries(call.values)) {
-      const control = within(inspector).getByLabelText(key, { exact: true });
+      const column = columnsOf(got).find((c) => c.key === key);
+      const control = within(inspector).getByLabelText(headerText(key, column), { exact: true });
       if (control instanceof HTMLInputElement && control.type === 'checkbox') await fireEvent.click(control);
-      else await fireEvent.change(control, { target: { value: String(value) } });
+      else {
+        // a number is typed in display units, as the inspector asks for it
+        const shown = typeof value === 'number' && column?.display_format ? toDisplay(value, column.display_format) : String(value);
+        await fireEvent.input(control, { target: { value: shown } });
+        await fireEvent.change(control);
+      }
     }
     expect(session.state.error).toBeNull();
     expect(session.state.dirty).toBe(true);

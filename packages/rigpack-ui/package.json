@@ -31,6 +31,10 @@
     "test:e2e": "playwright test",
     "test:integration": "vitest run --project integration"
   },
+  "dependencies": {
+    "@svar-ui/svelte-core": "2.6.3",
+    "@svar-ui/svelte-grid": "2.7.7"
+  },
   "peerDependencies": {
     "rigpack-js": "*",
     "svelte": "5.59.2"

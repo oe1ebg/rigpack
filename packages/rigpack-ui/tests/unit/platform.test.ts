@@ -16,7 +16,8 @@ describe('platform', () => {
     const api = fakeApi();
     expect(Object.keys(api).sort()).toEqual(
       [
-        'build', 'calls', 'channelLists', 'channelsDelete', 'channelsGet', 'channelsSet', 'check', 'detect', 'diff', 'documentFromYaml',
+        'build', 'calls', 'channelLists', 'channelsAdd', 'channelsDelete', 'channelsDuplicate', 'channelsGet', 'channelsMove', 'channelsSet',
+        'channelsSetMany', 'check', 'detect', 'diff', 'documentFromYaml',
         'documentToYaml', 'dump', 'exportDocument', 'identify', 'info', 'radios', 'read', 'regions', 'settingsGet', 'settingsSet',
       ].sort(),
     );

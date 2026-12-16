@@ -241,6 +241,27 @@ describe('session: export, import, build, diff, bytes', () => {
     expect(await bad.session.saveEdited(platform)).toBe(false);
   });
 
+  it('offers a forced save only after a refused save of the current document', async () => {
+    const platform = fakePlatform();
+    const refuse = (_doc: unknown, o?: { force?: boolean }) => {
+      if (!o?.force) throw new Error('error findings');
+      return { data: new Uint8Array([9]), findings: [] };
+    };
+    const { session } = opened({ build: refuse as never });
+    expect(await session.saveWithErrors(platform)).toBe(false);
+    expect(platform.saved).toHaveLength(0);
+    expect(await session.saveEdited(platform)).toBe(false);
+    expect(session.state.forceSave).toBe(true);
+    expect(platform.saved).toHaveLength(0);
+    session.close();
+    expect(session.state.forceSave).toBe(false);
+    const again = opened({ build: refuse as never }).session;
+    await again.saveEdited(platform);
+    expect(await again.saveWithErrors(platform)).toBe(true);
+    expect(platform.saved).toHaveLength(1);
+    expect(again.state.forceSave).toBe(false);
+  });
+
   it('compares with a second file or with the built file', async () => {
     const { api, session } = opened();
     expect(session.setSecond('b.bin', file('b.bin').bytes)).toBe(true);

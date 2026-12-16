@@ -44,6 +44,10 @@ export const api: RigpackApi = {
   channelsGet: rigpack.channelsGet,
   channelsSet: rigpack.channelsSet,
   channelsDelete: rigpack.channelsDelete,
+  channelsAdd: rigpack.channelsAdd,
+  channelsDuplicate: rigpack.channelsDuplicate,
+  channelsMove: rigpack.channelsMove,
+  channelsSetMany: rigpack.channelsSetMany,
   settingsGet: rigpack.settingsGet,
   settingsSet: rigpack.settingsSet,
   radios: radios.radios,
@@ -75,15 +79,18 @@ export interface ApiEditCase {
     | { fn: 'channels_set'; list: string; slot: number; values: Record<string, unknown> }
     | { fn: 'channels_delete'; list: string; slots: number[] }
     | { fn: 'settings_set'; setting: string; value: unknown }
-    | { fn: 'channels_add' | 'channels_duplicate' | 'channels_move' | 'channels_set_many'; list: string };
+    | { fn: 'channels_add'; list: string; values: Record<string, unknown>; at?: number }
+    | { fn: 'channels_duplicate'; list: string; slot: number; at?: number }
+    | { fn: 'channels_move'; list: string; slot: number; to: number }
+    | { fn: 'channels_set_many'; list: string; items: Array<{ slot: number; values: Record<string, unknown> }> };
   outcome:
     | { kind: 'bytes'; file: string; effects?: Array<{ target: string; action: string; old: unknown; new: unknown; cause: string }> }
     | { kind: 'refused' }
     | { kind: 'error' };
 }
 
-/** The calls of the edit API that the session has no function for yet (the channel editor is the next step, ADR 0043). */
-export const CALLS_WITHOUT_SESSION = ['channels_add', 'channels_duplicate', 'channels_move', 'channels_set_many'] as const;
+/** The calls of the edit API that the session has no function for: none, the session has one for every call. */
+export const CALLS_WITHOUT_SESSION: readonly string[] = [];
 
 /** The edit case `<pack>/api_edits/<name>.json`. */
 export function editCase(pack: Pack, name: string): ApiEditCase {
