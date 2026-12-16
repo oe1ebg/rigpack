@@ -5,8 +5,10 @@
 use std::collections::HashSet;
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::error::{Error, Result};
+use crate::schema::check_property_version;
 use crate::spec::{mask_of, Spec};
 
 /// How a reference names an entry of a table.
@@ -159,6 +161,35 @@ pub struct DerivedDef {
     pub any: Option<FieldPath>,
     #[serde(default)]
     pub reference: Option<String>,
+}
+
+/// The list rules of fields schema 1.2.0 (ADR 0046) that the kit does not build yet: the list of `fields.json` whose
+/// entries have the property, and the property. A step that builds a rule removes its line.
+const UNBUILT_LIST_RULES: [(&str, &str); 4] = [
+    ("tables", "capacity"),
+    ("fields", "min_members"),
+    ("references", "tag"),
+    ("references", "eligible"),
+];
+
+/// Refuse the list rules that are not built, so that no pack loads with a rule that has no effect. `fields` is the
+/// `fields.json` that passed its schema and `declared` its `schema_version`.
+pub(crate) fn refuse_unbuilt_list_rules(fields: &Value, declared: &str) -> Result<()> {
+    for (list, property) in UNBUILT_LIST_RULES {
+        let used_at = fields[list]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|x| x.get(property).is_some())
+            .and_then(|x| x["key"].as_str());
+        check_property_version("fields.json", declared, (1, 2, 0), property, used_at)?;
+        if let Some(key) = used_at {
+            return Err(Error::Spec(format!(
+                "fields.json: {key} uses {property}, which this kit does not support yet"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Is `ty` an integer type that a reference can be stored in?
