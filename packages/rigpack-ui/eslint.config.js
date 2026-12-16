@@ -10,7 +10,18 @@ export default tseslint.config(
   ...svelte.configs['flat/recommended'],
   {
     files: ['**/*.svelte', '**/*.svelte.ts', '**/*.svelte.js'],
-    languageOptions: { parserOptions: { parser: tseslint.parser } },
+    languageOptions: {
+      parserOptions: { parser: tseslint.parser },
+      // the browser globals that the components use (the package has no `globals` dependency)
+      globals: {
+        document: 'readonly',
+        HTMLElement: 'readonly',
+        KeyboardEvent: 'readonly',
+        ResizeObserver: 'readonly',
+        queueMicrotask: 'readonly',
+        CSS: 'readonly',
+      },
+    },
   },
   {
     rules: {

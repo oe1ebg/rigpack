@@ -3,7 +3,7 @@
 // it holds no second copy of the document that could differ from the session.
 import type { ChannelList } from 'rigpack-js';
 import type { Column } from '../logic/channels.js';
-import { cellText } from '../logic/channels.js';
+import { shownText } from '../logic/channels.js';
 import type { Rec } from '../logic/doc.js';
 import { findEntries } from './find.js';
 import type { Match } from './find.js';
@@ -56,18 +56,18 @@ function compare(a: unknown, b: unknown, text: (v: unknown) => string): number {
  */
 export function gridRows(entries: readonly Rec[], columns: readonly Column[], options: ViewOptions): GridRows {
   const byKey = new Map(columns.map((c) => [c.key, c] as const));
-  let rows = findEntries(entries, columns, options.find);
+  let rows = findEntries(entries, columns, options.find, shownText);
   for (const [key, text] of Object.entries(options.filters)) {
     const needle = text.trim().toLowerCase();
     const column = byKey.get(key);
     if (needle === '' || !column) continue;
-    rows = rows.filter(({ entry }) => cellText(entry, column).toLowerCase().includes(needle));
+    rows = rows.filter(({ entry }) => shownText(entry, column).toLowerCase().includes(needle));
   }
   const sort = options.sort;
   const column = sort ? byKey.get(sort.key) : undefined;
   if (sort && column) {
     const sign = sort.direction === 'asc' ? 1 : -1;
-    const text = (v: unknown): string => cellText({ [column.key]: v }, column);
+    const text = (v: unknown): string => shownText({ [column.key]: v }, column);
     rows = rows
       .map((row, order) => ({ row, order }))
       .sort((x, y) => sign * compare(x.row.entry[column.key], y.row.entry[column.key], text) || x.order - y.order)

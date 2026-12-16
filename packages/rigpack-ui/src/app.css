@@ -474,3 +474,14 @@ footer {
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }
+
+.linklike {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--rp-color-accent);
+  text-decoration: underline;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}

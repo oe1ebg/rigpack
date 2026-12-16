@@ -11,6 +11,8 @@ import {
   lockedKeys,
   parseCell,
   rangeText,
+  shownRange,
+  shownText,
   slotOf,
 } from '../../src/logic/channels.js';
 import type { Column } from '../../src/logic/channels.js';
@@ -170,5 +172,24 @@ describe('dependency rules (schema 0.1.12)', () => {
       ] as never),
     ).toEqual(['sets power to 1 when it becomes AM', 'resets dwell when it does not become FM, NFM', 'resets x']);
     expect(describeEffects(undefined)).toEqual([]);
+  });
+});
+
+describe('presentation data in a column', () => {
+  const info = { key: 'freq', type: 'u32', choices: null, range: { min: 0, max: 999000000 }, unit: 'Hz', read_only: false, label: 'Frequency', display_unit: 'MHz', display_format: { divisor: 1000000, decimals: 3 }, group: 'Main', order: 1 };
+  const column = columnOf(info as never, 145500000);
+
+  it('carries the label, the display unit, the display format, the group and the order', () => {
+    expect(column).toMatchObject({ label: 'Frequency', display_unit: 'MHz', group: 'Main', order: 1, display_format: { divisor: 1000000, decimals: 3 } });
+  });
+
+  it('shows and parses display units only where the advanced shell asks for it', () => {
+    expect(cellText({ freq: 145500000 }, column)).toBe('145500000');
+    expect(shownText({ freq: 145500000 }, column)).toBe('145.500');
+    expect(parseCell(column, '145.5', null, true)).toEqual({ ok: true, value: 145500000 });
+    expect(parseCell(column, '145500000')).toEqual({ ok: true, value: 145500000 });
+    expect(parseCell(column, '0.0000001', null, true).ok).toBe(false);
+    expect(shownRange(column)).toContain('MHz');
+    expect(shownRange({ min: 1, max: 2, unit: 'Hz' })).toBe('1 to 2, Hz');
   });
 });

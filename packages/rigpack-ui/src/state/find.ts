@@ -10,9 +10,9 @@ export interface Match {
 }
 
 /** The entries with a displayed value that contains `text`, ignoring case. An empty text matches every entry. */
-export function findEntries(entries: readonly Rec[], columns: readonly Column[], text: string): Match[] {
+export function findEntries(entries: readonly Rec[], columns: readonly Column[], text: string, shown: (entry: Rec, column: Column) => string = cellText): Match[] {
   const needle = text.trim().toLowerCase();
   const all = entries.map((entry, index) => ({ index, entry }));
   if (needle === '') return all;
-  return all.filter(({ entry }) => columns.some((c) => cellText(entry, c).toLowerCase().includes(needle)));
+  return all.filter(({ entry }) => columns.some((c) => shown(entry, c).toLowerCase().includes(needle)));
 }

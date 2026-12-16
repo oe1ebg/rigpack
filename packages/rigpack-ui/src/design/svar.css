@@ -1,0 +1,83 @@
+/* The one place that maps the SVAR component variables to the kit's design tokens (ADR 0045). It holds no literal colour and no
+   literal font family: a product themes the kit through the --rp- tokens only. The selector is under the shell, so a forced
+   scheme and the density attribute of the shell reach the components. */
+.rp-shell .wx-willow-theme {
+  display: contents;
+  --wx-color-primary: var(--rp-color-accent);
+  --wx-color-primary-font: var(--rp-color-accent-text);
+  --wx-color-primary-selected: var(--rp-color-selected);
+  --wx-color-secondary-font: var(--rp-color-accent);
+  --wx-color-secondary-font-hover: var(--rp-color-accent);
+  --wx-color-secondary-border: var(--rp-color-accent);
+  --wx-color-danger: var(--rp-color-error);
+  --wx-color-success: var(--rp-color-ok);
+  --wx-color-warning: var(--rp-color-warn);
+  --wx-color-font: var(--rp-color-text);
+  --wx-color-font-alt: var(--rp-color-muted);
+  --wx-color-font-disabled: var(--rp-color-muted);
+  --wx-color-disabled: var(--rp-color-bg);
+  --wx-background: var(--rp-color-surface);
+  --wx-background-alt: var(--rp-color-bg);
+  --wx-background-hover: var(--rp-color-bg);
+  --wx-font-family: var(--rp-font-family);
+  --wx-font-size: var(--rp-text-md);
+  --wx-font-size-md: var(--rp-text-md);
+  --wx-font-size-sm: var(--rp-text-sm);
+  --wx-font-size-hd: var(--rp-text-lg);
+  --wx-font-weight-md: var(--rp-weight-strong);
+  --wx-header-font-weight: var(--rp-weight-strong);
+  --wx-border-color: var(--rp-color-line);
+  --wx-border: 1px solid var(--rp-color-line);
+  --wx-border-radius: var(--rp-radius);
+  --wx-radius-major: var(--rp-radius);
+  --wx-icon-color: var(--rp-color-muted);
+  --wx-padding: var(--rp-space-2);
+  --wx-input-font-family: var(--rp-font-family);
+  --wx-input-font-size: var(--rp-text-md);
+  --wx-input-font-color: var(--rp-color-text);
+  --wx-input-background: var(--rp-color-bg);
+  --wx-input-background-disabled: var(--rp-color-surface);
+  --wx-input-border: 1px solid var(--rp-color-line);
+  --wx-input-border-focus: 1px solid var(--rp-color-accent);
+  --wx-input-border-disabled: 1px solid var(--rp-color-line);
+  --wx-input-border-radius: var(--rp-radius);
+  --wx-input-height: var(--rp-control-height);
+  --wx-input-padding: 0 var(--rp-space-2);
+  --wx-checkbox-font-family: var(--rp-font-family);
+  --wx-checkbox-font-size: var(--rp-text-md);
+  --wx-checkbox-font-color: var(--rp-color-text);
+  --wx-checkbox-border-color: var(--rp-color-muted);
+  --wx-button-font-family: var(--rp-font-family);
+  --wx-button-font-size: var(--rp-text-md);
+  --wx-button-border-radius: var(--rp-radius);
+  --wx-button-padding: 0 var(--rp-space-3);
+  --wx-button-line-height: calc(var(--rp-control-height) - 2px);
+  --wx-table-select-background: var(--rp-color-selected);
+  --wx-table-select-color: var(--rp-color-text);
+  --wx-table-border: 1px solid var(--rp-color-line);
+  --wx-table-header-background: var(--rp-color-bg);
+  --wx-table-select-border: inset 3px 0 var(--rp-color-accent);
+  --wx-modal-background: var(--rp-color-surface);
+  --wx-modal-backdrop: color-mix(in srgb, var(--rp-color-bg) 70%, transparent);
+  --wx-modal-border-radius: var(--rp-radius);
+  --wx-modal-header-font-family: var(--rp-font-family);
+  --wx-modal-header-font-size: var(--rp-text-lg);
+  --wx-modal-header-font-color: var(--rp-color-text);
+  --wx-modal-font-family: var(--rp-font-family);
+  --wx-modal-font-color: var(--rp-color-text);
+}
+/* the focus indicator of the kit also reaches the SVAR elements that take the focus; SVAR removes its own outline with
+   rules of equal weight, so these declarations win by importance */
+.rp-shell .wx-willow-theme :focus-visible,
+.rp-shell .wx-willow-theme [tabindex]:focus-visible {
+  outline-style: solid !important;
+  outline-width: var(--rp-focus-width) !important;
+  outline-color: var(--rp-focus-color) !important;
+  outline-offset: calc(0px - var(--rp-focus-width)) !important;
+}
+.rp-shell .wx-willow-theme .wx-modal :focus-visible {
+  outline-offset: var(--rp-focus-offset) !important;
+}
+.rp-shell .wx-willow-theme .wx-modal {
+  text-align: left;
+}

@@ -68,6 +68,27 @@ No text of the UI claims conformance to an accessibility standard.
 | grid | no display of secret and structured values | the placeholder, or the value as text | `Inspector.component.test.ts` |
 | dialog | no preview of the effect of a delete | the trial delete and its list of changes | `session.test.ts` |
 | grid | no link from a finding to its field | the kit selects the entry and puts the focus in the inspector | `AdvancedShell.component.test.ts` |
+| grid | no accessible name for the grid as a whole | the kit wraps the grid in a region named after the list | `EntryTable.component.test.ts` |
+| grid | sorts and selects inside its own state | the kit stops the grid's own sort and takes the selection over, so the kit's view state decides the rows; the grid shows only what the state says | `EntryTable.component.test.ts` |
+| grid | a row with the id 0 is taken as no row | the kit gives the entry at position n the row id n + 1 | `AdvancedShell.component.test.ts` |
+| grid | no row height from design tokens (a pixel number only) | the kit measures a probe as high as a control and passes that number | `editor.spec.ts` |
+| dialog | the SVAR dialog has no role, no name and does not keep Tab inside | the kit sets `role="dialog"`, `aria-modal` and the name, starts the focus on Cancel, wraps Tab and returns the focus to the first command | `EntryTable.component.test.ts`, `editor.spec.ts` |
+| inputs | the SVAR dropdown has no native select semantics | a native select on the design tokens for the choice of an enum, the single case that the kit fills with a native control | `Inspector.component.test.ts` |
+| inputs | no label tied to a field | the kit gives each SVAR input an id and a text label with `for` | `Inspector.component.test.ts` |
+| grid, inputs, dialog | the focus ring of SVAR is its own | one rule in the map of the SVAR variables gives every SVAR element the focus tokens of the kit | `editor.spec.ts` |
 
-The result of each accessibility criterion of the grid, the input controls and the dialog is recorded here when the Chromium
-tests have run on the rendered components.
+## 4. Accessibility results
+
+These are the results of each criterion for the rendered components. The unit tier (jsdom) checks the roles, names and states
+that the markup has. The Chromium test `editor.spec.ts` checks the focus, the keyboard and the layout on the rendered page.
+No text of the UI or of this document claims conformance to an accessibility standard.
+
+| Criterion | Grid | Input controls | Dialog |
+|---|---|---|---|
+| role and name | pass: `grid`, `row`, `columnheader`, `gridcell`; the kit names the region around it | pass: a text label with `for` on each input; the group of a field is a `fieldset` with a `legend` | gap, filled: the kit sets `dialog`, `aria-modal` and the name |
+| selected and sort state | pass: `aria-sort` on the header, the kit shows the sort text | not applicable | not applicable |
+| total count | pass: `aria-rowcount` of the grid and the count text of the kit | not applicable | not applicable |
+| keyboard | arrow keys move the selection (SVAR hotkeys); each sortable header is its own Tab stop, which the kit does not change; the Tab order of the editor is run in `shell.spec.ts` | native inputs and SVAR text inputs | `editor.spec.ts` checks that the focus starts on Cancel and stays inside after Tab; Escape cancels (SVAR) |
+| focus indicator | pass: one rule gives the focus tokens to SVAR elements; `shell.spec.ts` compares the outline of every Tab stop with the tokens | pass: same rule | pass: same rule |
+| focus after close | not applicable | not applicable | pass: the focus goes to the first command of the list (`editor.spec.ts` checks that it is not on the page body) |
+| text size 200 percent | open: the toolbar and navigation are measured in `shell.spec.ts`; the grid, the inspector and the dialog are not measured yet | open: not measured yet | open: not measured yet |

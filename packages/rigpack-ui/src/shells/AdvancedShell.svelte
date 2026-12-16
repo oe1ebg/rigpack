@@ -4,13 +4,15 @@
   import { kindCss } from '../logic/bytemap.js';
   import { columnsOf } from '../logic/channels.js';
   import type { Rec } from '../logic/doc.js';
-  import { summarize } from '../logic/findings.js';
+  import { Willow } from '@svar-ui/svelte-grid';
+  import { findingTarget, summarize } from '../logic/findings.js';
+  import { slotOf } from '../logic/channels.js';
   import type { Platform, RigpackApi } from '../logic/platform.js';
   import { createSession } from '../logic/session.js';
 import { createWriteController } from '../logic/write.js';
 import type { WriteState } from '../logic/write.js';
   import type { Session, SessionState } from '../logic/session.js';
-  import { findEntries } from '../state/find.js';
+  import { gridRows } from '../state/gridView.js';
   import { createUiState, writeStatus } from '../state/ui.js';
   import type { UiState, ViewId } from '../state/ui.js';
   import BytesView from '../components/BytesView.svelte';
@@ -26,6 +28,7 @@ import type { WriteState } from '../logic/write.js';
   import StatusLine from './StatusLine.svelte';
   import '../app.css';
   import '../design/tokens.css';
+  import '../design/svar.css';
 
   interface Props {
     api: RigpackApi;
@@ -76,7 +79,8 @@ import type { WriteState } from '../logic/write.js';
   const result = $derived(got && got.ok ? got.value : null);
   const columns = $derived(result ? columnsOf(result) : []);
   const entries: Rec[] = $derived(result ? (result.entries as Rec[]) : []);
-  const matches = $derived(findEntries(entries, columns, ui.find));
+  const visible = $derived(gridRows(entries, columns, { find: ui.find, sort: ui.sort, filters: ui.filters }).rows);
+  const linkTarget = (path: string) => (st.document ? findingTarget(st.document, lists, path) : null);
   const summary = $derived(summarize(st.report));
 
   interface NavItem {
@@ -110,10 +114,25 @@ import type { WriteState } from '../logic/write.js';
   function findKey(ev: { key: string; preventDefault: () => void }): void {
     if (ev.key !== 'Enter') return;
     ev.preventDefault();
-    const first = matches[0];
+    const first = visible[0];
     if (!first || !list) return;
     if (ui.view !== 'list') store.selectList(list.list);
     store.selectEntry(first.index);
+  }
+
+  // a finding that names a field of an entry: open its list, show every entry again, select the entry and focus the field
+  function openFinding(path: string): void {
+    const target = linkTarget(path);
+    if (!target) return;
+    store.selectList(target.list);
+    store.clearView();
+    const found = session.channels(target.list);
+    const meta = lists.find((l) => l.list === target.list);
+    if (found.ok && meta) {
+      const at = (found.value.entries as Rec[]).findIndex((e, i) => slotOf(meta, e, i) === target.slot);
+      if (at >= 0) store.selectEntries([at]);
+    }
+    store.focusField(target.field);
   }
 
   async function openFile(): Promise<void> {
@@ -157,10 +176,11 @@ import type { WriteState } from '../logic/write.js';
   {#if summary.items.length > 0}
     <section class="findings" aria-label="Findings">
       <p class={`verdict ${summary.level}`}>{summary.headline}.</p>
-      <FindingsTable {summary} />
+      <FindingsTable {summary} canLink={(path) => linkTarget(path) !== null} onlink={openFinding} />
     </section>
   {/if}
 
+  <Willow fonts={false}>
   <div class="body">
     <nav class="sections" aria-label="Sections">
       {#each items as item (item.id)}
@@ -203,15 +223,7 @@ import type { WriteState } from '../logic/write.js';
         {#if got && !got.ok}
           <p class="error-text" role="alert">{got.error}</p>
         {:else if list}
-          <EntryTable
-            listName={list.list}
-            {columns}
-            {matches}
-            total={entries.length}
-            find={ui.find}
-            selected={ui.entry}
-            onselect={(i) => store.selectEntry(i)}
-          />
+          <EntryTable {session} {store} {list} {columns} {entries} {ui} />
         {:else}
           <p class="muted">This document has no editable lists.</p>
         {/if}
@@ -224,6 +236,7 @@ import type { WriteState } from '../logic/write.js';
 
     <Inspector {st} {session} {ui} {list} {result} {columns} {entries} />
   </div>
+  </Willow>
 
   <StatusLine {st} radio={ui.radio} write={wst ? writeStatus(wst.phase) : undefined} />
 </div>

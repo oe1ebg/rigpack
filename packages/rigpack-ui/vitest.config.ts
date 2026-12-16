@@ -24,7 +24,7 @@ export default defineConfig({
       reportsDirectory: path.resolve(packageDir, '../../coverage/ui'),
     },
     projects: [
-      { extends: true, test: { name: 'unit', include: ['tests/unit/**/*.test.ts'], environment: 'node', testTimeout: 30_000 } },
+      { extends: true, test: { name: 'unit', include: ['tests/unit/**/*.test.ts'], environment: 'node', testTimeout: 30_000, setupFiles: ['tests/unit/jsdom-setup.ts'] } },
       {
         extends: true,
         test: {
@@ -32,6 +32,7 @@ export default defineConfig({
           include: ['tests/integration/**/*.test.ts'],
           environment: 'node',
           testTimeout: 120_000,
+          setupFiles: ['tests/unit/jsdom-setup.ts'],
         },
       },
     ],

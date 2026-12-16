@@ -2,6 +2,7 @@
 // view or list, the selected entry, the current setting, the find text and the radio status. It keeps no document and no edit
 // rule: every change of the document goes through the session's edit functions. No Svelte import.
 import { writable } from '../logic/store.js';
+import type { ColumnFilters, SortState } from './gridView.js';
 import type { Readable } from '../logic/store.js';
 
 export type RadioPhase = 'none' | 'reading' | 'done' | 'failed' | 'cancelled';
@@ -23,6 +24,14 @@ export interface UiState {
   /** The key of the current setting; `null` when none is. */
   setting: string | null;
   find: string;
+  /** The positions of all selected entries of the list (the selected entry is among them); empty when none is selected. */
+  selection: readonly number[];
+  /** The sort of the grid; `null` shows the stored order. A view setting only: it never changes the document. */
+  sort: SortState | null;
+  /** The column filters of the grid, a text per column key. A view setting only. */
+  filters: ColumnFilters;
+  /** A request to put the focus on a field of the inspector; `n` counts the requests so the same field can be asked again. */
+  focus: { field: string; n: number } | null;
   radio: RadioStatus;
 }
 
@@ -71,7 +80,18 @@ export const writeStatus = (phase: 'idle' | 'planning' | 'planned' | 'running' |
   }
 };
 
-const INITIAL: UiState = { view: 'overview', list: null, entry: null, setting: null, find: '', radio: NO_RADIO };
+const INITIAL: UiState = {
+  view: 'overview',
+  list: null,
+  entry: null,
+  setting: null,
+  find: '',
+  selection: [],
+  sort: null,
+  filters: {},
+  focus: null,
+  radio: NO_RADIO,
+};
 
 export class UiStore implements Readable<UiState> {
   private readonly store = writable<UiState>(INITIAL);
@@ -92,11 +112,35 @@ export class UiStore implements Readable<UiState> {
 
   /** Show a channel list; the entry selection starts again. */
   selectList(list: string): void {
-    this.patch({ view: 'list', list, entry: null });
+    this.patch({ view: 'list', list, entry: null, selection: [], sort: null, filters: {}, focus: null });
   }
 
   selectEntry(entry: number | null): void {
-    this.patch({ entry });
+    this.patch({ entry, selection: entry === null ? [] : [entry] });
+  }
+
+  /** Select several entries; the last one is the current entry. */
+  selectEntries(positions: readonly number[]): void {
+    const last = positions[positions.length - 1];
+    this.patch({ entry: last ?? null, selection: [...positions] });
+  }
+
+  setSort(sort: SortState | null): void {
+    this.patch({ sort });
+  }
+
+  setFilters(filters: ColumnFilters): void {
+    this.patch({ filters });
+  }
+
+  /** Ask the inspector to focus a field. */
+  focusField(field: string): void {
+    this.patch({ focus: { field, n: (this.state.focus?.n ?? 0) + 1 } });
+  }
+
+  /** Show every entry again: the search, the filters and the sort are cleared. The document is not touched. */
+  clearView(): void {
+    this.patch({ find: '', sort: null, filters: {} });
   }
 
   selectSetting(setting: string | null): void {

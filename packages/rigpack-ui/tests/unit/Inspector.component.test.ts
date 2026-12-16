@@ -11,7 +11,13 @@ import { finding } from './support.js';
 
 afterEach(cleanup);
 
-const ui = (over: Partial<UiState> = {}): UiState => ({ view: 'list', list: 'madeup.list_a', entry: null, setting: null, find: '', radio: NO_RADIO, ...over });
+const ui = (over: Partial<UiState> = {}): UiState => ({ view: 'list', list: 'madeup.list_a', entry: null, setting: null, find: '', selection: [], sort: null, filters: {}, focus: null, radio: NO_RADIO, ...over });
+
+// a typed value reaches the SVAR input through its input event, the commit through its change event
+async function type(el: HTMLElement, value: string): Promise<void> {
+  await fireEvent.input(el, { target: { value } });
+  await fireEvent.change(el);
+}
 
 function props(session: ReturnType<typeof openSession>['session'], state: UiState) {
   const list = session.lists()[0];
@@ -35,7 +41,7 @@ describe('Inspector', () => {
     expect((screen.getByLabelText('label') as HTMLInputElement).value).toBe('Two');
     expect((screen.getByLabelText('mode') as HTMLSelectElement).value).toBe('beta');
     expect((screen.getByLabelText('derived') as HTMLInputElement).disabled).toBe(true);
-    await fireEvent.change(screen.getByLabelText('label'), { target: { value: 'Zwei' } });
+    await type(screen.getByLabelText('label'), 'Zwei');
     expect(api.calls['channelsSet']).toHaveLength(1);
     expect(api.calls['channelsSet']![0]!.slice(1, 4)).toEqual(['madeup.list_a', 1, { label: 'Zwei' }]);
     expect(session.state.canUndo).toBe(true);
@@ -46,9 +52,9 @@ describe('Inspector', () => {
   it('sends no edit for an unchanged value and shows the parse refusal for a bad one', async () => {
     const { api, session } = openSession();
     render(Inspector, { props: props(session, ui({ entry: 0 })) });
-    await fireEvent.change(screen.getByLabelText('label'), { target: { value: 'One' } });
+    await type(screen.getByLabelText('label'), 'One');
     expect(api.calls['channelsSet']).toBeUndefined();
-    await fireEvent.change(screen.getByLabelText('level'), { target: { value: 'abc' } });
+    await type(screen.getByLabelText('level'), 'abc');
     expect(api.calls['channelsSet']).toBeUndefined();
     expect(screen.getByRole('alert').textContent).toContain('level');
     expect((screen.getByLabelText('level') as HTMLInputElement).value).toBe('3');
@@ -59,7 +65,7 @@ describe('Inspector', () => {
       channelsSet: () => ({ document: null, applied: false, created: false, changed: [], findings: [finding({ code: 'refused-code', message: 'not allowed' })] }),
     });
     render(Inspector, { props: props(session, ui({ entry: 0 })) });
-    await fireEvent.change(screen.getByLabelText('label'), { target: { value: 'Nope' } });
+    await type(screen.getByLabelText('label'), 'Nope');
     expect(screen.getByRole('alert').textContent).toContain('refused-code');
     expect((screen.getByLabelText('label') as HTMLInputElement).value).toBe('One');
     expect(session.state.error).toBeNull();

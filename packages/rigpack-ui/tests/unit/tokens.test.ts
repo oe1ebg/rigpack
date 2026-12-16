@@ -65,8 +65,8 @@ describe('the second theme of the harness', () => {
     expect(css).not.toMatch(/@font-face|url\(/);
   });
 
-  it('is not part of the package source tree', () => {
+  it('is not part of the package source tree: only the token sheet and the map of the SVAR variables are', () => {
     const names = readdirSync(path.join(packageDir, 'src', 'design'));
-    expect(names).toEqual(['tokens.css']);
+    expect(names).toEqual(['svar.css', 'tokens.css']);
   });
 });
