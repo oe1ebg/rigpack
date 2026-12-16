@@ -101,6 +101,8 @@ export interface RecordedSave {
 export type EditOp =
   | { fn: 'set'; slot: number | 'last'; values: Record<string, unknown> }
   | { fn: 'duplicate'; slot: number | 'last' }
+  | { fn: 'add'; values: Record<string, unknown>; at?: number }
+  | { fn: 'move'; slot: number | 'last'; to: number }
   | { fn: 'delete'; slots: Array<number | 'last'> };
 
 export interface RigpackHarness {
@@ -154,8 +156,13 @@ window.rigpackHarness = {
           ? channelsSet(doc, list, at(op.slot), op.values, { template: data })
           : op.fn === 'duplicate'
             ? channelsDuplicate(doc, list, at(op.slot), { template: data })
-            : channelsDelete(doc, list, op.slots.map(at), { template: data });
-      if (op.fn === 'duplicate' && 'slot' in edited && typeof edited.slot === 'number') last = edited.slot;
+            : op.fn === 'add'
+              ? channelsAdd(doc, list, op.values, op.at === undefined ? { template: data } : { template: data, at: op.at })
+              : op.fn === 'move'
+                ? channelsMove(doc, list, at(op.slot), op.to, { template: data })
+                : channelsDelete(doc, list, op.slots.map(at), { template: data });
+      if ((op.fn === 'duplicate' || op.fn === 'add') && 'slot' in edited && typeof edited.slot === 'number') last = edited.slot;
+      if (op.fn === 'move') last = op.to;
       if (!edited.document || !edited.data) throw new Error(`the edit ${op.fn} was refused`);
       doc = edited.document;
       data = Uint8Array.from(edited.data);

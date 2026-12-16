@@ -13,10 +13,16 @@ gaps of `docs/UI-AUDIT.md`.
 |---|---|---|---|
 | Set a field of one entry | none | covered | the inspector, through `setChannel` |
 | Add an entry at the next free place or at a given place | G-E4 | covered | `addChannel` over `channelsAdd`; offered where the list allows creation |
+| Enter the values of a new entry that the dictionary gives no default for | G-E4 | covered | the new-entry form of the entry list: the shell opens it when the core answers an add without values with a request error; a field left empty is not sent; the refusal of the core is shown in the form |
+| Enter a required structured value in the new-entry form | G-E4 | open | the form has no editor for a structured, read-only or secret field; where such a field is required, Add shows the refusal of the core |
 | Duplicate an entry | G-E2 | covered | `duplicateChannel` over `channelsDuplicate` |
 | Move an entry (by position, to a free slot) | G-E1 | covered | `moveChannel` over `channelsMove`; the refusal of the core is shown |
 | Set one field of several entries in one step | G-E3 | covered | `setChannels` over `channelsSetMany`; one undo step |
 | Delete several entries after a preview of the effect | G-E5 | covered | `previewDelete` (trial delete) and `deleteChannels` after confirmation |
+| Save a file that still has error findings | none | covered | `saveEdited` shows the refusal of the core; `saveWithErrors` (the button Save with errors) is the explicit second step, offered only after a refused save of the current document |
+| Replace an unknown enum code by a listed name | none | open | the core refuses it, because the old value is a number and the new one is text; the shell shows the refusal and keeps the raw code |
+| Sort by keyboard | none | covered | the select Sort by and the select Sort direction beside the grid show the same state as the column header |
+| Open the field of a finding from the findings list | none | covered | the link of a finding with a document path selects the entry and puts the focus on the field |
 | Show the effect of a delete on values in other lists and in settings | G-E5 | covered | the list of changes of `previewDelete` |
 | Show and change a reference between lists | G-E5 | open | a reference is shown as the value of its field; there is no picker that lists the target entries |
 | Label of a field | G-P1 | covered | `labelOf`, from the presentation data |
@@ -67,6 +73,8 @@ No text of the UI claims conformance to an accessibility standard.
 | grid, inputs | no lock reason of a field | the reason of the core with the label of the blocking field | `Inspector.component.test.ts` |
 | grid | no display of secret and structured values | the placeholder, or the value as text | `Inspector.component.test.ts` |
 | dialog | no preview of the effect of a delete | the trial delete and its list of changes | `session.test.ts` |
+| dialog, inputs | no form built from the column data of a list | the new-entry form: one text input or native select per editable field, with the label, choices, range and display unit of the inspector | `editor.spec.ts`, `tests/integration/editor.test.ts` |
+| grid | the sort is on the column header and the mouse | the selects Sort by and Sort direction beside the grid; the header cells leave the Tab order, so the grid is one Tab stop | `editor.spec.ts` |
 | grid | no link from a finding to its field | the kit selects the entry and puts the focus in the inspector | `AdvancedShell.component.test.ts` |
 | grid | no accessible name for the grid as a whole | the kit wraps the grid in a region named after the list | `EntryTable.component.test.ts` |
 | grid | sorts and selects inside its own state | the kit stops the grid's own sort and takes the selection over, so the kit's view state decides the rows; the grid shows only what the state says | `EntryTable.component.test.ts` |
@@ -88,7 +96,9 @@ No text of the UI or of this document claims conformance to an accessibility sta
 | role and name | pass: `grid`, `row`, `columnheader`, `gridcell`; the kit names the region around it | pass: a text label with `for` on each input; the group of a field is a `fieldset` with a `legend` | gap, filled: the kit sets `dialog`, `aria-modal` and the name |
 | selected and sort state | pass: `aria-sort` on the header, the kit shows the sort text | not applicable | not applicable |
 | total count | pass: `aria-rowcount` of the grid and the count text of the kit | not applicable | not applicable |
-| keyboard | arrow keys move the selection (SVAR hotkeys); the grid is one Tab stop: the kit takes the header cells out of the Tab order, and the sort stays on the mouse; the Tab order of the editor is run in `shell.spec.ts` | native inputs and SVAR text inputs | `editor.spec.ts` checks that the focus starts on Cancel and stays inside after Tab; Escape cancels (SVAR) |
+| keyboard | arrow keys move the selection (SVAR hotkeys); the grid is one Tab stop: the kit takes the header cells out of the Tab order, and the sort by keyboard is the select Sort by and the select Sort direction; `editor.spec.ts` checks that no column header is a Tab stop and that the controls and the header show one sort state; the Tab order of the editor is run in `shell.spec.ts`. The row keys (arrow keys, Home, End, extended selection) are the SVAR hotkeys; no run of this change has proven them | native inputs and SVAR text inputs | `editor.spec.ts` checks that the focus starts on Cancel and stays inside after Tab; Escape cancels (SVAR) |
 | focus indicator | pass: one rule gives the focus tokens to SVAR elements; `shell.spec.ts` compares the outline of every Tab stop with the tokens | pass: same rule | pass: same rule |
 | focus after close | not applicable | not applicable | pass: the focus goes to the first command of the list (`editor.spec.ts` checks that it is not on the page body) |
-| text size 200 percent | open: the toolbar and navigation are measured in `shell.spec.ts`; the grid, the inspector and the dialog are not measured yet | open: not measured yet | open: not measured yet |
+| text size 200 percent | the toolbar and navigation are measured in `shell.spec.ts`; the entry commands and the sort and filter controls are measured in `editor.spec.ts`; the grid cells are not measured | `editor.spec.ts` measures the inspector inputs and labels | `editor.spec.ts` measures the delete confirmation and, on toypacket, the new-entry form |
+
+The Chromium tests of `editor.spec.ts` ran green over both synthetic packs in this change. The row keys are the one result in the table that no test of the repository proves.

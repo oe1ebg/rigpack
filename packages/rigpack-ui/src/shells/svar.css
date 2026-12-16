@@ -81,3 +81,11 @@
 .rp-shell .wx-willow-theme .wx-modal {
   text-align: left;
 }
+/* a command button keeps the width of its text: SVAR lets it shrink and cuts the text, which shows at a text size of 200
+   percent in a row of commands */
+.rp-shell .wx-willow-theme .wx-button {
+  flex: none;
+  overflow: visible;
+  text-overflow: clip;
+  max-width: none;
+}
