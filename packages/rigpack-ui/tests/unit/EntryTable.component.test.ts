@@ -43,6 +43,12 @@ describe('EntryTable', () => {
     expect(screen.getByRole('status').textContent).toBe('2 of 2 entries');
   });
 
+  it('names the region around the grid after the list', () => {
+    direct();
+    const region = screen.getByRole('region', { name: `Grid of ${LIST}` });
+    expect(within(region).getByRole('grid')).toBeTruthy();
+  });
+
   it('offers add, duplicate, delete and a move to a place for a list addressed by slot, and no move up or down', () => {
     direct();
     for (const name of ['Add', 'Duplicate', 'Delete', 'Move to place']) expect(screen.getByRole('button', { name })).toBeTruthy();
@@ -143,6 +149,7 @@ describe('the entry actions in the shell', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     const dialog = screen.getByRole('dialog');
     expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(screen.getByRole('dialog', { name: /delete/i })).toBe(dialog);
     expect(within(dialog).getByText(/madeup.list_a slot 1/)).toBeTruthy();
     expect(document.activeElement?.textContent).toContain('Cancel');
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
