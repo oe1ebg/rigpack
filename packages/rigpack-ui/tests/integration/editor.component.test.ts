@@ -77,6 +77,20 @@ describe('channel editor over the real core', () => {
     expect(session.state.log).toHaveLength(refused);
   });
 
+  it('shows the document value again after the core refused a value, for one entry and in bulk (toypacket)', async () => {
+    const { session, entries } = await shell('toypacket');
+    for (const i of [0, 1]) expect(session.setChannel(lists.toypacket.list, i, { name: 'Same' })).toBe(true);
+    await openList('toypacket');
+    for (const more of [false, true]) {
+      await fireEvent.click(within(dataRows()[0]!).getAllByRole('gridcell')[0]!);
+      if (more) await fireEvent.click(within(dataRows()[1]!).getAllByRole('gridcell')[0]!, { ctrlKey: true });
+      await type(field('name'), 'Abcde');
+      expect(within(inspector()).getByRole('alert').textContent).toContain('does not build');
+      await waitFor(() => expect(field('name').value).toBe('Same'));
+      expect(entries().slice(0, 2).map((e) => e['name'])).toEqual(['Same', 'Same']);
+    }
+  });
+
   it.each([
     { pack: 'toyclone' as const, slot: 2, at: (e: Array<Record<string, unknown>>) => e.findIndex((x) => x['slot'] === 2) },
     { pack: 'toypacket' as const, slot: 1, at: () => 1 },

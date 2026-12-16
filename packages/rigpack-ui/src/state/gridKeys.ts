@@ -16,6 +16,18 @@ export interface RowStep {
   range: RowRange | null;
 }
 
+/**
+ * The start of a selection that no Shift+Arrow made, for example by a Shift+click. For one contiguous block of the view it
+ * is the end away from the current row (the first row when the current row is inside); else it is the current row.
+ */
+function startOf(order: readonly number[], selection: readonly number[], at: number): number {
+  const held = order.flatMap((p, i) => (selection.includes(p) ? [i] : []));
+  const first = held[0] ?? at;
+  const end = held[held.length - 1] ?? at;
+  const block = held.includes(at) && end - first === held.length - 1;
+  return order[block ? (at === first ? end : first) : at] as number;
+}
+
 /** The selection after a key, or `null` when the key changes nothing. `order` holds the positions of the visible rows. */
 export function rowKey(order: readonly number[], selection: readonly number[], current: number | null, range: RowRange | null, key: RowKey): RowStep | null {
   if (order.length === 0) return null;
@@ -30,9 +42,9 @@ export function rowKey(order: readonly number[], selection: readonly number[], c
   const cursor = order[to] as number;
   if (!key.startsWith('shift+') || at < 0) return { selection: [cursor], cursor, range: null };
   if (to === at) return null;
-  // the range goes on while the selection is still the one it made; else it starts at the current row
+  // the range goes on while the selection is still the one it made; else it starts where the selection started
   const kept = range !== null && range.selection === selection.join() && order.includes(range.anchor);
-  const anchor = kept ? range.anchor : (current as number);
+  const anchor = kept ? range.anchor : startOf(order, selection, at);
   const from = order.indexOf(anchor);
   const picked = order.slice(Math.min(from, to), Math.max(from, to) + 1);
   if (to < from) picked.reverse();

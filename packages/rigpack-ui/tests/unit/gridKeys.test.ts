@@ -30,4 +30,17 @@ describe('state/gridKeys', () => {
     expect(step(start, 'shift+arrowup')!.selection).toEqual([0, 4]);
     expect(rowKey(order, [4], 4, null, 'shift+arrowup')).toBeNull();
   });
+
+  it('extends a selection that the mouse made from the row where it started', () => {
+    const rows = [0, 1, 2, 3, 4, 5];
+    // downwards: the current row is the last of the block
+    expect(rowKey(rows, [0, 1, 2, 3], 3, null, 'shift+arrowdown')?.selection).toEqual([0, 1, 2, 3, 4]);
+    expect(rowKey(rows, [0, 1, 2, 3], 3, null, 'shift+arrowup')?.selection).toEqual([0, 1, 2]);
+    // upwards: the current row is the first of the block
+    expect(rowKey(rows, [2, 3, 4, 1], 1, null, 'shift+arrowup')?.selection).toEqual([4, 3, 2, 1, 0]);
+    // the current row is inside the block
+    expect(rowKey(rows, [1, 3, 2], 2, null, 'shift+arrowdown')?.selection).toEqual([1, 2, 3]);
+    // no contiguous block: the range starts at the current row
+    expect(rowKey(rows, [0, 3], 3, null, 'shift+arrowdown')?.selection).toEqual([3, 4]);
+  });
 });

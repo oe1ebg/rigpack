@@ -40,7 +40,8 @@
     const v = e[c.key];
     return typeof v === 'number' && c.display_format ? toDisplay(v, c.display_format) : String(v ?? '');
   };
-  const fieldId = (c: Column): string => `rp-field-${columns.indexOf(c)}`;
+  // by key: a change of the session rebuilds the columns, and the id of a field stays the same
+  const fieldId = (c: Column): string => `rp-field-${columns.findIndex((x) => x.key === c.key)}`;
 
   // the selected entries, for a bulk set
   const picked = $derived(many && list ? ui.selection.map((p) => ({ position: p, entry: entries[p] })).filter((e): e is { position: number; entry: Rec } => e.entry !== undefined) : []);
