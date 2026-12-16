@@ -18,7 +18,7 @@ import type {
 import { byteMapOf } from './bytemap.js';
 import type { ByteMap } from './bytemap.js';
 import { looksLikeDocument, packOf } from './doc.js';
-import { columnsOf } from './channels.js';
+import { columnsOf, slotOf } from './channels.js';
 import { attempt } from './errors.js';
 import { displayValue } from './format.js';
 import { secretKeys } from './settingsForm.js';
@@ -311,6 +311,150 @@ export class Session implements Readable<SessionState> {
     if (r.value.removed === 0) return this.fail(`no entry in ${list} slot ${slots.join(', ')}`);
     this.commit(r.value.document, `removed ${r.value.removed} from ${list}: slot ${r.value.slots.join(', ')}`, r.value.data);
     return true;
+  }
+
+  /** Which list edits the host's API object offers. */
+  can(): { add: boolean; duplicate: boolean; move: boolean; setMany: boolean } {
+    return {
+      add: typeof this.api.channelsAdd === 'function',
+      duplicate: typeof this.api.channelsDuplicate === 'function',
+      move: typeof this.api.channelsMove === 'function',
+      setMany: typeof this.api.channelsSetMany === 'function',
+    };
+  }
+
+  private secretColumns(list: string): Set<string> {
+    const got = this.channels(list);
+    return new Set(got.ok ? columnsOf(got.value).filter((c) => c.kind === 'redacted').map((c) => c.key) : []);
+  }
+
+  /** The text of a refusal that never names a value: the findings of the core, or the error text of the call. */
+  private refusedWith(findings: ReadonlyArray<{ code: string; message: string }>): false {
+    return this.fail(refusal(findings));
+  }
+
+  /** Add an entry from `values` and the defaults, at the next free place or at `at`. Returns the slot of the new entry, or null on a refusal. */
+  addChannel(list: string, values: Record<string, unknown> = {}, at?: number): number | null {
+    const add = this.api.channelsAdd;
+    if (!add) {
+      this.fail('this host offers no add');
+      return null;
+    }
+    const secrets = this.secretColumns(list);
+    const r = attempt(() => add(this.doc(), list, values, at === undefined ? this.template() : { ...this.template(), at }));
+    if (!r.ok) {
+      this.fail(r.error);
+      return null;
+    }
+    if (!r.value.applied || !r.value.document || r.value.slot === null) {
+      this.refusedWith(r.value.findings);
+      return null;
+    }
+    this.commit(r.value.document, `added ${list} slot ${r.value.slot}`, r.value.data, effectsOf(r.value), secrets);
+    return r.value.slot;
+  }
+
+  /** Copy the entry at `slot`; returns the slot of the copy, or null on a refusal. */
+  duplicateChannel(list: string, slot: number, at?: number): number | null {
+    const dup = this.api.channelsDuplicate;
+    if (!dup) {
+      this.fail('this host offers no duplicate');
+      return null;
+    }
+    const r = attempt(() => dup(this.doc(), list, slot, at === undefined ? this.template() : { ...this.template(), at }));
+    if (!r.ok) {
+      this.fail(r.error);
+      return null;
+    }
+    if (!r.value.applied || !r.value.document || r.value.slot === null) {
+      this.refusedWith(r.value.findings);
+      return null;
+    }
+    this.commit(r.value.document, `duplicated ${list} slot ${slot} to slot ${r.value.slot}`, r.value.data);
+    return r.value.slot;
+  }
+
+  /** Move the entry at `slot` to the place `to`. A refusal of the core (a sort rule, a secret field) is shown and nothing changes. */
+  moveChannel(list: string, slot: number, to: number): boolean {
+    const move = this.api.channelsMove;
+    if (!move) return this.fail('this host offers no move');
+    const r = attempt(() => move(this.doc(), list, slot, to, this.template()));
+    if (!r.ok) return this.fail(r.error);
+    if (!r.value.applied || !r.value.document) return this.refusedWith(r.value.findings);
+    this.commit(r.value.document, `moved ${list} slot ${slot} to ${r.value.to}`, r.value.data);
+    return true;
+  }
+
+  /** Set fields of several entries in one step: all change or none, and one undo restores them. */
+  setChannels(list: string, items: ReadonlyArray<{ slot: number; values: Record<string, unknown> }>): boolean {
+    const many = this.api.channelsSetMany;
+    if (!many) return this.fail('this host offers no bulk set');
+    const secrets = this.secretColumns(list);
+    const keys = [...new Set(items.flatMap((i) => Object.keys(i.values)))];
+    const secret = keys.find((k) => secrets.has(k));
+    if (secret !== undefined) return this.fail(`${secret} is secret and redacted, it is not edited`);
+    const r = attempt(() => many(this.doc(), list, [...items], this.template()));
+    if (!r.ok) return this.fail(r.error);
+    if (!r.value.applied || !r.value.document) return this.refusedWith(r.value.findings);
+    const changed = r.value.entries.filter((e) => e.changed.length > 0).length;
+    if (changed === 0) {
+      this.patch({ error: null });
+      return true;
+    }
+    const effects = r.value.entries.flatMap((e) => e.effects ?? []);
+    this.commit(r.value.document, `set ${keys.join(', ')} of ${changed} entries in ${list}`, r.value.data, effects, secrets);
+    return true;
+  }
+
+  /** A trial delete: the result of the core with nothing committed, and the changes in other lists and settings that it would make. */
+  previewDelete(list: string, slots: number[]): Outcome<{ document: RigpackDocument | null; findings: ReadonlyArray<{ code: string; message: string }>; removed: number; changes: string[] }> {
+    const doc = this.state.document;
+    if (!doc) return { ok: false, error: 'no file is open' };
+    const r = attempt(() => this.api.channelsDelete(doc, list, slots, this.template()));
+    if (!r.ok) return r;
+    const value = r.value;
+    if (!value.applied || !value.document) return { ok: true, value: { document: null, findings: value.findings, removed: 0, changes: [] } };
+    const secrets = new Set<string>();
+    for (const l of this.lists()) {
+      const g = this.channels(l.list);
+      if (g.ok) for (const c of columnsOf(g.value)) if (c.kind === 'redacted') secrets.add(c.key);
+    }
+    const sg = this.settings();
+    for (const k of secretKeys(sg.ok ? sg.value : null)) secrets.add(k);
+    return { ok: true, value: { document: value.document, findings: [], removed: value.removed, changes: this.changesOf(doc, value.document, list, secrets) } };
+  }
+
+  /** The values in other lists and in the settings that differ between two documents (a secret value shows as its placeholder). */
+  private changesOf(before: RigpackDocument, after: RigpackDocument, deleted: string, secrets: ReadonlySet<string>): string[] {
+    const out: string[] = [];
+    for (const l of this.lists()) {
+      if (l.list === deleted) continue;
+      const a = attempt(() => this.api.channelsGet(before, l.list, this.template()));
+      const b = attempt(() => this.api.channelsGet(after, l.list, this.template()));
+      if (!a.ok || !b.ok) continue;
+      const bySlot = new Map(b.value.entries.map((e, i) => [slotOf(l, e, i), e] as const));
+      a.value.entries.forEach((e, i) => {
+        const slot = slotOf(l, e, i);
+        const n = bySlot.get(slot);
+        if (!n) return;
+        for (const k of Object.keys(e)) {
+          if (JSON.stringify(e[k]) !== JSON.stringify(n[k])) {
+            out.push(`${l.list} slot ${slot} ${k}: ${displayValue(e[k], secrets.has(k), Infinity)} → ${displayValue(n[k], secrets.has(k), Infinity)}`);
+          }
+        }
+      });
+    }
+    const sa = attempt(() => this.api.settingsGet(before, this.template()));
+    const sb = attempt(() => this.api.settingsGet(after, this.template()));
+    if (sa.ok && sb.ok) {
+      const now = new Map(sb.value.settings.map((s) => [s.key, s.value] as const));
+      for (const s of sa.value.settings) {
+        if (JSON.stringify(s.value) !== JSON.stringify(now.get(s.key))) {
+          out.push(`setting ${s.key}: ${displayValue(s.value, secrets.has(s.key), Infinity)} → ${displayValue(now.get(s.key), secrets.has(s.key), Infinity)}`);
+        }
+      }
+    }
+    return out;
   }
 
   /** The settings of the working document with their field data and values. */
