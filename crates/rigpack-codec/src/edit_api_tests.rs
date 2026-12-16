@@ -360,9 +360,16 @@ fn a_list_with_a_secret_field_refuses_every_edit_that_would_carry_or_shift_it() 
     });
     let pack = mini::pack("mini", files);
     let kit = mini::kit(vec![pack]);
+    // the secret values: none of their renderings is in an error text
+    let secrets = *b"QZXJ";
     let img = mini::image(
         "M1",
-        [(1, 0, 65), (2, 0, 66), (3, 0, 67), (4, 0, 68)],
+        [
+            (1, 0, secrets[0]),
+            (2, 0, secrets[1]),
+            (3, 0, secrets[2]),
+            (4, 0, secrets[3]),
+        ],
         [0; 4],
     );
     let parsed = kit.parse(&img).unwrap();
@@ -375,6 +382,164 @@ fn a_list_with_a_secret_field_refuses_every_edit_that_would_carry_or_shift_it() 
     for e in errors.drain(..) {
         let m = request_error(e);
         assert!(m.contains("mini.rows") && m.contains("tag"), "{m}");
-        assert!(!m.contains('A') || m.contains("tag"), "{m}");
+        assert_eq!(secret_renderings(&m, &secrets), Vec::<String>::new(), "{m}");
     }
+}
+
+/// The renderings of a secret byte (the character, the decimal code, the 0x hexadecimal code) that a text holds.
+fn secret_renderings(text: &str, secrets: &[u8]) -> Vec<String> {
+    let lower = text.to_lowercase();
+    secrets
+        .iter()
+        .flat_map(|&b| [(b as char).to_string(), b.to_string(), format!("0x{b:02x}")])
+        .filter(|r| {
+            if r.len() == 1 {
+                text.contains(r.as_str())
+            } else {
+                lower.contains(&r.to_lowercase())
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn the_secret_check_reports_every_rendering_of_a_secret() {
+    for text in [
+        "has Q here",
+        "has 81 here",
+        "has 0x51 here",
+        "has 0X51 here",
+    ] {
+        assert!(!secret_renderings(text, b"Q").is_empty(), "{text}");
+    }
+    assert!(secret_renderings("list a: field tag", b"Q").is_empty());
+}
+
+#[test]
+fn a_place_number_becomes_an_index_only_when_it_fits() {
+    assert_eq!(index_of(-1), None);
+    assert_eq!(index_of(i64::MIN), None);
+    assert_eq!(index_of(0), Some(0));
+    let big = (1i64 << 32) + 6;
+    assert_eq!(index_of(big), usize::try_from(big).ok());
+    assert_ne!(index_of(big), Some(6));
+}
+
+#[test]
+fn a_place_number_beyond_32_bits_is_out_of_range_like_any_other() {
+    let p = parsed();
+    let big = (1i64 << 32) + 1;
+    let v = json!({"name": "Zed"});
+    request_error(channels_add(&KIT, &p, "demo.channels", &v, Some(big)));
+    request_error(channels_duplicate(&KIT, &p, "demo.channels", 0, Some(big)));
+    request_error(channels_move(&KIT, &p, "demo.channels", 0, big));
+    request_error(channels_set(&KIT, &p, "demo.channels", big, &v));
+}
+
+// ---------------------------------------------------------------------------------------------- id list sorted by id
+
+/// The mini pack with its rows as an id list sorted by its id (the tag byte), up to four entries. `max` is the
+/// declared top of the id range.
+fn id_list(max: u32) -> (Kit, Parsed) {
+    use crate::testkit::mini;
+    let files = mini::edit(mini::files(), "fields.json", |f| {
+        for x in f["fields"].as_array_mut().unwrap() {
+            if x["key"] == "mini.row.tag" {
+                x["type"] = json!("u8");
+                x["doc_key"] = json!("id");
+                x["default"] = json!(0);
+                x["range"] = json!({"min": 0, "max": max});
+            }
+        }
+        f["tables"] = json!([{"key": "mini.rows", "path": "rows", "record": "mini.row", "identity": "id",
+            "id_field": "mini.row.tag", "sort": {"key": "id", "direction": "asc"},
+            "doc": "Rows.", "evidence": "E", "source": ["capture"]}]);
+    });
+    let files = mini::edit(files, "conversion.json", |c| c["rules"] = json!([]));
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    // the ids 0, 1 and 3, and one empty place
+    let img = mini::image(
+        "M1",
+        [(10, 0, 0), (11, 1, 1), (13, 2, 3), (0, 0, 0xFF)],
+        [0; 4],
+    );
+    let parsed = kit.parse(&img).unwrap();
+    (kit, parsed)
+}
+
+fn ids_of(kit: &Kit, o: &Outcome) -> Vec<(i64, i64)> {
+    let p = kit.parse(o.bytes.as_ref().expect("bytes")).unwrap();
+    lossless(&p)["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["id"].as_i64().unwrap(), r["freq"].as_i64().unwrap()))
+        .collect()
+}
+
+#[test]
+fn an_add_to_an_id_list_sorted_by_id_takes_the_next_free_id_and_its_sorted_place() {
+    let (kit, p) = id_list(9);
+    let r = channels_add(
+        &kit,
+        &p,
+        "mini.rows",
+        &json!({"freq": 77, "mode": "a"}),
+        None,
+    )
+    .unwrap();
+    assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+    assert_eq!(r.slot, Some(2));
+    assert_eq!(
+        ids_of(&kit, &r.outcome),
+        vec![(0, 10), (1, 11), (2, 77), (3, 13)]
+    );
+    assert_eq!(
+        r.changed.iter().filter(|k| *k == "id").count(),
+        1,
+        "{:?}",
+        r.changed
+    );
+    // a given id is kept
+    let r = channels_add(&kit, &p, "mini.rows", &json!({"freq": 78, "id": 2}), None).unwrap();
+    assert_eq!(r.slot, Some(2));
+    assert_eq!(ids_of(&kit, &r.outcome)[2], (2, 78));
+    let r = channels_add(&kit, &p, "mini.rows", &json!({"freq": 79, "id": 8}), None).unwrap();
+    assert_eq!(ids_of(&kit, &r.outcome)[3], (8, 79));
+    assert_eq!(r.changed.iter().filter(|k| *k == "id").count(), 1);
+    // with a place the id is the place
+    let r = channels_add(&kit, &p, "mini.rows", &json!({"freq": 80}), Some(5)).unwrap();
+    assert_eq!(r.slot, Some(5));
+    assert_eq!(r.changed.iter().filter(|k| *k == "id").count(), 1);
+}
+
+#[test]
+fn a_duplicate_in_an_id_list_sorted_by_id_takes_the_next_free_id() {
+    let (kit, p) = id_list(9);
+    let r = channels_duplicate(&kit, &p, "mini.rows", 1, None).unwrap();
+    assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+    assert_eq!(r.slot, Some(2));
+    assert_eq!(
+        ids_of(&kit, &r.outcome),
+        vec![(0, 10), (1, 11), (2, 11), (3, 13)]
+    );
+}
+
+#[test]
+fn the_requested_id_of_an_add_or_a_duplicate_keeps_to_the_declared_range() {
+    let (kit, p) = id_list(4);
+    let a = request_error(channels_add(
+        &kit,
+        &p,
+        "mini.rows",
+        &json!({"freq": 1}),
+        Some(7),
+    ));
+    let d = request_error(channels_duplicate(&kit, &p, "mini.rows", 0, Some(7)));
+    assert!(a.contains("id") && a.contains("range"), "{a}");
+    assert_eq!(a, d);
+    let r = channels_duplicate(&kit, &p, "mini.rows", 0, Some(2)).unwrap();
+    assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+    assert_eq!(r.slot, Some(2));
+    assert_eq!(ids_of(&kit, &r.outcome)[2], (2, 10));
 }

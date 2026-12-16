@@ -1673,7 +1673,9 @@ step). What `at` and `to` mean depends on the identity of the table:
   stays as its `on_move` says. A table with a `sort` rule takes no place: its rule gives it, `at` is a request error and
   so is a move.
 - **Id list.** `at` is the id of the new entry (the entry that `slot` names in `channels_set`); without it the engine
-  assigns the smallest unused id. An id names an entry, not its order, so a move is a request error.
+  assigns the smallest unused id, also in a list sorted by its own id field, where the sorted place follows from that id.
+  A requested id of an add or a duplicate must lie in the declared range of the id field. An id names an entry, not its
+  order, so a move is a request error.
 - **Request errors and refusals.** A place that is negative, out of range or in use, an unknown or read-only key and a
   missing value without a default are request errors. A reference to an entry that is not live is refused with
   `dangling-reference`, a field whose condition does not hold with `field-not-editable`.

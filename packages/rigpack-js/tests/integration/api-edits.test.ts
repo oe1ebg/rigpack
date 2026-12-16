@@ -186,3 +186,45 @@ describe('file-only note column', () => {
     expect(plain.columns.some((c) => c.key === 'note')).toBe(false);
   });
 });
+
+describe('a place number never wraps (wasm32)', () => {
+  // 2^32 + 6: a 32-bit conversion would turn it into the free slot 6
+  const BIG = 4294967302;
+  const values = { freq_khz: 145500, mode: 'fm' };
+
+  function kinded(fn: () => unknown, message?: RegExp): void {
+    expect(fn).toThrowError(expect.objectContaining({ kind: 'request' }) as Error);
+    if (message) expect(fn).toThrowError(message);
+  }
+
+  it('toyclone: add, duplicate, move and set refuse it as out of range and change nothing', () => {
+    const base = readBytes('toyclone', 'files', 'image_a_basic.tcimg');
+    const before = hex(base);
+    const document = rigpack.exportDocument(base, { lossless: true });
+    const before_doc = JSON.stringify(document);
+    const options = { template: base };
+    const list = 'tc.channels';
+    const live = rigpack.channelsGet(document, list, options).entries.map((e) => e.slot as number);
+    expect(live).not.toContain(6);
+    kinded(() => rigpack.channelsAdd(document, list, values, { ...options, at: BIG }), /out of range \(0\.\.100\)/);
+    kinded(() => rigpack.channelsDuplicate(document, list, live[0] as number, { ...options, at: BIG }));
+    kinded(() => rigpack.channelsMove(document, list, live[0] as number, BIG, options), new RegExp(`${BIG}.*\\(0\\.\\.100\\)`));
+    kinded(() => rigpack.channelsSet(document, list, BIG, values, options));
+    expect(hex(base)).toBe(before);
+    expect(JSON.stringify(document)).toBe(before_doc);
+  });
+
+  it('toypacket: a position list refuses 2^32 plus a valid place', () => {
+    const base = readBytes('toypacket', 'files', 'image_d_lists.tpimg');
+    const before = hex(base);
+    const document = rigpack.exportDocument(base, { lossless: true });
+    const options = { template: base };
+    const list = 'tp.channels';
+    const len = rigpack.channelsGet(document, list, options).count as number;
+    const big = 2 ** 32 + len;
+    kinded(() => rigpack.channelsAdd(document, list, values, { ...options, at: big }));
+    kinded(() => rigpack.channelsMove(document, list, 0, 2 ** 32 + 1, options));
+    kinded(() => rigpack.channelsSet(document, list, big, values, options));
+    expect(hex(base)).toBe(before);
+  });
+});
