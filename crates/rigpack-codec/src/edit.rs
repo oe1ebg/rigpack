@@ -585,7 +585,7 @@ impl<'a> Engine<'a> {
         Ok(self.entries(t)?.len())
     }
 
-    fn next_id(&self, t: &TableDef) -> i64 {
+    pub(crate) fn next_id(&self, t: &TableDef) -> i64 {
         let used: Vec<i64> = match (self.id_key(t), self.entries(t)) {
             (Some(k), Ok(a)) => a.iter().filter_map(|e| e.get(&k)?.as_i64()).collect(),
             _ => Vec::new(),

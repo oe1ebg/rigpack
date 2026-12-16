@@ -439,6 +439,15 @@ pub(crate) fn channels(call: &mut Call) -> u8 {
     let list = call.values.one("list").map(str::to_owned);
     match action.as_str() {
         "list" => {
+            for name in ["at", "to", "items", "values", "slot"] {
+                if call.values.one(name).is_some() || !call.values.many(name).is_empty() {
+                    line(
+                        call.err,
+                        &format!("--{name} is not an option of channels list"),
+                    );
+                    return NOT_IMPLEMENTED;
+                }
+            }
             let pack = call.values.one("pack").map(str::to_owned);
             let has_input = call.values.one("input").is_some();
             let pack = match (pack, has_input) {

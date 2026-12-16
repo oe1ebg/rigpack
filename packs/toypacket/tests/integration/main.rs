@@ -668,6 +668,30 @@ fn the_edit_api_works_on_the_named_file() {
     );
 }
 
+/// The changed keys of an add to an id list hold the id key once, also when the engine assigned the id, and equal those
+/// of a set that creates the same entry under the same id.
+#[test]
+fn an_add_to_an_id_list_reports_the_assigned_id_among_the_changed_keys() {
+    use rigpack_codec::edit_api::{channels_add, channels_set};
+    let bytes = fs::read(root().join("files/image_d_lists.tpimg")).unwrap();
+    let parsed = KIT.parse(&bytes).unwrap();
+    let values = json!({"members": [1, 2], "name": "Aaa", "priority": 2});
+    let added = channels_add(&KIT, &parsed, "tp.lists", &values, None).unwrap();
+    assert!(added.outcome.applied);
+    let id = added.slot.expect("the assigned id");
+    let id_key = "id".to_owned();
+    assert_eq!(added.changed.iter().filter(|k| **k == id_key).count(), 1);
+    let set = channels_set(&KIT, &parsed, "tp.lists", id, &values).unwrap();
+    let (mut a, mut b) = (added.changed.clone(), set.changed.clone());
+    a.sort();
+    b.sort();
+    assert_eq!(a, b);
+    assert_eq!(added.outcome.bytes, set.outcome.bytes);
+    // an add with a place has the id key once, too
+    let at = channels_add(&KIT, &parsed, "tp.lists", &values, Some(4)).unwrap();
+    assert_eq!(at.changed.iter().filter(|k| **k == id_key).count(), 1);
+}
+
 /// WP5 (capability row F37): the masked fixtures are part of the shared run (its summary counts them), each stores
 /// the seeds the generator fixed, the stored bytes differ from the plain text, and the plain import with the
 /// deterministic seed source gives a file with other seeds that parses to the same plain values.
