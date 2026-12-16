@@ -103,12 +103,12 @@ for (const scenario of scenarios) for (const variant of variants) {
     await expect(nameField(page)).toHaveValue(scenario.after);
     // the edited name no longer matches the find text: clear it to see the row again
     await find.fill('');
-    await expect(page.getByRole('cell', { name: scenario.after, exact: true })).toBeVisible();
+    await expect(page.getByRole('gridcell', { name: scenario.after, exact: true })).toBeVisible();
     await shot('04-edit');
 
     // 5. undo and redo
     await toolbar(page).getByRole('button', { name: 'Undo', exact: true }).click();
-    await expect(page.getByRole('cell', { name: scenario.before, exact: true })).toBeVisible();
+    await expect(page.getByRole('gridcell', { name: scenario.before, exact: true })).toBeVisible();
     await expect(nameField(page)).toHaveValue(scenario.before);
     await expect(statusLine(page)).toContainText('Saved');
     await shot('05-undo');

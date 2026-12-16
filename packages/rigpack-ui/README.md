@@ -3,7 +3,7 @@
 The UI shell of rigpack (SPEC R15, ADR 0030): Svelte 5 components over plain TypeScript logic modules. A product's host (a web
 page, a desktop app) mounts it with two values it owns:
 
-- the **API object** (`RigpackApi`): the functions of `rigpack-js` the UI calls (the file functions, the six edit functions,
+- the **API object** (`RigpackApi`): the functions of `rigpack-js` the UI calls (the file functions, the ten edit functions; the four list edits `channelsAdd`, `channelsDuplicate`, `channelsMove` and `channelsSetMany` are optional,
   `radios`, `identify` and `read`, and optionally `write`), imported by the host together with its WebAssembly module.
   rigpack-ui imports types only from `rigpack-js` and loads no WebAssembly. The one key that can change a radio is the
   optional `write`: without it the advanced shell has no Write section. There is no key for restore, live get or live set.
@@ -63,6 +63,18 @@ pnpm --filter rigpack-ui test:e2e          # the end-to-end test in Chromium (`j
   `/compare.html` of the harness and written up in `docs/UI-PROTOTYPE.md`. The target is accessibility by keyboard, visible focus
   and text labels; the package claims no conformance to a standard.
 
-`tests/e2e/` holds the end-to-end test (Playwright, Chromium only): a harness page that mounts the App from source with the
+## The channel editor and the SVAR components (ADR 0045)
+
+The advanced shell has a **channel editor**: the entry grid is the SVAR grid, and the inspector, the buttons and the delete
+confirmation use SVAR core components. The package has two runtime dependencies, `@svar-ui/svelte-grid` 2.7.7 and
+`@svar-ui/svelte-core` 2.6.3, both MIT and pinned exactly; the licences of their transitive packages are listed in
+`docs/UI-EDITOR.md`. The kit's own state decides which entries are visible and in which order (search, sort, filter), so the
+grid never holds a second copy of the document. One style sheet, `src/shells/svar.css`, maps the SVAR variables to the design
+tokens, so a product still themes the kit through the `--rp-` tokens only. The theme component runs with its fonts turned
+off: nothing loads from the network. The editor offers add, duplicate, move, bulk set and delete with a confirmation, each as
+one undo step, and a finding that names a field links to it. The gaps of the components and the accessibility results are in
+`docs/UI-EDITOR.md`.
+
+`tests/e2e/` holds the end-to-end tests (Playwright, Chromium only): a harness page that mounts the App from source with the
 built rigpack-js and an in-memory Platform, and one test that edits a synthetic image through the page. See
 `tests/e2e/README.md`. It is outside coverage.

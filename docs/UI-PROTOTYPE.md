@@ -73,3 +73,5 @@ before the facts were taken, against a last release of 2026-01-04 for `melt`), i
 no dependency; `bits-ui` is also the largest of the three builds (about 12 kB more than `melt`, gzip). Adopt a base only for widgets the own set cannot provide well, such as a combobox or a menu. **A new runtime
 dependency needs the owner's approval**, and the owner makes the choice after reviewing the screens and the comparison test
 report.
+
+**Decision (2026-12-16):** the owner chose SVAR as the component base, not `bits-ui` or `melt`. See [ADR 0045](adr/0045-ui-component-base.md). The two candidates stay development dependencies of the comparison page.

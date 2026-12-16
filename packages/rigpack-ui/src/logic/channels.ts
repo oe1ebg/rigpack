@@ -3,11 +3,13 @@
 // enum of any radio.
 import type { ChannelList, ChannelsGetResult, FieldCondition, FieldEffect, FieldInfo, LockedField } from 'rigpack-js';
 import type { Rec } from './doc.js';
+import { displayRange, fromDisplay, toDisplay } from './display.js';
+import type { Presentation } from './display.js';
 import { REDACTED_TEXT, displayValue, isRedacted } from './format.js';
 
 export type FieldKind = 'text' | 'number' | 'boolean' | 'choice' | 'complex' | 'redacted';
 
-export interface Column {
+export interface Column extends Presentation {
   key: string;
   type: string;
   kind: FieldKind;
@@ -114,6 +116,12 @@ export function columnOf(info: FieldInfo, sample?: unknown, secrets: ReadonlySet
   if (min !== undefined) column.min = min;
   if (max !== undefined) column.max = max;
   if (info.unit) column.unit = info.unit;
+  const shown: Presentation = info;
+  if (shown.label !== undefined) column.label = shown.label;
+  if (shown.display_unit !== undefined) column.display_unit = shown.display_unit;
+  if (shown.display_format !== undefined) column.display_format = shown.display_format;
+  if (shown.group !== undefined) column.group = shown.group;
+  if (shown.order !== undefined) column.order = shown.order;
   return column;
 }
 
@@ -145,13 +153,20 @@ export function cellText(entry: Rec, column: Column): string {
   return displayValue(v, false);
 }
 
+/** The text of a cell as the advanced shell shows it: a number with a display format in display units, the rest as `cellText`. */
+export function shownText(entry: Rec, column: Column): string {
+  const v = entry[column.key];
+  if (typeof v === 'number' && column.display_format && column.kind === 'number') return toDisplay(v, column.display_format);
+  return cellText(entry, column);
+}
+
 export type Parsed = { ok: true; value: string | number | boolean } | { ok: false; error: string };
 
 /**
  * Turn the text of an input into the value of a column: its type, enum choices and range. The core checks again. A field that
  * is not editable (the column says so, or `lockedReason` for this entry) is refused here, before any call.
  */
-export function parseCell(column: Column, input: string | boolean, lockedReason?: string | null): Parsed {
+export function parseCell(column: Column, input: string | boolean, lockedReason?: string | null, shown = false): Parsed {
   if (column.kind === 'redacted') return { ok: false, error: `${column.key} is secret and redacted, it is not edited` };
   if (column.readOnly) return { ok: false, error: `${column.key} is read only` };
   if (!column.editable) return { ok: false, error: `${column.key} is ${column.reason ?? 'not editable'}` };
@@ -165,6 +180,7 @@ export function parseCell(column: Column, input: string | boolean, lockedReason?
       return { ok: false, error: `"${text}" is not one of ${(column.choices ?? []).join(', ')}` };
     }
     case 'number': {
+      if (shown && column.display_format) return fromDisplay(String(input), column.display_format, column.min, column.max);
       const text = String(input).trim();
       const n = Number(text);
       if (text === '' || !Number.isFinite(n)) return { ok: false, error: `"${text}" is not a number` };
@@ -194,4 +210,10 @@ export function rangeText(column: { min?: number; max?: number; unit?: string })
   else if (column.max !== undefined) parts.push(`at most ${column.max}`);
   if (column.unit) parts.push(column.unit);
   return parts.join(', ');
+}
+
+/** The hint of an input of the advanced shell: the range in the display unit when the field declares one. */
+export function shownRange(column: { min?: number; max?: number; unit?: string } & Presentation): string {
+  if (column.display_format || column.display_unit) return displayRange(column.min, column.max, column, column.unit);
+  return rangeText(column);
 }

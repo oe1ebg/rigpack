@@ -3,6 +3,7 @@
 export * from './bytemap.js';
 export * from './channels.js';
 export * from './diffView.js';
+export * from './display.js';
 export * from './doc.js';
 export * from './errors.js';
 export * from './fileNames.js';

@@ -5,9 +5,13 @@
 import {
   build,
   channelLists,
+  channelsAdd,
   channelsDelete,
+  channelsDuplicate,
   channelsGet,
+  channelsMove,
   channelsSet,
+  channelsSetMany,
   check,
   detect,
   diff,
@@ -56,6 +60,10 @@ const api: RigpackApi = {
   channelsGet,
   channelsSet,
   channelsDelete,
+  channelsAdd,
+  channelsDuplicate,
+  channelsMove,
+  channelsSetMany,
   settingsGet,
   settingsSet,
   radios: fakeRadio?.radios ?? radios,
@@ -90,6 +98,13 @@ export interface RecordedSave {
   bytes: number[] | null;
 }
 
+export type EditOp =
+  | { fn: 'set'; slot: number | 'last'; values: Record<string, unknown> }
+  | { fn: 'duplicate'; slot: number | 'last' }
+  | { fn: 'add'; values: Record<string, unknown>; at?: number }
+  | { fn: 'move'; slot: number | 'last'; to: number }
+  | { fn: 'delete'; slots: Array<number | 'last'> };
+
 export interface RigpackHarness {
   /** Queue a file that the next `openFile` hands out. */
   queueFile(name: string, bytes: number[]): void;
@@ -97,6 +112,8 @@ export interface RigpackHarness {
   transportCount(): number;
   /** The file that the core builds from a base file and one channel edit: what a save of the same edit must hold. */
   buildEdit(bytes: number[], list: string, slot: number, values: Record<string, unknown>): number[];
+  /** The file that the core builds from a base file and a chain of edits; `slot: 'last'` is the entry the step before made. */
+  buildOps(bytes: number[], list: string, ops: EditOp[]): number[];
   /** Fake radio mode only: arm the fake radio with the recorded sessions of a scenario for the next transport request. */
   armRadio(kind: 'stream' | 'packet', sessions: unknown[]): void;
   /** Fake radio mode only: what the fake radio and the granted folder saw. */
@@ -127,6 +144,30 @@ window.rigpackHarness = {
     const doc = exportDocument(base, { lossless: true });
     const edited = channelsSet(doc, list, slot, values, { template: base });
     return Array.from(edited.data ?? []);
+  },
+  buildOps: (bytes, list, ops) => {
+    let data = Uint8Array.from(bytes);
+    let doc = exportDocument(data, { lossless: true });
+    let last = -1;
+    const at = (slot: number | 'last'): number => (slot === 'last' ? last : slot);
+    for (const op of ops) {
+      const edited =
+        op.fn === 'set'
+          ? channelsSet(doc, list, at(op.slot), op.values, { template: data })
+          : op.fn === 'duplicate'
+            ? channelsDuplicate(doc, list, at(op.slot), { template: data })
+            : op.fn === 'add'
+              ? channelsAdd(doc, list, op.values, op.at === undefined ? { template: data } : { template: data, at: op.at })
+              : op.fn === 'move'
+                ? channelsMove(doc, list, at(op.slot), op.to, { template: data })
+                : channelsDelete(doc, list, op.slots.map(at), { template: data });
+      if ((op.fn === 'duplicate' || op.fn === 'add') && 'slot' in edited && typeof edited.slot === 'number') last = edited.slot;
+      if (op.fn === 'move') last = op.to;
+      if (!edited.document || !edited.data) throw new Error(`the edit ${op.fn} was refused`);
+      doc = edited.document;
+      data = Uint8Array.from(edited.data);
+    }
+    return Array.from(data);
   },
 };
 

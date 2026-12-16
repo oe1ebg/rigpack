@@ -74,7 +74,8 @@ describe('AdvancedShell', () => {
     await fireEvent.click(screen.getByText('Two'));
     const inspector = screen.getByRole('complementary', { name: 'Inspector' });
     expect((within(inspector).getByLabelText('label') as HTMLInputElement).value).toBe('Two');
-    await fireEvent.change(within(inspector).getByLabelText('label'), { target: { value: 'Zwei' } });
+    await fireEvent.input(within(inspector).getByLabelText('label'), { target: { value: 'Zwei' } });
+    await fireEvent.change(within(inspector).getByLabelText('label'));
     expect(api.calls['channelsSet']).toHaveLength(1);
     expect(status().textContent).toContain('Edited');
     expect((within(bar).getByRole('button', { name: 'Undo' }) as HTMLButtonElement).disabled).toBe(false);
@@ -176,7 +177,8 @@ describe('AdvancedShell', () => {
     expect(screen.queryByRole('region', { name: 'Findings' })).toBeNull();
     await go(LIST);
     await fireEvent.click(screen.getByText('Two'));
-    await fireEvent.change(screen.getByLabelText('label'), { target: { value: 'Zwei' } });
+    await fireEvent.input(screen.getByLabelText('label'), { target: { value: 'Zwei' } });
+    await fireEvent.change(screen.getByLabelText('label'));
     expect(screen.getByRole('region', { name: 'Findings' }).textContent).toContain('after-edit-code');
     expect(status().textContent).toContain('1 finding');
     await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
@@ -199,7 +201,8 @@ describe('AdvancedShell', () => {
     await open({ channelsSet: () => ({ document: null, applied: false, created: false, changed: [], findings: [finding({ code: 'refused-code' })] }) });
     await go(LIST);
     await fireEvent.click(screen.getByText('One'));
-    await fireEvent.change(screen.getByLabelText('label'), { target: { value: 'Nope' } });
+    await fireEvent.input(screen.getByLabelText('label'), { target: { value: 'Nope' } });
+    await fireEvent.change(screen.getByLabelText('label'));
     const alerts = screen.getAllByRole('alert');
     expect(alerts).toHaveLength(1);
     expect(alerts[0]!.textContent).toContain('refused-code');

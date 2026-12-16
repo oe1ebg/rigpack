@@ -5,7 +5,7 @@ import type * as Rigpack from 'rigpack-js';
 import type { BackupOption, RadioInfo, Transport } from 'rigpack-js';
 
 /**
- * The part of rigpack-js that the UI calls: the file functions, the six edit functions, and the radio functions that read.
+ * The part of rigpack-js that the UI calls: the file functions, the edit functions, and the radio functions that read.
  * The one key that can change a radio is the optional `write` (ADR 0044): only the write panel of the advanced shell calls it.
  * There is no key for restore, live get or live set.
  */
@@ -33,6 +33,11 @@ export type RigpackApi = Pick<
 > & {
   /** The write function of rigpack-js. Without it the host offers no write: the advanced shell has no Write section. */
   write?: typeof Rigpack.write;
+  /** The list edits of the channel editor. A host without one keeps working: the shell does not offer that operation. */
+  channelsAdd?: typeof Rigpack.channelsAdd;
+  channelsDuplicate?: typeof Rigpack.channelsDuplicate;
+  channelsMove?: typeof Rigpack.channelsMove;
+  channelsSetMany?: typeof Rigpack.channelsSetMany;
 };
 
 export interface OpenedFile {

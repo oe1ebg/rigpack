@@ -14,7 +14,7 @@ const entries = [
 describe('the shared UI state', () => {
   it('starts on the overview with nothing selected and no radio', () => {
     const ui = createUiState();
-    expect(ui.state).toEqual({ view: 'overview', list: null, entry: null, setting: null, find: '', radio: NO_RADIO });
+    expect(ui.state).toEqual({ view: 'overview', list: null, entry: null, setting: null, find: '', selection: [], sort: null, filters: {}, focus: null, radio: NO_RADIO });
   });
 
   it('hands every change to its subscribers', () => {
@@ -44,7 +44,7 @@ describe('the shared UI state', () => {
     ui.setFind('x');
     ui.setRadio(radioStatus('done'));
     ui.reset();
-    expect(ui.state).toEqual({ view: 'overview', list: null, entry: null, setting: null, find: '', radio: radioStatus('done') });
+    expect(ui.state).toEqual({ view: 'overview', list: null, entry: null, setting: null, find: '', selection: [], sort: null, filters: {}, focus: null, radio: radioStatus('done') });
   });
 
   it('names every radio phase', () => {
@@ -78,5 +78,30 @@ describe('writeStatus', () => {
     expect(texts).toEqual(['Planning a write', 'Write planned', 'Writing', 'Write done', 'Write failed']);
     for (const p of ['none', 'reading', 'done', 'failed', 'cancelled'] as const) expect(texts).not.toContain(radioStatus(p).text);
     expect(writeStatus('running').phase).toBe('running');
+  });
+});
+
+describe('the view state of the grid', () => {
+  it('selects several entries (the last is current), keeps sort and filters, clears the view and counts focus requests', () => {
+    const ui = createUiState();
+    ui.selectList('made.list');
+    ui.selectEntries([1, 3]);
+    expect(ui.state.entry).toBe(3);
+    expect(ui.state.selection).toEqual([1, 3]);
+    ui.selectEntry(2);
+    expect(ui.state.selection).toEqual([2]);
+    ui.selectEntry(null);
+    expect(ui.state.selection).toEqual([]);
+    ui.setSort({ key: 'a', direction: 'desc' });
+    ui.setFilters({ a: 'x' });
+    ui.setFind('y');
+    expect(ui.state.sort).toEqual({ key: 'a', direction: 'desc' });
+    ui.clearView();
+    expect(ui.state).toMatchObject({ find: '', sort: null, filters: {} });
+    ui.focusField('name');
+    ui.focusField('name');
+    expect(ui.state.focus).toEqual({ field: 'name', n: 2 });
+    ui.selectList('other');
+    expect(ui.state.focus).toBeNull();
   });
 });
