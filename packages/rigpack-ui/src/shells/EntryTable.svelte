@@ -78,6 +78,19 @@
     return () => watch.disconnect();
   });
 
+  // the grid is one Tab stop: the header cells leave the Tab order (the sort stays on the mouse and on the sort state of the toolbar)
+  function oneTabStop(node: HTMLElement): { destroy: () => void } {
+    const fix = (): void => {
+      node.querySelectorAll<HTMLElement>('[role="columnheader"][tabindex], .wx-header [tabindex]').forEach((el) => {
+        if (el.getAttribute('tabindex') !== '-1') el.setAttribute('tabindex', '-1');
+      });
+    };
+    fix();
+    const watch = new MutationObserver(fix);
+    watch.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ['tabindex'] });
+    return { destroy: () => watch.disconnect() };
+  }
+
   // the grid's api: sort and selection are decided here, so the grid never reorders the rows itself
   interface GridApi {
     intercept: (name: string, handler: (ev: { key?: string }) => boolean | void) => void;
@@ -281,7 +294,7 @@
   {:else if view.rows.length === 0}
     <p class="muted">No matching entries.</p>
   {:else}
-    <div class="gridbox" role="region" aria-label={`Grid of ${list.list}`}>
+    <div class="gridbox" role="region" aria-label={`Grid of ${list.list}`} use:oneTabStop>
       <Grid {data} columns={gridColumns} selectedRows={selection.map(rowId)} multiselect select {sortMarks} init={hookGrid} sizes={{ rowHeight: rowPx, headerHeight: rowPx }} />
     </div>
   {/if}

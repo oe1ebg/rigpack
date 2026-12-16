@@ -284,7 +284,7 @@ import type { WriteState } from '../logic/write.js';
     font-family: inherit;
     border-radius: var(--rp-radius);
   }
-  /* the plain controls follow the density, as the SVAR controls do through --wx-input-height: the compact density is smaller */
+  /* the plain controls follow the density, as the SVAR controls do through their input height variable: the compact density is smaller */
   .rp-shell :global(:is(button, select, input:not([type='checkbox'], [type='radio'])):not(.wx-willow-theme *)) {
     box-sizing: border-box;
     min-height: var(--rp-control-height);
