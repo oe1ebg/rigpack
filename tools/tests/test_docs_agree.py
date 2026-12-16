@@ -65,14 +65,14 @@ def test_status_lives_in_the_spec_verdict_only():
 VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, P21, P22, P23, P24, P25, P26, P27, P28, P29, P30, P31, P32, P33, P34, P35, P36 and P37 covered; '
                  'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
                  'the ADR 0032 rows are covered by the 1.0 oracle check, and the 24 capability rows of ADR 0033 '
-                 '(F30-F38, P38-P52) covered, so no capability row stays planned; '
+                 '(F30-F38, P38-P52) covered; the capability rows F39-F50 (from the functional survey of the UI workstream) are planned for 1.0; '
                  'capability rows P53, P54, P55 and P56 (the Bluetooth transport, ADR 0037) covered; '
                  'ADR 0035 (in-use records in byte accounting) accepted; '
                  'ADR 0036 (the JS packages as git dependencies of a product) accepted; '
                  'ADR 0037 (the Bluetooth transport) accepted')
 NEXT_CLAIM = ('next: the milestone check after ADR 0033, the schema review before 1.0, the 1.0 schema freeze, '
               'the switchovers in jayt (owner), and 1.0')
-PLANNED_COUNT = 0
+PLANNED_COUNT = 12
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -168,8 +168,8 @@ def test_capability_shape_check_catches_damage():
     p51 = next(i for i, line in enumerate(lines) if line.startswith('| P51 |'))
     p52 = next(i for i, line in enumerate(lines) if line.startswith('| P52 |'))
 
-    # no row stays planned: a row that is made planned again, a dropped row and a planned row of a late milestone are all
-    # found (the damage checks need no planned row of the real table)
+    # a row that is made planned again, a dropped row and a planned row of a late milestone are all found (the count of
+    # planned rows is pinned, so one more planned row is a finding)
     def covered_to_planned(copy):
         copy[p52] = copy[p52].replace('| covered |', '| planned |')
 
@@ -721,7 +721,7 @@ def test_every_planned_row_is_in_the_adr_0033_rows_table_once():
         assert len([line for line in table if line.startswith('| %s |' % ident)]) == 1, ident
     caps = read('docs/CAPABILITIES.md').splitlines()
     planned = [line.split(' | ')[0][2:] for line in caps if line.endswith('| planned |')]
-    assert planned == [i for i in NEW_ROWS if i not in COVERED_ROWS]
+    assert planned == ['F%d' % n for n in range(39, 51)] + [i for i in NEW_ROWS if i not in COVERED_ROWS]
     approvals = {line.split(' | ')[0][2:] for line in table if ' | yes: approval (' in line}
     assert approvals == {'P38', 'P39', 'P43', 'P44', 'P45'}
     safety = [line.split(' | ')[0][2:] for line in caps if line.startswith('| P') and '(safety)' in line.split(' | ')[1]]
@@ -976,3 +976,17 @@ def test_the_ui_write_panel_is_described_the_same_in_every_text():
     assert 'read only, with an e2e test' not in read('AGENTS.md')
     notes = [line for line in read('SPEC.notes.md').splitlines() if line.startswith('2026-12-15 UI workstream step 5 ')]
     assert len(notes) == 1
+
+
+def test_editor_needs_table_is_well_formed():
+    caps = read('docs/CAPABILITIES.md')
+    assert caps.count('\n## ') and caps.rstrip().split('\n## ')[-1].startswith('Editor needs')
+    rows = table_rows(caps, 'Editor needs')
+    assert [r[0] for r in rows] == ['N%d' % n for n in range(1, 19)]
+    matrix = {r[0] for s in ('Files and documents', 'Radio protocols') for r in table_rows(caps, s)}
+    for row in rows:
+        assert len(row) == 5, row[0]
+        assert row[2] in ('one', 'both', 'open'), row[0]
+        assert row[3] in ('none', 'open') or all(i in matrix for i in row[3].split(', ')), row[0]
+        assert row[4] == 'not assigned' or all(s in ('#350', '#351', '#352') for s in row[4].split(', ')), row[0]
+    assert '- N3:' in caps and '- F49:' in caps and '- F50:' in caps
