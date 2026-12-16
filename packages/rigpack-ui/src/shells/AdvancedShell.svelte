@@ -160,6 +160,7 @@ import type { WriteState } from '../logic/write.js';
     <button type="button" onclick={() => session.undo()} disabled={!st.canUndo}>Undo</button>
     <button type="button" onclick={() => session.redo()} disabled={!st.canRedo}>Redo</button>
     <button type="button" onclick={() => session.saveEdited(platform)} disabled={!st.source}>Save edited file</button>
+    {#if st.forceSave}<button type="button" onclick={() => session.saveWithErrors(platform)}>Save with errors</button>{/if}
     <button type="button" onclick={() => session.saveDocument(platform, 'json')} disabled={!st.source}>Save as JSON</button>
     <label class="find">
       <span>Find</span>

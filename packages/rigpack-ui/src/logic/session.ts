@@ -68,6 +68,8 @@ export interface SessionState {
   built: BuiltFile | null;
   /** The side effects of the last applied edit, one text each (target, action, cause); empty when it had none. */
   effects: string[];
+  /** The last save of the current document was refused by the core because of error findings: the shell may offer "Save with errors". */
+  forceSave: boolean;
 }
 
 const EMPTY: SessionState = {
@@ -87,6 +89,7 @@ const EMPTY: SessionState = {
   diffLabel: '',
   built: null,
   effects: [],
+  forceSave: false,
 };
 
 const encoder = new TextEncoder();
@@ -159,7 +162,9 @@ export class Session implements Readable<SessionState> {
   }
 
   private patch(p: Partial<SessionState>): void {
-    this.store.set({ ...this.store.get(), ...p });
+    // a new document or file withdraws the offer of a forced save
+    const reset = ('document' in p || 'source' in p) && !('forceSave' in p) ? { forceSave: false } : {};
+    this.store.set({ ...this.store.get(), ...reset, ...p });
   }
 
   private fail(error: string): false {
@@ -587,8 +592,21 @@ export class Session implements Readable<SessionState> {
   /** Build the edited file and hand it to the Platform to save. */
   async saveEdited(platform: Platform): Promise<boolean> {
     const built = this.build();
-    if (!built.ok) return false;
+    if (!built.ok) {
+      this.patch({ forceSave: true });
+      return false;
+    }
     return this.saveFileOf(platform, built.value);
+  }
+
+  /** The explicit second step after a refused save: build with the force option and hand exactly one file to the host. */
+  async saveWithErrors(platform: Platform): Promise<boolean> {
+    if (!this.state.forceSave) return this.fail('save the edited file first: the offer applies only after a refused save');
+    const built = this.build({ force: true });
+    if (!built.ok) return false;
+    const saved = await this.saveFileOf(platform, built.value);
+    this.patch({ forceSave: false });
+    return saved;
   }
 
   async saveBuilt(platform: Platform): Promise<boolean> {

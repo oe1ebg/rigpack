@@ -18,6 +18,7 @@ export default tseslint.config(
         HTMLElement: 'readonly',
         KeyboardEvent: 'readonly',
         ResizeObserver: 'readonly',
+        MutationObserver: 'readonly',
         queueMicrotask: 'readonly',
         CSS: 'readonly',
       },
