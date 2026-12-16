@@ -490,7 +490,7 @@ def test_the_conversion_dictionary_is_validated_against_its_schema(tree):
 def test_the_conversion_schema_is_versioned_and_a_change_needs_a_bump(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['conversion.schema.json']['version'] == '1.0.0'
-    assert versions['fields.schema.json']['version'] == '1.1.0'
+    assert versions['fields.schema.json']['version'] == '1.2.0'
     p = tree / 'spec' / 'schema' / 'conversion.schema.json'
     schema = load(p)
     schema['description'] += ' (changed)'
@@ -646,7 +646,7 @@ def test_padding_on_a_framing_of_another_kind_does_not_follow_the_schema(packet_
 def test_the_capture_import_schema_is_versioned_and_its_usb_fixtures_are_validated(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['capture_import.schema.json']['version'] == '1.0.0'
-    assert versions['cli_results.schema.json']['version'] == '1.1.0'
+    assert versions['cli_results.schema.json']['version'] == '1.2.0'
     assert problems_of(tree) == []
     p = tree / 'spec' / 'schema' / 'capture_import.schema.json'
     schema = load(p)
@@ -848,6 +848,70 @@ def test_the_dependency_rules_follow_the_fields_schema(tmp_path):
         doc = load(path)
         edit(doc)
         path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+        assert any('fields.json' in p and 'fields.schema.json' in p for p in problems_of(edited)), i
+
+
+def test_the_limits_and_target_rules_follow_the_fields_schema(tmp_path):
+    """Schema 1.2.0 (ADR 0046): a capacity, a minimum, a tag and a target condition pass in toypacket's dictionary; a
+    malformed one fails. This checks the shape only: the rules have no meaning for the data of toypacket."""
+    def make_tree(dest, change):
+        shutil.copytree(ROOT / 'spec' / 'schema', dest / 'spec' / 'schema')
+        shutil.copytree(ROOT / 'spec' / 'dictionary', dest / 'spec' / 'dictionary')
+        for pack in ('toyclone', 'toypacket'):
+            shutil.copytree(ROOT / 'packs' / pack, dest / 'packs' / pack, ignore=shutil.ignore_patterns('target', 'tests'))
+        shutil.copytree(ROOT / 'conformance', dest / 'conformance')
+        path = dest / 'packs' / 'toypacket' / 'spec' / 'fields.json'
+        doc = load(path)
+        doc['schema_version'] = '1.2.0'
+        tables = {t['key']: t for t in doc['tables']}
+        references = {r['key']: r for r in doc['references']}
+        members = next(f for f in doc['fields'] if f['key'] == 'tp.list.members')
+        tables['tp.lists']['capacity'] = 8
+        members['min_members'] = {'count': 1, 'below': 'fallback', 'fallback': {'target': 1}}
+        references['tp.list_priority']['tag'] = {'field': 'tp.list.id', 'value': 1}
+        references['tp.zone_first']['eligible'] = [{'field': 'tp.channel.mode', 'op': 'ne', 'value': 'AM'}]
+        change(tables, references, members)
+        path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+        return dest
+
+    def per_model(tables, references, members):
+        tables['tp.lists']['capacity'] = [
+            {'models': ['TP1A'], 'capacity': 8}, {'models': ['TP1B', 'TP1C'], 'capacity': 16}]
+
+    assert problems_of(make_tree(tmp_path / 'ok', lambda tables, references, members: None)) == []
+    assert problems_of(make_tree(tmp_path / 'ok_per_model', per_model)) == []
+
+    def no_capacity(tables, references, members):
+        tables['tp.lists']['capacity'] = 0
+
+    def empty_capacity_list(tables, references, members):
+        tables['tp.lists']['capacity'] = []
+
+    def no_models(tables, references, members):
+        per_model(tables, references, members)
+        del tables['tp.lists']['capacity'][0]['models']
+
+    def no_capacity_of_a_model(tables, references, members):
+        per_model(tables, references, members)
+        tables['tp.lists']['capacity'][1]['capacity'] = 0
+
+    def unknown_key(tables, references, members):
+        per_model(tables, references, members)
+        tables['tp.lists']['capacity'][0]['layouts'] = ['a']
+
+    def two_with_fallback(tables, references, members):
+        members['min_members']['count'] = 2
+
+    def no_tag_value(tables, references, members):
+        del references['tp.list_priority']['tag']['value']
+
+    def unknown_comparison(tables, references, members):
+        references['tp.zone_first']['eligible'][0]['op'] = 'gt'
+
+    malformed = (no_capacity, empty_capacity_list, no_models, no_capacity_of_a_model, unknown_key, two_with_fallback,
+                 no_tag_value, unknown_comparison)
+    for i, change in enumerate(malformed):
+        edited = make_tree(tmp_path / ('t%d' % i), change)
         assert any('fields.json' in p and 'fields.schema.json' in p for p in problems_of(edited)), i
 
 

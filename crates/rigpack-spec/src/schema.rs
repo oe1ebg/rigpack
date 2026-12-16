@@ -296,15 +296,15 @@ mod tests {
         for (name, _) in SCHEMAS {
             // owner-approved changes after the freeze: the transcript editorial patch 1.0.1 (issue 328), the additive
             // minor 1.1.0 of the two result schemas (ADR 0044 S2, issue 377) and the minors for the edit API additions
-            // and the presentation data (ADR 0043 decisions 3 and 5, issue 385)
+            // and the presentation data (ADR 0043 decisions 3 and 5, issue 385), and the minor 1.2.0 for the list limits and
+            // reference targets (ADR 0046)
             let kit = match *name {
                 "transcript.schema.json" => "1.0.1",
-                "machine_results.schema.json"
+                "machine_results.schema.json" | "api_edit_case.schema.json" => "1.1.0",
+                "mcp_results.schema.json"
                 | "fields.schema.json"
                 | "binding_api.schema.json"
-                | "api_edit_case.schema.json"
-                | "cli_results.schema.json" => "1.1.0",
-                "mcp_results.schema.json" => "1.2.0",
+                | "cli_results.schema.json" => "1.2.0",
                 _ => "1.0.0",
             };
             assert_eq!(schema_version(name).unwrap(), kit, "{name}");
@@ -829,6 +829,249 @@ mod tests {
         ] {
             check(k, good).unwrap();
             assert!(check(k, bad.clone()).is_err(), "{k}: {bad}");
+        }
+    }
+
+    #[test]
+    fn a_table_a_member_list_and_a_reference_may_carry_limits_and_target_rules() {
+        let marked = |mut v: Value, k: &str, x: &Value| {
+            v["evidence"] = json!("E");
+            v["source"] = json!(["capture"]);
+            if !k.is_empty() {
+                v[k] = x.clone();
+            }
+            v
+        };
+        let check = |def: &str, k: &str, x: &Value| {
+            let base = match def {
+                "table" => {
+                    json!({"key": "t", "path": "l", "record": "r", "identity": "id", "id_field": "r.id"})
+                }
+                "field" => {
+                    json!({"key": "r.members", "record": "r", "offset": 0, "size": 6, "type": "u8",
+                    "kind": "decoded", "count": 6, "count_from": "r.n"})
+                }
+                _ => {
+                    json!({"key": "m", "field": "m.target", "path": "l.*.members.*.target", "table": "t",
+                    "on_delete": "drop"})
+                }
+            };
+            validate_def("fields.schema.json", def, &marked(base, k, x), def)
+        };
+        for def in ["table", "field", "reference"] {
+            check(def, "", &Value::Null).unwrap();
+        }
+        let eq = json!({"field": "c.mode", "op": "eq", "value": "FM"});
+        for (def, k, good) in [
+            ("table", "capacity", json!(1)),
+            (
+                "table",
+                "capacity",
+                json!([{"models": ["A"], "capacity": 64}]),
+            ),
+            (
+                "table",
+                "capacity",
+                json!([{"models": ["A", "C"], "capacity": 64}, {"models": ["B"], "capacity": 128}]),
+            ),
+            (
+                "field",
+                "min_members",
+                json!({"count": 2, "below": "refuse"}),
+            ),
+            (
+                "field",
+                "min_members",
+                json!({"count": 1, "below": "fallback", "fallback": {"target": 1}}),
+            ),
+            (
+                "field",
+                "min_members",
+                json!({"count": 1, "below": "fallback", "fallback": {"target": 0, "tag": 2}}),
+            ),
+            ("reference", "tag", json!({"field": "m.kind", "value": 0})),
+            ("reference", "eligible", json!([eq.clone()])),
+            (
+                "reference",
+                "eligible",
+                json!([eq.clone(), {"field": "c.power", "op": "not_in", "values": [0, 1]}]),
+            ),
+        ] {
+            check(def, k, &good).unwrap();
+        }
+        for (def, k, bad) in [
+            ("table", "capacity", json!(0)),
+            ("table", "capacity", json!("8")),
+            ("table", "capacity", json!([])),
+            ("table", "capacity", json!([64])),
+            (
+                "table",
+                "capacity",
+                json!({"models": ["A"], "capacity": 64}),
+            ),
+            ("table", "capacity", json!([{"capacity": 64}])),
+            ("table", "capacity", json!([{"models": ["A"]}])),
+            ("table", "capacity", json!([{"models": [], "capacity": 64}])),
+            (
+                "table",
+                "capacity",
+                json!([{"models": [""], "capacity": 64}]),
+            ),
+            (
+                "table",
+                "capacity",
+                json!([{"models": ["A", "A"], "capacity": 64}]),
+            ),
+            (
+                "table",
+                "capacity",
+                json!([{"models": ["A"], "capacity": 0}]),
+            ),
+            (
+                "table",
+                "capacity",
+                json!([{"models": ["A"], "capacity": 64, "layouts": ["l"]}]),
+            ),
+            ("field", "min_members", json!(1)),
+            ("field", "min_members", json!({"count": 1})),
+            (
+                "field",
+                "min_members",
+                json!({"count": 0, "below": "refuse"}),
+            ),
+            ("field", "min_members", json!({"count": 1, "below": "drop"})),
+            (
+                "field",
+                "min_members",
+                json!({"count": 1, "below": "fallback"}),
+            ),
+            (
+                "field",
+                "min_members",
+                json!({"count": 2, "below": "fallback", "fallback": {"target": 1}}),
+            ),
+            (
+                "field",
+                "min_members",
+                json!({"count": 1, "below": "refuse", "fallback": {"target": 1}}),
+            ),
+            (
+                "field",
+                "min_members",
+                json!({"count": 1, "below": "fallback", "fallback": {"tag": 1}}),
+            ),
+            ("reference", "tag", json!({"field": "m.kind"})),
+            ("reference", "tag", json!({"field": "m.kind", "value": "a"})),
+            ("reference", "eligible", json!([])),
+            ("reference", "eligible", eq),
+            (
+                "reference",
+                "eligible",
+                json!([{"field": "c.mode", "op": "gt", "value": 1}]),
+            ),
+            (
+                "reference",
+                "eligible",
+                json!([{"field": "c.mode", "op": "eq", "values": [1]}]),
+            ),
+            (
+                "reference",
+                "eligible",
+                json!([{"field": "c.mode", "op": "in", "value": 1, "values": [1]}]),
+            ),
+        ] {
+            assert!(check(def, k, &bad).is_err(), "{def} {k}: {bad}");
+        }
+        // the minimum needs the count of the field
+        let scalar = json!({"key": "r.f", "record": "r", "offset": 0, "size": 1, "type": "u8", "kind": "decoded"});
+        let minimum = json!({"count": 1, "below": "refuse"});
+        let no_count = marked(scalar, "min_members", &minimum);
+        assert!(validate_def("fields.schema.json", "field", &no_count, "field").is_err());
+    }
+
+    #[test]
+    fn the_list_results_take_limits_and_the_targets_of_a_reference() {
+        let lists = |limits: &Value| {
+            let v = json!({"pack": "p", "lists": [{"list": "l", "path": "p", "address": "id", "fixed_size": null,
+                "create": true, "delete": true, "limits": limits}]});
+            validate_def("cli_results.schema.json", "channel_lists", &v, "cli")?;
+            validate_def("mcp_results.schema.json", "doc_channel_lists", &v, "mcp")
+        };
+        for good in [
+            json!({"capacity": 8}),
+            json!({"minimum": 1}),
+            json!({"capacity": 8, "minimum": 1}),
+        ] {
+            lists(&good).unwrap();
+        }
+        for bad in [
+            json!({}),
+            json!({"capacity": 0}),
+            json!({"capacity": 8, "used": 1}),
+        ] {
+            assert!(lists(&bad).is_err(), "{bad}");
+        }
+        let reference = |v: &Value| {
+            validate_def(
+                "cli_results.schema.json",
+                "column_reference",
+                v,
+                "reference",
+            )
+        };
+        reference(&json!({"list": "l", "base": 1, "none": [0]})).unwrap();
+        reference(&json!({"list": "l", "base": 1, "none": [], "keep": [255],
+            "tag": {"key": "is_group", "value": true}}))
+        .unwrap();
+        let full = json!({"list": "l", "base": 0, "none": [], "target_key": "target",
+            "tag": {"key": "kind", "value": "group"}, "name_key": "name",
+            "eligible": [{"field": "mode", "op": "eq", "value": "FM", "values": null}]});
+        reference(&full).unwrap();
+        for (k, bad) in [
+            ("list", Value::Null),
+            ("base", json!(2)),
+            ("tag", json!({"key": "kind"})),
+            ("tag", json!({"key": "kind", "value": null})),
+            ("keep", json!([])),
+            ("eligible", json!([])),
+            (
+                "eligible",
+                json!([{"field": "mode", "op": "eq", "value": "FM"}]),
+            ),
+            ("surplus", json!(1)),
+        ] {
+            let mut v = full.clone();
+            v[k] = bad;
+            assert!(reference(&v).is_err(), "{k}");
+        }
+        // the limits of the opened file, and the two keys of a column and of a setting
+        let get = |limits: &Value, column: &Value| {
+            let v = json!({"pack": "p", "list": "l", "count": 0, "columns": [column], "entries": [], "locked": [],
+                "limits": limits});
+            validate_def("cli_results.schema.json", "channels_get", &v, "cli")?;
+            validate_def("mcp_results.schema.json", "doc_channels_get", &v, "mcp")
+        };
+        let settings = |setting: &Value| {
+            let v = json!({"pack": "p", "setting": null, "settings": [setting]});
+            validate_def("cli_results.schema.json", "settings_get", &v, "cli")?;
+            validate_def("mcp_results.schema.json", "doc_settings_get", &v, "mcp")
+        };
+        let file = json!({"capacity": 128, "minimum": 1});
+        get(&file, &json!({"key": "name"})).unwrap();
+        assert!(get(&json!({"capacity": 0}), &json!({"key": "name"})).is_err());
+        let members = json!({"key": "members", "references": [full], "limits": {"capacity": 6}});
+        get(&file, &members).unwrap();
+        settings(&members).unwrap();
+        for (k, bad) in [
+            ("references", json!(5)),
+            ("references", json!([])),
+            ("references", json!([{"list": "l"}])),
+            ("limits", json!({})),
+        ] {
+            let mut v = members.clone();
+            v[k] = bad;
+            assert!(get(&file, &v).is_err(), "{k}");
+            assert!(settings(&v).is_err(), "{k}");
         }
     }
 

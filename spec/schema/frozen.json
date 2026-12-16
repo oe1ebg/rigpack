@@ -18,8 +18,8 @@
       "sha256": "98f570a782cd269cb408875b8b4ead0c1fa898a5dcf9f6c28e8749ca7857bd0f"
     },
     "binding_api.schema.json": {
-      "version": "1.1.0",
-      "sha256": "ea27d630897d1f9de714b176aa1c46493b3625cdd81b73f7a0c8ceb348a3ab69"
+      "version": "1.2.0",
+      "sha256": "8996d5c155e0dcfa4be14c9c83c1e123f8e912c89bc1cf87249a8358510ea329"
     },
     "build_result.schema.json": {
       "version": "1.0.0",
@@ -38,8 +38,8 @@
       "sha256": "7567bd98d9a939a3acfcde20cbd90e16bd35ec2bbf26b003bc01e988d8c9aa39"
     },
     "cli_results.schema.json": {
-      "version": "1.1.0",
-      "sha256": "3498969d3ba9de9d21f1be47d541317026d285cd2dc93e99e7aea2789d5d4a59"
+      "version": "1.2.0",
+      "sha256": "c046ed8fefbde36cc124894b3aff542fd9c4ee2e20bc2afeeae42246b1292227"
     },
     "common.schema.json": {
       "version": "1.0.0",
@@ -82,8 +82,8 @@
       "sha256": "ee2a05d520ae76a4f2c3684085d8de01c5ee08e80b7388011e4cc39a46cab661"
     },
     "fields.schema.json": {
-      "version": "1.1.0",
-      "sha256": "516f1c1222e3d274fe780776048af73eed4afa02b963766e42ccbe12e72574fc"
+      "version": "1.2.0",
+      "sha256": "accb429cd6850588045f99fde6d6b0e12a1b4867c51e61c8623a426af7200ec3"
     },
     "findings.schema.json": {
       "version": "1.0.0",
@@ -194,6 +194,24 @@
       "date": "2026-12-15",
       "schema": "mcp_results.schema.json",
       "change": "1.2.0 additive: the results of the tools doc_channels_add, doc_channels_duplicate, doc_channels_move and doc_channels_set_many (ADR 0043 decision 5, issue 385)"
+    },
+    {
+      "owner": "owner",
+      "date": "2026-12-16",
+      "schema": "fields.schema.json",
+      "change": "1.2.0 additive: capacity of a table (one integer, or a list of models and capacity), min_members of a field, tag and eligible of a reference (ADR 0046)"
+    },
+    {
+      "owner": "owner",
+      "date": "2026-12-16",
+      "schema": "cli_results.schema.json",
+      "change": "1.2.0 additive: the limits of a list (one resolved capacity, also where the dictionary declares it per model), and the references and limits of a column and a setting (ADR 0046)"
+    },
+    {
+      "owner": "owner",
+      "date": "2026-12-16",
+      "schema": "binding_api.schema.json",
+      "change": "1.2.0: the minor version of the binding API with the result keys limits and references; description only (ADR 0046)"
     }
   ]
 }

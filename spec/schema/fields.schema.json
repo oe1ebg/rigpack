@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/fields.schema.json",
   "title": "spec/fields.json: formats, regions, records and fields",
-  "x-schema-version": "1.1.0",
+  "x-schema-version": "1.2.0",
   "description": "Where every byte of every format lives and what it means. A format is a gap-free tiling of regions per layout; a region of kind 'structure' or 'decoded' is described by a record; a record is a gap-free tiling of fields down to the bit. A pack may register extra field types in code; the kit's spec check fails on a type that nobody registers.",
   "type": "object",
   "additionalProperties": false,
@@ -1010,6 +1010,14 @@
         "order": {
           "type": "integer",
           "description": "Schema 1.1.0. Presentation only: the display order, lower first. The get results keep the dictionary order."
+        },
+        "min_members": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/min_members"
+            }
+          ],
+          "description": "Schema 1.2.0 (ADR 0046). Counted fields that are a member list: the fewest members an edit may leave, and what happens below it. The most members are the field's `count`."
         }
       },
       "oneOf": [
@@ -1033,7 +1041,12 @@
             }
           }
         }
-      ]
+      ],
+      "dependentRequired": {
+        "min_members": [
+          "count"
+        ]
+      }
     },
     "detect": {
       "allOf": [
@@ -1171,6 +1184,22 @@
         "min_live": {
           "type": "integer",
           "minimum": 1
+        },
+        "capacity": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/model_capacity"
+              }
+            }
+          ],
+          "description": "Schema 1.2.0 (ADR 0046). Position and id tables: the most entries the list can hold, as one number for every file or as a list with a number per model. Absent, or a file whose model no entry of the list names: not declared, and not enforced unless the region or field that stores the list has a `count`, which is then the capacity. A slot table has no capacity property: its number of slots is the capacity."
         }
       }
     },
@@ -1252,6 +1281,22 @@
             "stay"
           ],
           "default": "follow"
+        },
+        "tag": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/reference_tag"
+            }
+          ],
+          "description": "Schema 1.2.0 (ADR 0046). The reference applies only where the tag field beside the value holds this tag; each target table has its own reference on the same field and path. Absent: the reference always applies."
+        },
+        "eligible": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/target_condition"
+          },
+          "description": "Schema 1.2.0 (ADR 0046). An edit may name only an entry of `table` whose fields meet every condition of this list. `none` and `keep` values are not entries. Absent: every entry is eligible."
         }
       }
     },
@@ -1624,6 +1669,192 @@
           "description": "A comparison on the new value of the governed field; absent: on every change."
         }
       }
+    },
+    "model_capacity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "models",
+        "capacity"
+      ],
+      "description": "Schema 1.2.0 (ADR 0046). The capacity of a list in the files of some models.",
+      "properties": {
+        "models": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Model codes of version.json. A model is in one entry of the list only."
+        },
+        "capacity": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most entries the list can hold in a file of these models."
+        }
+      }
+    },
+    "reference_tag": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "value"
+      ],
+      "description": "Schema 1.2.0 (ADR 0046). A tag value that chooses the target table of a reference.",
+      "properties": {
+        "field": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Key of an integer, bits or flag field of the same record as the reference's field, without a `count`. The tag applies to the whole value of the reference's field: one target in a member record, or every element of a list."
+        },
+        "value": {
+          "type": "integer",
+          "description": "The stored integer of the tag field (a flag: 0 or 1), as in `union` and `value_select`. A stored tag that no reference names is kept, and its value is never renumbered."
+        }
+      }
+    },
+    "target_condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "field",
+        "op"
+      ],
+      "description": "Schema 1.2.0 (ADR 0046). A comparison on a field of the target entry, with the operators and value forms of a dependency condition.",
+      "properties": {
+        "field": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "A field of the record of the target table."
+        },
+        "op": {
+          "enum": [
+            "eq",
+            "ne",
+            "in",
+            "not_in"
+          ],
+          "description": "Comparison: eq and ne take value, in and not_in take values."
+        },
+        "value": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "value"
+          ],
+          "properties": {
+            "op": {
+              "enum": [
+                "eq",
+                "ne"
+              ]
+            },
+            "values": {
+              "enum": []
+            }
+          }
+        },
+        {
+          "required": [
+            "values"
+          ],
+          "properties": {
+            "op": {
+              "enum": [
+                "in",
+                "not_in"
+              ]
+            },
+            "value": {
+              "enum": []
+            }
+          }
+        }
+      ]
+    },
+    "min_members": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "below"
+      ],
+      "description": "Schema 1.2.0 (ADR 0046). The minimum of a member list. A member is an element that a reference applies to (see `tag`) and that does not hold a `none` value of that reference. An element with a `keep` value is a member.",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The fewest members. Not above the `count` of the field."
+        },
+        "below": {
+          "enum": [
+            "refuse",
+            "fallback"
+          ],
+          "description": "An edit that would leave fewer members, also by deleting a target: refuse = the edit is refused; fallback = the fallback member is set. fallback needs count 1, because the one fallback member could otherwise be in the list twice."
+        },
+        "fallback": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "target"
+          ],
+          "properties": {
+            "target": {
+              "type": "integer",
+              "description": "The stored reference value of the fallback member, renumbered like any reference. Unlike on_delete fallback, no neighbour takes its place: when the fallback entry is the deleted one, the edit is refused."
+            },
+            "tag": {
+              "type": "integer",
+              "description": "The stored tag of the fallback member, when the references of the list have a `tag`."
+            }
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "below": {
+              "const": "refuse"
+            },
+            "fallback": {
+              "enum": []
+            }
+          }
+        },
+        {
+          "required": [
+            "fallback"
+          ],
+          "properties": {
+            "count": {
+              "const": 1
+            },
+            "below": {
+              "const": "fallback"
+            }
+          }
+        }
+      ]
     }
   }
 }

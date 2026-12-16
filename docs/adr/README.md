@@ -49,3 +49,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0042](0042-oracle-use-through-the-factory.md) | Oracle use through the factory | accepted | 2026-12-13 |
 | [0043](0043-two-ui-shells-and-the-kit-product-split.md) | Two UI shells, kit and product ownership, presentation data and the R15 delta | accepted, the sentence "no write control" of decision 6 superseded in part by 0044 | 2026-12-13 |
 | [0044](0044-ui-write-workflow.md) | Safety decision for a radio write started from the UI | accepted | 2026-12-14 |
+| [0046](0046-list-limits-and-reference-targets.md) | List limits, tagged references and eligible targets | accepted | 2026-12-16 |
