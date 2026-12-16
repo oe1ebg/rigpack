@@ -69,7 +69,7 @@ The advanced shell has a **channel editor**: the entry grid is the SVAR grid, an
 confirmation use SVAR core components. The package has two runtime dependencies, `@svar-ui/svelte-grid` 2.7.7 and
 `@svar-ui/svelte-core` 2.6.3, both MIT and pinned exactly; the licences of their transitive packages are listed in
 `docs/UI-EDITOR.md`. The kit's own state decides which entries are visible and in which order (search, sort, filter), so the
-grid never holds a second copy of the document. One style sheet, `src/design/svar.css`, maps the SVAR variables to the design
+grid never holds a second copy of the document. One style sheet, `src/shells/svar.css`, maps the SVAR variables to the design
 tokens, so a product still themes the kit through the `--rp-` tokens only. The theme component runs with its fonts turned
 off: nothing loads from the network. The editor offers add, duplicate, move, bulk set and delete with a confirmation, each as
 one undo step, and a finding that names a field links to it. The gaps of the components and the accessibility results are in

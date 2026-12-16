@@ -28,7 +28,7 @@ import type { WriteState } from '../logic/write.js';
   import StatusLine from './StatusLine.svelte';
   import '../app.css';
   import '../design/tokens.css';
-  import '../design/svar.css';
+  import './svar.css';
 
   interface Props {
     api: RigpackApi;
@@ -283,6 +283,12 @@ import type { WriteState } from '../logic/write.js';
   .rp-shell :global(select) {
     font-family: inherit;
     border-radius: var(--rp-radius);
+  }
+  /* the plain controls follow the density, as the SVAR controls do through --wx-input-height: the compact density is smaller */
+  .rp-shell :global(:is(button, select, input:not([type='checkbox'], [type='radio'])):not(.wx-willow-theme *)) {
+    box-sizing: border-box;
+    min-height: var(--rp-control-height);
+    padding-block: 0;
   }
   .top {
     display: flex;
