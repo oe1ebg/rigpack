@@ -5,7 +5,7 @@
   import { Button, Modal } from '@svar-ui/svelte-core';
   import { untrack } from 'svelte';
   import type { ChannelList } from 'rigpack-js';
-  import { shownText, slotOf } from '../logic/channels.js';
+  import { parseCell, shownRange, shownText, slotOf } from '../logic/channels.js';
   import type { Column } from '../logic/channels.js';
   import { headerText } from '../logic/display.js';
   import type { Rec } from '../logic/doc.js';
@@ -157,7 +157,77 @@
     const where = at();
     if (where === 'bad') return void (notice = 'The place must be a whole number.');
     const slot = session.addChannel(list.list, {}, where);
-    if (slot !== null) reveal(slot);
+    if (slot !== null) return reveal(slot);
+    // the core needs values: it answers with a request error; the shell never reads the wording
+    if (session.lastAddKind === 'request') {
+      draft = {};
+      formPlace = place;
+      formReason = session.state.error ?? '';
+      session.clearError();
+      form = true;
+    }
+  }
+
+  // --- the new-entry form ---------------------------------------------------------------------------------------------
+  let form = $state(false);
+  let draft: Record<string, string> = $state({});
+  let formPlace = $state('');
+  let formReason = $state('');
+  const formColumns = $derived(columns.filter((c) => c.editable && !c.readOnly && c.kind !== 'redacted' && c.kind !== 'complex'));
+
+  function submitForm(): void {
+    const values: Record<string, string | number | boolean> = {};
+    for (const c of formColumns) {
+      const text = (draft[c.key] ?? '').trim();
+      if (text === '') continue;
+      const got = c.kind === 'boolean' ? ({ ok: true, value: text === 'yes' } as const) : parseCell(c, c.kind === 'text' ? draft[c.key] ?? '' : text, null, true);
+      if (!got.ok) return void (formReason = `${headerText(c.key, c)}: ${got.error}`);
+      values[c.key] = got.value;
+    }
+    const t = formPlace.trim();
+    const n = Number(t);
+    if (t !== '' && !(Number.isInteger(n) && n >= 0)) return void (formReason = 'The place must be a whole number.');
+    const slot = session.addChannel(list.list, values, t === '' ? undefined : n);
+    if (slot === null) {
+      // the form stays open with the typed values and shows the reason
+      formReason = session.state.error ?? 'The core refused the entry.';
+      session.clearError();
+      return;
+    }
+    form = false;
+    reveal(slot);
+    focusToolbar();
+  }
+
+  function cancelForm(): void {
+    form = false;
+    focusToolbar();
+  }
+
+  // a dialog of the kit: named for assistive technology, the focus starts on the first control and Tab stays inside
+  function dialogFocus(node: HTMLElement, titleId: string): { destroy: () => void } {
+    const root = node.closest<HTMLElement>('.wx-modal');
+    root?.setAttribute('role', 'dialog');
+    root?.setAttribute('aria-modal', 'true');
+    root?.setAttribute('aria-labelledby', titleId);
+    node.querySelector<HTMLElement>('input, select, button')?.focus();
+    const trap = (ev: KeyboardEvent): void => {
+      if (ev.key !== 'Tab' || !root) return;
+      const stops = [...root.querySelectorAll<HTMLElement>('input:not([disabled]), select:not([disabled]), button:not([disabled])')];
+      const first = stops[0];
+      const last = stops[stops.length - 1];
+      if (!first || !last) return;
+      const inside = root.contains(document.activeElement);
+      if (ev.shiftKey && (document.activeElement === first || !inside)) {
+        ev.preventDefault();
+        last.focus();
+      } else if (!ev.shiftKey && (document.activeElement === last || !inside)) {
+        ev.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', trap);
+    return { destroy: () => document.removeEventListener('keydown', trap) };
   }
 
   function duplicate(): void {
@@ -285,6 +355,32 @@
     <button type="button" onclick={() => store.clearView()} disabled={view.rows.length === entries.length && !ui.sort && ui.find === '' && Object.values(ui.filters).every((t) => t === '')}
       >Clear search, filter and sort</button
     >
+    <label>
+      <span>Sort by</span>
+      <select
+        value={ui.sort?.key ?? ''}
+        onchange={(ev) => {
+          const key = ev.currentTarget.value;
+          store.setSort(key === '' ? null : { key, direction: ui.sort?.direction ?? 'asc' });
+        }}
+      >
+        <option value="">Stored order</option>
+        {#each columns as c (c.key)}<option value={c.key}>{headerText(c.key, c)}</option>{/each}
+      </select>
+    </label>
+    <label>
+      <span>Sort direction</span>
+      <select
+        value={ui.sort?.direction ?? 'asc'}
+        disabled={!ui.sort}
+        onchange={(ev) => {
+          if (ui.sort) store.setSort({ key: ui.sort.key, direction: ev.currentTarget.value === 'desc' ? 'desc' : 'asc' });
+        }}
+      >
+        <option value="asc">Ascending</option>
+        <option value="desc">Descending</option>
+      </select>
+    </label>
     <span class="muted" data-testid="sort-state">{sortLabel}</span>
   </div>
 
@@ -297,6 +393,51 @@
     <div class="gridbox" role="region" aria-label={`Grid of ${list.list}`} use:oneTabStop>
       <Grid {data} columns={gridColumns} selectedRows={selection.map(rowId)} multiselect select {sortMarks} init={hookGrid} sizes={{ rowHeight: rowPx, headerHeight: rowPx }} />
     </div>
+  {/if}
+
+  {#if form}
+    <Modal title="" buttons={false} oncancel={cancelForm}>
+      <div
+        class="dialog"
+        role="presentation"
+        use:dialogFocus={'rp-add-title'}
+        onkeydown={(ev) => {
+          if (ev.key === 'Enter' && (ev.target as HTMLElement).tagName === 'INPUT') {
+            ev.preventDefault();
+            submitForm();
+          }
+        }}
+      >
+        <h3 id="rp-add-title">New entry in {list.list}</h3>
+        {#if formReason}<p class="error-text" role="alert">{formReason}</p>{/if}
+        <div class="fields">
+          {#each formColumns as c (c.key)}
+            <label>
+              <span>{headerText(c.key, c)}{shownRange(c) ? ` (${shownRange(c)})` : ''}</span>
+              {#if c.kind === 'choice'}
+                <select bind:value={draft[c.key]}>
+                  <option value="">Default</option>
+                  {#each c.choices ?? [] as o (o)}<option value={o}>{o}</option>{/each}
+                </select>
+              {:else if c.kind === 'boolean'}
+                <select bind:value={draft[c.key]}>
+                  <option value="">Default</option>
+                  <option value="yes">yes</option>
+                  <option value="no">no</option>
+                </select>
+              {:else}
+                <input type="text" bind:value={draft[c.key]} />
+              {/if}
+            </label>
+          {/each}
+          <label><span>Place (optional)</span><input type="text" inputmode="numeric" bind:value={formPlace} /></label>
+        </div>
+        <div class="buttons">
+          <Button text="Cancel" onclick={cancelForm} />
+          <Button type="primary" text="Add entry" onclick={submitForm} />
+        </div>
+      </div>
+    </Modal>
   {/if}
 
   {#if confirm}
@@ -367,6 +508,19 @@
     margin: 0 0 var(--rp-space-2);
     padding-left: var(--rp-space-4);
     overflow-wrap: anywhere;
+  }
+  .fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: var(--rp-space-2);
+    margin-bottom: var(--rp-space-2);
+    max-height: 50vh;
+    overflow: auto;
+  }
+  .fields label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--rp-space-1);
   }
   .buttons {
     display: flex;

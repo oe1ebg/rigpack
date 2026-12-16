@@ -338,8 +338,12 @@ export class Session implements Readable<SessionState> {
     return this.fail(refusal(findings));
   }
 
+  /** The error kind of the last {@link addChannel} call that threw (`request` when the core needs values), else undefined. */
+  lastAddKind: string | undefined;
+
   /** Add an entry from `values` and the defaults, at the next free place or at `at`. Returns the slot of the new entry, or null on a refusal. */
   addChannel(list: string, values: Record<string, unknown> = {}, at?: number): number | null {
+    this.lastAddKind = undefined;
     const add = this.api.channelsAdd;
     if (!add) {
       this.fail('this host offers no add');
@@ -348,6 +352,7 @@ export class Session implements Readable<SessionState> {
     const secrets = this.secretColumns(list);
     const r = attempt(() => add(this.doc(), list, values, at === undefined ? this.template() : { ...this.template(), at }));
     if (!r.ok) {
+      this.lastAddKind = r.kind;
       this.fail(r.error);
       return null;
     }

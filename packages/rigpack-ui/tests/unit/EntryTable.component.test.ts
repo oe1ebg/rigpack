@@ -8,7 +8,7 @@ import EntryTable from '../../src/shells/EntryTable.svelte';
 import AdvancedShell from '../../src/shells/AdvancedShell.svelte';
 import { createUiState } from '../../src/state/ui.js';
 import { openSession } from './component-support.js';
-import { fakeApi, fakePlatform, file } from './support.js';
+import { EDITED, fakeApi, fakePlatform, file } from './support.js';
 
 afterEach(cleanup);
 
@@ -73,6 +73,47 @@ describe('the entry actions in the shell', () => {
     const { api } = await shell();
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     expect(api.calls['channelsAdd']).toHaveLength(1);
+  });
+
+  it('opens the new-entry form on a request error, sends only typed values and closes on success', async () => {
+    let n = 0;
+    await shell({
+      channelsAdd: (_doc, list, values) => {
+        n += 1;
+        if (Object.keys(values as object).length === 0) {
+          throw Object.assign(new Error('values are needed'), { name: 'RigpackError', kind: 'request' });
+        }
+        return { document: EDITED, list, slot: 2, changed: [], effects: [], applied: true, findings: [], data: new Uint8Array(18).fill(5) } as never;
+      },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    const form = await screen.findByRole('dialog');
+    expect(within(form).getByLabelText('Place (optional)')).toBeTruthy();
+    expect(within(form).getByRole('alert').textContent).toMatch(/values are needed/);
+    await fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(n).toBe(1);
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    const again = await screen.findByRole('dialog');
+    const first = within(again).getAllByRole('textbox')[0] as HTMLInputElement;
+    await fireEvent.input(first, { target: { value: 'x' } });
+    await fireEvent.click(within(again).getByRole('button', { name: 'Add entry' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(n).toBe(3);
+  });
+
+  it('has labelled sort controls that set and clear the sort', async () => {
+    await shell();
+    const by = screen.getByLabelText('Sort by') as HTMLSelectElement;
+    const dir = screen.getByLabelText('Sort direction') as HTMLSelectElement;
+    expect(by.value).toBe('');
+    expect(dir.disabled).toBe(true);
+    await fireEvent.change(by, { target: { value: by.options[1]!.value } });
+    expect(screen.getByTestId('sort-state').textContent).toMatch(/ascending/);
+    await fireEvent.change(screen.getByLabelText('Sort direction'), { target: { value: 'desc' } });
+    expect(screen.getByTestId('sort-state').textContent).toMatch(/descending/);
+    await fireEvent.change(by, { target: { value: '' } });
+    expect(screen.getByTestId('sort-state').textContent).toMatch(/Stored order/);
   });
 
   it('refuses a place that is not a whole number and calls nothing', async () => {
