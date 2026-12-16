@@ -23,7 +23,7 @@
   let { st, session, ui, list, result, columns, entries }: Props = $props();
 
   let refusal = $state('');
-  // a counter that makes an input show what the document holds again after a refused edit
+  // a counter that makes a checkbox show what the document holds again after a refused edit
   let reset = $state(0);
   let root: HTMLElement | undefined = $state();
 
@@ -61,16 +61,27 @@
     refusal = '';
   });
 
-  // a finding link asks for the focus on a field of the entry
+  // a finding link asks for the focus on a field of the entry; each request is used once
+  let used: UiState['focus'] = null;
   $effect(() => {
     const request = ui.focus;
-    void entry;
-    if (!request || !root) return;
+    if (!request || request === used || !root) return;
+    used = request;
     void tick().then(() => {
       const holder = root?.querySelector<HTMLElement>(`[data-field="${CSS.escape(request.field)}"]`);
       (holder?.querySelector<HTMLElement>('input, select') ?? holder)?.focus();
     });
   });
+
+  // after a commit the input or select shows the value of the document in its display format; the element stays, so it keeps
+  // the focus. The input event lets the SVAR input take over the value.
+  async function show(c: Column, text: () => string): Promise<void> {
+    await tick();
+    const el = root?.querySelector<HTMLInputElement | HTMLSelectElement>(`[id="${fieldId(c)}"]`);
+    if (!el || el.value === text()) return;
+    el.value = text();
+    if (el.tagName === 'INPUT') el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
 
   function failed(c: Column, message: string): void {
     refusal = `${c.key}: ${message}`;
@@ -85,6 +96,11 @@
   }
 
   function commit(c: Column, input: string | boolean): void {
+    apply(c, input);
+    if (c.kind !== 'boolean') void show(c, () => (entry ? inputText(entry, c) : ''));
+  }
+
+  function apply(c: Column, input: string | boolean): void {
     if (!list || !entry || slot === undefined) return;
     const parsed = parseCell(c, input, locks.get(c.key), true);
     if (!parsed.ok) return failed(c, parsed.error);
@@ -97,8 +113,14 @@
   }
 
   function commitMany(c: Column, input: string | boolean): void {
+    // the empty choice is "no change"; an emptied text field sets an empty text, an emptied number field is refused
+    if (c.kind === 'choice' && input === '') return;
+    applyMany(c, input);
+    if (c.kind !== 'boolean') void show(c, () => sharedText(c));
+  }
+
+  function applyMany(c: Column, input: string | boolean): void {
     if (!list) return;
-    if (typeof input === 'string' && input.trim() === '') return;
     const parsed = parseCell(c, input, null, true);
     if (!parsed.ok) return failed(c, parsed.error);
     const items = picked
@@ -114,10 +136,19 @@
   }
 </script>
 
+{#snippet sideEffects()}
+  {#if st.effects.length > 0}
+    <ul class="effects" role="status" aria-label="Side effects">
+      {#each st.effects as text, i (i)}<li>{text}</li>{/each}
+    </ul>
+  {/if}
+{/snippet}
+
 <aside class="inspector" aria-label="Inspector" bind:this={root}>
   <h2>Inspector</h2>
   {#if many && list}
     <h3>{ui.selection.length} entries selected</h3>
+    {@render sideEffects()}
     {#each bulkColumns as c (c.key)}
       <div class="field" data-field={c.key} tabindex="-1">
         {#if c.kind === 'boolean'}
@@ -127,8 +158,8 @@
         {:else if c.kind === 'choice'}
           <label>
             <span class="label">{labelOf(c.key, c)}</span>
-            {#key reset}
-              <select value={sharedText(c)} onchange={(ev) => commitMany(c, ev.currentTarget.value)}>
+            {#key `${list.list}:${ui.selection.join()}`}
+              <select id={fieldId(c)} value={sharedText(c)} onchange={(ev) => commitMany(c, ev.currentTarget.value)}>
                 <option value="">{differs(c) ? '(values differ)' : '(no change)'}</option>
                 {#each c.choices ?? [] as choice (choice)}<option value={choice}>{choice}</option>{/each}
               </select>
@@ -136,7 +167,7 @@
           </label>
         {:else}
           <label for={fieldId(c)}>{labelOf(c.key, c)}</label>
-          {#key reset}
+          {#key `${list.list}:${ui.selection.join()}`}
             <Text id={fieldId(c)} value={sharedText(c)} placeholder={differs(c) ? 'values differ' : ''} onchange={(ev) => !ev.input && commitMany(c, String(ev.value))} />
           {/key}
           <span class="hint">{shownRange(c)}</span>
@@ -147,11 +178,7 @@
     {#if refusal}<p class="error-text" role="alert">{refusal}</p>{/if}
   {:else if entry && list}
     <h3>{list.list}, entry {position}</h3>
-    {#if st.effects.length > 0}
-      <ul class="effects" role="status" aria-label="Side effects">
-        {#each st.effects as text (text)}<li>{text}</li>{/each}
-      </ul>
-    {/if}
+    {@render sideEffects()}
     {#each groups as g (g.group)}
       <fieldset class="group">
         <legend>{g.group}</legend>
@@ -167,8 +194,8 @@
             {:else if c.kind === 'choice'}
               <label>
                 <span class="label">{labelOf(c.key, c)}</span>
-                {#key `${position}:${reset}`}
-                  <select disabled={isLocked(c)} value={String(entry[c.key] ?? '')} onchange={(ev) => commit(c, ev.currentTarget.value)}>
+                {#key `${list.list}:${position}`}
+                  <select id={fieldId(c)} disabled={isLocked(c)} value={String(entry[c.key] ?? '')} onchange={(ev) => commit(c, ev.currentTarget.value)}>
                     <!-- a raw code without a name is still shown -->
                     {#if entry[c.key] !== undefined && !(c.choices ?? []).includes(String(entry[c.key]))}<option value={String(entry[c.key])}>{String(entry[c.key])} (no name)</option>{/if}
                     {#each c.choices ?? [] as choice (choice)}<option value={choice}>{choice}</option>{/each}
@@ -177,7 +204,7 @@
               </label>
             {:else}
               <label for={fieldId(c)} class="label">{headerText(c.key, c)}</label>
-              {#key `${position}:${reset}:${inputText(entry, c)}`}
+              {#key `${list.list}:${position}`}
                 <Text id={fieldId(c)} value={inputText(entry, c)} disabled={isLocked(c)} onchange={(ev) => !ev.input && commit(c, String(ev.value))} />
               {/key}
               <span class="hint">{shownRange(c)}</span>

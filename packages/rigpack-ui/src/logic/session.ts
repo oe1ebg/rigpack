@@ -68,6 +68,11 @@ export interface SessionState {
   built: BuiltFile | null;
   /** The side effects of the last applied edit, one text each (target, action, cause); empty when it had none. */
   effects: string[];
+  /**
+   * Set anew by each undo and redo. `structural`: the step added, duplicated, moved or deleted entries, so a selection made
+   * before it may name other entries now; else it only changed field values.
+   */
+  restored: { structural: boolean } | null;
   /** The last save of the current document was refused by the core because of error findings: the shell may offer "Save with errors". */
   forceSave: boolean;
 }
@@ -89,6 +94,7 @@ const EMPTY: SessionState = {
   diffLabel: '',
   built: null,
   effects: [],
+  restored: null,
   forceSave: false,
 };
 
@@ -144,8 +150,8 @@ export function loadSource(api: RigpackApi, name: string, bytes: Uint8Array): Ou
 
 export class Session implements Readable<SessionState> {
   private readonly store = writable<SessionState>(EMPTY);
-  private undoStack: RigpackDocument[] = [];
-  private redoStack: RigpackDocument[] = [];
+  private undoStack: Step[] = [];
+  private redoStack: Step[] = [];
   /** The file each edited document was built into by its edit: the template for the next edit and the build (the size may change). */
   private templates = new WeakMap<object, Uint8Array>();
   private regionCache: { bytes: Uint8Array; map: ByteMap } | null = null;
@@ -244,8 +250,9 @@ export class Session implements Readable<SessionState> {
     data?: Uint8Array,
     effects: readonly AppliedEffect[] = [],
     secrets: ReadonlySet<string> = new Set(),
+    structural = false,
   ): void {
-    const shown = effects.map((e) => effectText(e, secrets));
+    const shown = counted(effects.map((e) => effectText(e, secrets)));
     // the document the edit returns still names the input's image size: the document of the edited file is the one to go on with
     let next = edited;
     if (data) {
@@ -258,7 +265,7 @@ export class Session implements Readable<SessionState> {
       this.templates.set(next, data);
     }
     const previous = this.doc();
-    this.undoStack.push(previous);
+    this.undoStack.push({ document: previous, structural });
     this.redoStack = [];
     const report = attempt(() => this.api.check(documentBytes(next)));
     this.patch({
@@ -305,7 +312,7 @@ export class Session implements Readable<SessionState> {
       this.patch({ error: null });
       return true;
     }
-    this.commit(r.value.document, what, r.value.data, effectsOf(r.value), secrets);
+    this.commit(r.value.document, what, r.value.data, effectsOf(r.value), secrets, r.value.created);
     return true;
   }
 
@@ -314,7 +321,7 @@ export class Session implements Readable<SessionState> {
     if (!r.ok) return this.fail(r.error);
     if (!r.value.applied || !r.value.document) return this.fail(refusal(r.value.findings));
     if (r.value.removed === 0) return this.fail(`no entry in ${list} slot ${slots.join(', ')}`);
-    this.commit(r.value.document, `removed ${r.value.removed} from ${list}: slot ${r.value.slots.join(', ')}`, r.value.data);
+    this.commit(r.value.document, `removed ${r.value.removed} from ${list}: slot ${r.value.slots.join(', ')}`, r.value.data, [], new Set(), true);
     return true;
   }
 
@@ -360,7 +367,7 @@ export class Session implements Readable<SessionState> {
       this.refusedWith(r.value.findings);
       return null;
     }
-    this.commit(r.value.document, `added ${list} slot ${r.value.slot}`, r.value.data, effectsOf(r.value), secrets);
+    this.commit(r.value.document, `added ${list} slot ${r.value.slot}`, r.value.data, effectsOf(r.value), secrets, true);
     return r.value.slot;
   }
 
@@ -380,7 +387,7 @@ export class Session implements Readable<SessionState> {
       this.refusedWith(r.value.findings);
       return null;
     }
-    this.commit(r.value.document, `duplicated ${list} slot ${slot} to slot ${r.value.slot}`, r.value.data);
+    this.commit(r.value.document, `duplicated ${list} slot ${slot} to slot ${r.value.slot}`, r.value.data, [], new Set(), true);
     return r.value.slot;
   }
 
@@ -391,7 +398,7 @@ export class Session implements Readable<SessionState> {
     const r = attempt(() => move(this.doc(), list, slot, to, this.template()));
     if (!r.ok) return this.fail(r.error);
     if (!r.value.applied || !r.value.document) return this.refusedWith(r.value.findings);
-    this.commit(r.value.document, `moved ${list} slot ${slot} to ${r.value.to}`, r.value.data);
+    this.commit(r.value.document, `moved ${list} slot ${slot} to ${r.value.to}`, r.value.data, [], new Set(), true);
     return true;
   }
 
@@ -493,22 +500,22 @@ export class Session implements Readable<SessionState> {
   }
 
   undo(): boolean {
-    const prev = this.undoStack.pop();
-    if (!prev) return false;
-    this.redoStack.push(this.doc());
-    this.restore(prev, 'undone');
+    const step = this.undoStack.pop();
+    if (!step) return false;
+    this.redoStack.push({ document: this.doc(), structural: step.structural });
+    this.restore(step, 'undone');
     return true;
   }
 
   redo(): boolean {
-    const next = this.redoStack.pop();
-    if (!next) return false;
-    this.undoStack.push(this.doc());
-    this.restore(next, 'redone');
+    const step = this.redoStack.pop();
+    if (!step) return false;
+    this.undoStack.push({ document: this.doc(), structural: step.structural });
+    this.restore(step, 'redone');
     return true;
   }
 
-  private restore(doc: RigpackDocument, verb: string): void {
+  private restore({ document: doc, structural }: Step, verb: string): void {
     const report = attempt(() => this.api.check(documentBytes(doc)));
     this.patch({
       document: doc,
@@ -518,6 +525,7 @@ export class Session implements Readable<SessionState> {
       canUndo: this.undoStack.length > 0,
       canRedo: this.redoStack.length > 0,
       log: [...this.state.log, `edit ${verb}`],
+      restored: { structural },
       error: null,
       built: null,
       effects: [],
@@ -690,6 +698,19 @@ export class Session implements Readable<SessionState> {
 export function effectText(e: AppliedEffect, secrets: ReadonlySet<string> = new Set()): string {
   const secret = secrets.has(e.target);
   return `${e.action} ${e.target}: ${displayValue(e.old, secret, Infinity)} → ${displayValue(e.new, secret, Infinity)}, caused by ${e.cause}`;
+}
+
+/** One step of the undo history: the document before it (after it, on the redo side) and whether entries came, went or moved. */
+interface Step {
+  document: RigpackDocument;
+  structural: boolean;
+}
+
+/** Equal texts once, with their number: a bulk set reports the same side effect for several entries. */
+function counted(texts: readonly string[]): string[] {
+  const n = new Map<string, number>();
+  for (const t of texts) n.set(t, (n.get(t) ?? 0) + 1);
+  return [...n].map(([t, times]) => (times > 1 ? `${t} (${times} times)` : t));
 }
 
 /** The side effects an edit result reports (an older core without rules has none). */

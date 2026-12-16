@@ -3,7 +3,7 @@
   // entries, in which order); the grid keeps no second copy of the document. Search, sort and filter change the view only.
   import { Grid } from '@svar-ui/svelte-grid';
   import { Button, Modal } from '@svar-ui/svelte-core';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { ChannelList } from 'rigpack-js';
   import { parseCell, shownRange, shownText, slotOf } from '../logic/channels.js';
   import type { Column } from '../logic/channels.js';
@@ -11,6 +11,9 @@
   import type { Rec } from '../logic/doc.js';
   import { refusal } from '../logic/session.js';
   import type { Session } from '../logic/session.js';
+  import { gridAria } from '../state/gridAria.js';
+  import { ROW_KEYS, rowKey } from '../state/gridKeys.js';
+  import type { RowKey, RowRange } from '../state/gridKeys.js';
   import { ariaSort, gridRows, moveRule, nextSort } from '../state/gridView.js';
   import type { ViewOptions } from '../state/gridView.js';
   import type { UiState, UiStore } from '../state/ui.js';
@@ -96,7 +99,7 @@
     intercept: (name: string, handler: (ev: { key?: string }) => boolean | void) => void;
     on: (name: string, handler: (ev: { id: number }) => void) => void;
     exec: (name: string, data: Record<string, unknown>) => void;
-    getState: () => { selectedRows: number[] };
+    getState: () => { selectedRows: number[]; focusCell?: { column: string } | null };
   }
   let api: GridApi | undefined;
   function hookGrid(g: unknown): void {
@@ -119,6 +122,41 @@
     const entry = ui.entry;
     if (entry !== null && api && data.some((r) => r.id === rowId(entry))) api.exec('scroll', { row: rowId(entry) });
   });
+
+  // --- the row keys ---------------------------------------------------------------------------------------------------
+  // the keys act on the order of the view; they reach the grid through its public `hotkeys` property
+  let gridbox: HTMLElement | undefined = $state();
+  let range: RowRange | null = null;
+  let turn = 0;
+  function onRowKey(key: RowKey, ev: Event): void {
+    ev.preventDefault();
+    const order = view.rows.map((m) => m.index);
+    const next = rowKey(order, ui.selection, ui.entry, range, key);
+    if (!next) return;
+    range = next.range;
+    store.selectEntries(next.selection);
+    void showRow(rowId(next.cursor));
+  }
+  const hotkeys = Object.fromEntries(ROW_KEYS.map((key) => [key, (ev: Event) => onRowKey(key, ev)]));
+
+  // scroll the row into view and put the focus on its cell, once the grid has rendered it
+  async function showRow(id: number): Promise<void> {
+    const mine = ++turn;
+    const a = api;
+    if (!a) return;
+    const column = a.getState().focusCell?.column ?? fieldOf(0);
+    a.exec('scroll', { row: id });
+    for (let frame = 0; frame < 20 && mine === turn; frame += 1) {
+      await tick();
+      const cell = gridbox?.querySelector<HTMLElement>(`[data-row-id="${id}"][data-col-id=":${column}"]`);
+      if (cell) {
+        a.exec('focus-cell', { row: id, column, eventSource: 'key' });
+        cell.focus({ preventScroll: true });
+        return;
+      }
+      await new Promise((done) => requestAnimationFrame(done));
+    }
+  }
 
   // --- the actions ----------------------------------------------------------------------------------------------------
   let place = $state('');
@@ -390,8 +428,8 @@
   {:else if view.rows.length === 0}
     <p class="muted">No matching entries.</p>
   {:else}
-    <div class="gridbox" role="region" aria-label={`Grid of ${list.list}`} use:oneTabStop>
-      <Grid {data} columns={gridColumns} selectedRows={selection.map(rowId)} multiselect select {sortMarks} init={hookGrid} sizes={{ rowHeight: rowPx, headerHeight: rowPx }} />
+    <div class="gridbox" role="region" aria-label={`Grid of ${list.list}`} bind:this={gridbox} use:oneTabStop use:gridAria={{ rows: data.map((r) => r.id as number), selected: selection.map(rowId) }}>
+      <Grid {data} columns={gridColumns} selectedRows={selection.map(rowId)} multiselect select {hotkeys} {sortMarks} init={hookGrid} sizes={{ rowHeight: rowPx, headerHeight: rowPx }} />
     </div>
   {/if}
 

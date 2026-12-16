@@ -192,10 +192,13 @@ for (const scenario of addScenarios) for (const variant of variants) {
     );
     expect(Buffer.from(saved?.bytes ?? []).equals(Buffer.from(expected))).toBe(true);
 
-    // delete the entry with its confirmation: the count is back
+    // the undo of a move clears the selection: select the entry again by its name, then delete it with its confirmation
+    await expect(commands(page).getByRole('button', { name: 'Delete', exact: true })).toBeDisabled();
+    await page.getByRole('gridcell', { name: scenario.name, exact: true }).click();
     await commands(page).getByRole('button', { name: 'Delete', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(count(page)).toContainText(`${before} of ${before}`);
+    await expect(page.getByRole('gridcell', { name: scenario.name, exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => window.rigpackHarness.transportCount())).toBe(0);
     expect(external).toEqual([]);
   });

@@ -1,7 +1,7 @@
 // View model of the findings of `check`: errors first, then warnings, in the order the core reports them within a severity.
-import type { ChannelList, CheckReport, Finding, RigpackDocument } from 'rigpack-js';
+import type { ChannelList, CheckReport, Finding } from 'rigpack-js';
 import { slotOf } from './channels.js';
-import { asRec, getPath, isRecord } from './doc.js';
+import type { Rec } from './doc.js';
 import { plural } from './format.js';
 
 export interface FindingsSummary {
@@ -58,24 +58,26 @@ export interface FindingTarget {
 }
 
 /**
- * Where a finding leads to: its document path must name a field of an entry of a list (`<list path>.<index>.<field>`). The entry
- * is found in the document, so a list addressed by slot, by position or by id gives the right address. Nothing else has a target.
+ * Where a finding leads to: its document path must name a field of an entry of a list (`<list path>.<index>.<field>`). The
+ * entries are those the core returns for the list. In a list addressed by slot the index of the path is the slot; else it is
+ * the position. A slot that is not in use has no target, and nothing else has one.
  */
-export function findingTarget(doc: RigpackDocument, lists: readonly ChannelList[], path: string): FindingTarget | null {
+export function findingTarget(lists: readonly ChannelList[], path: string, entriesOf: (list: ChannelList) => readonly Rec[]): FindingTarget | null {
   if (path === '') return null;
   for (const list of lists) {
     const prefix = `${list.path}.`;
     if (!path.startsWith(prefix)) continue;
-    const rest = path.slice(prefix.length).split('.');
-    if (rest.length < 2) continue;
-    const index = Number(rest[0]);
-    const field = rest.slice(1).join('.');
-    if (!Number.isInteger(index) || index < 0 || field === '') continue;
-    const element = getPath(asRec(doc), `${list.path}.${index}`);
-    if (!isRecord(element)) continue;
-    const slot = slotOf(list, element, index);
-    if (slot === undefined) continue;
-    return { list: list.list, slot, field: rest[1] ?? field };
+    const [first = '', field = ''] = path.slice(prefix.length).split('.');
+    const index = Number(first);
+    if (first === '' || !Number.isInteger(index) || index < 0 || field === '') continue;
+    const entries = entriesOf(list);
+    if (list.address === 'slot') {
+      if (entries.some((e, i) => slotOf(list, e, i) === index)) return { list: list.list, slot: index, field };
+      continue;
+    }
+    const entry = entries[index];
+    const slot = entry ? slotOf(list, entry, index) : undefined;
+    if (slot !== undefined) return { list: list.list, slot, field };
   }
   return null;
 }

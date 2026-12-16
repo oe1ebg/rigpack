@@ -83,22 +83,26 @@ No text of the UI claims conformance to an accessibility standard.
 | dialog | the SVAR dialog has no role, no name and does not keep Tab inside | the kit sets `role="dialog"`, `aria-modal` and the name, starts the focus on Cancel, wraps Tab and returns the focus to the first command | `EntryTable.component.test.ts`, `editor.spec.ts` |
 | inputs | the SVAR dropdown has no native select semantics | a native select on the design tokens for the choice of an enum, the single case that the kit fills with a native control | `Inspector.component.test.ts` |
 | inputs | no label tied to a field | the kit gives each SVAR input an id and a text label with `for` | `Inspector.component.test.ts` |
+| grid | the selected state of a row (`aria-selected`) is set only in tree mode | the kit writes `aria-selected` true or false on each rendered data row, again after each change of the rows | `keys.spec.ts`, `gridAria.component.test.ts` |
+| grid | `aria-rowcount` and `aria-rowindex` count only the rendered part of a list | the kit writes the row count as the entries of the view plus the header row, and the row index as 1 on the header and n + 1 on the n-th entry of the view | `keys.spec.ts`, `gridAria.component.test.ts` |
+| grid | Home and End do not select the first and the last row, and Shift+Arrow does not extend the selection | the kit handles the arrow keys, Home, End and Shift+Arrow through the public `hotkeys` property, scrolls the row into view and keeps the focus in the grid | `keys.spec.ts`, `gridKeys.test.ts` |
 | grid, inputs, dialog | the focus ring of SVAR is its own | one rule in the map of the SVAR variables gives every SVAR element the focus tokens of the kit | `editor.spec.ts` |
 
 ## 4. Accessibility results
 
 These are the results of each criterion for the rendered components. The unit tier (jsdom) checks the roles, names and states
-that the markup has. The Chromium test `editor.spec.ts` checks the focus, the keyboard and the layout on the rendered page.
-No text of the UI or of this document claims conformance to an accessibility standard.
+that the markup has. The Chromium tests (`editor.spec.ts`, `keys.spec.ts`, `shell.spec.ts`, `tokens.spec.ts`) check the focus,
+the keyboard, the states and the layout on the rendered page. No text of the UI or of this document claims conformance to an
+accessibility standard.
 
 | Criterion | Grid | Input controls | Dialog |
 |---|---|---|---|
-| role and name | pass: `grid`, `row`, `columnheader`, `gridcell`; the kit names the region around it | pass: a text label with `for` on each input; the group of a field is a `fieldset` with a `legend` | gap, filled: the kit sets `dialog`, `aria-modal` and the name |
-| selected and sort state | pass: `aria-sort` on the header, the kit shows the sort text | not applicable | not applicable |
-| total count | pass: `aria-rowcount` of the grid and the count text of the kit | not applicable | not applicable |
-| keyboard | arrow keys move the selection (SVAR hotkeys); the grid is one Tab stop: the kit takes the header cells out of the Tab order, and the sort by keyboard is the select Sort by and the select Sort direction; `editor.spec.ts` checks that no column header is a Tab stop and that the controls and the header show one sort state; the Tab order of the editor is run in `shell.spec.ts`. The row keys (arrow keys, Home, End, extended selection) are the SVAR hotkeys; no run of this change has proven them | native inputs and SVAR text inputs | `editor.spec.ts` checks that the focus starts on Cancel and stays inside after Tab; Escape cancels (SVAR) |
-| focus indicator | pass: one rule gives the focus tokens to SVAR elements; `shell.spec.ts` compares the outline of every Tab stop with the tokens | pass: same rule | pass: same rule |
-| focus after close | not applicable | not applicable | pass: the focus goes to the first command of the list (`editor.spec.ts` checks that it is not on the page body) |
-| text size 200 percent | the toolbar and navigation are measured in `shell.spec.ts`; the entry commands and the sort and filter controls are measured in `editor.spec.ts`; the grid cells are not measured | `editor.spec.ts` measures the inspector inputs and labels | `editor.spec.ts` measures the delete confirmation and, on toypacket, the new-entry form |
-
-The Chromium tests of `editor.spec.ts` ran green over both synthetic packs in this change. The row keys are the one result in the table that no test of the repository proves.
+| role and name | pass: `grid`, `row`, `columnheader`, `gridcell` (`keys.spec.ts`); the kit names the region around it (`EntryTable.component.test.ts`) | pass: a text label on each input (`Inspector.component.test.ts`); the fields of a group are a `fieldset` with a `legend` (`EditorFlows.component.test.ts`) | gap, filled: the kit sets `dialog`, `aria-modal` and the name (`EntryTable.component.test.ts`) |
+| selected state | gap, filled: SVAR sets `aria-selected` only in tree mode, the kit sets it on each data row (`keys.spec.ts`) | not applicable | not applicable |
+| sort state | pass: `aria-sort` on the header, and the controls of the kit show the same state (`editor.spec.ts`) | not applicable | not applicable |
+| total count | gap, filled: SVAR gives a wrong count (the rendered rows), the kit sets `aria-rowcount` and `aria-rowindex` (`keys.spec.ts`); the count text is the kit's own | not applicable | not applicable |
+| row keys | gap, filled: Arrow Up, Arrow Down, Home, End and Shift+Arrow, in the order of the view (`keys.spec.ts`) | not applicable | not applicable |
+| keyboard use | the grid is one Tab stop: no column header is one (`editor.spec.ts`); sorting by keyboard is Sort by and Sort direction (`editor.spec.ts`); a bulk set, a duplicate and a move run by keyboard alone (`keys.spec.ts`) | Enter commits a text or number field and the focus stays (`keys.spec.ts`, `tests/integration/editor.component.test.ts`) | the focus starts on Cancel and stays inside after Tab (`editor.spec.ts`); Escape cancels (`keys.spec.ts`) |
+| focus indicator | pass: `shell.spec.ts` compares the outline of every Tab stop with the tokens | pass: `tokens.spec.ts` checks the outline of an inspector input | not tested |
+| focus after close | not applicable | not applicable | pass: the focus is not left on the page body (`editor.spec.ts`) |
+| text size 200 percent | the toolbar and navigation are measured in `shell.spec.ts`; the entry commands and the sort and filter controls in `editor.spec.ts`; the grid cells are not measured | `editor.spec.ts` measures the inspector inputs and labels | `editor.spec.ts` measures the delete confirmation and, on toypacket, the new-entry form |

@@ -61,8 +61,27 @@ import type { WriteState } from '../logic/write.js';
   });
   let st: SessionState = $state.raw(untrack(() => session.state));
   let ui: UiState = $state.raw(store.state);
-  $effect(() => session.subscribe((v) => (st = v)));
+  $effect(() => session.subscribe((v) => untrack(() => follow(v))));
   $effect(() => store.subscribe((v) => (ui = v)));
+
+  // after an undo or a redo the selection never names an entry the user did not select: a step that added, duplicated, moved
+  // or deleted entries clears it, a step of field values keeps the selected entries by their slots
+  function follow(v: SessionState): void {
+    if (!v.restored || v.restored === st.restored) {
+      st = v;
+      return;
+    }
+    const meta = list;
+    if (v.restored.structural || !meta) {
+      st = v;
+      store.selectEntry(null);
+      return;
+    }
+    const slots = store.state.selection.map((p) => (entries[p] ? slotOf(meta, entries[p], p) : undefined));
+    st = v;
+    const now = entriesOf(meta).map((e, i) => slotOf(meta, e, i));
+    store.selectEntries(slots.map((s) => (s === undefined ? -1 : now.indexOf(s))).filter((p) => p >= 0));
+  }
 
   // a file opened, replaced or closed starts the selection again
   let lastSource: unknown = untrack(() => st.source);
@@ -80,7 +99,21 @@ import type { WriteState } from '../logic/write.js';
   const columns = $derived(result ? columnsOf(result) : []);
   const entries: Rec[] = $derived(result ? (result.entries as Rec[]) : []);
   const visible = $derived(gridRows(entries, columns, { find: ui.find, sort: ui.sort, filters: ui.filters }).rows);
-  const linkTarget = (path: string) => (st.document ? findingTarget(st.document, lists, path) : null);
+  // the entries of each list of the current document, read when a finding first asks for them
+  const entriesOf = $derived.by(() => {
+    void st.document;
+    const read: Record<string, Rec[] | undefined> = {};
+    return (l: { list: string }): Rec[] => {
+      let found = read[l.list];
+      if (!found) {
+        const r = session.channels(l.list);
+        found = r.ok ? (r.value.entries as Rec[]) : [];
+        read[l.list] = found;
+      }
+      return found;
+    };
+  });
+  const linkTarget = (path: string) => (st.document ? findingTarget(lists, path, entriesOf) : null);
   const summary = $derived(summarize(st.report));
 
   interface NavItem {

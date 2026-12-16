@@ -30,6 +30,8 @@ Playwright in headless Chromium (one project) over a harness page. SPEC R15, ADR
   that of the dry run and the backup stored before the first write-path frame; a second case that changes the document after
   the dry run and checks that the plan and the confirmation are gone and that the fake radio has zero opens and zero frames;
   and a check that the page of the existing App shows no write control.
+- `keys.spec.ts` checks the row keys of the channel editor and their ARIA states on a long list, a bulk set, a duplicate and a
+  move by keyboard alone, and Escape in the delete confirmation, for both synthetic packs.
 - `compare.spec.ts` checks the comparison page: keyboard use, visible focus and accessible names for each of three candidates,
   and the second theme on each. See `docs/UI-PROTOTYPE.md`.
 - `harness/size.vite.config.ts` measures the bundle size of one candidate per run (the command is in `docs/UI-PROTOTYPE.md`).

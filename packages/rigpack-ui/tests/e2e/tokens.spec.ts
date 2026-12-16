@@ -104,3 +104,83 @@ test('REQ-18: the compact density makes grid rows, command buttons, inspector in
   expect(compact.input).toBeLessThan(comfortable.input);
   expect(compact.row).toBeLessThanOrEqual(comfortable.row);
 });
+
+// --- every listed property of every listed element, in the light scheme, the dark scheme and the second theme -----------------
+type Style = Record<string, string>;
+
+// the tokens resolved by the browser inside the shell, so a changed token value needs no change here
+const tokens = (page: Page, styles: Style): Promise<Style> =>
+  page.evaluate((wanted) => {
+    const probe = document.createElement('div');
+    for (const [property, value] of Object.entries(wanted)) probe.style.setProperty(property, value);
+    document.querySelector('.rp-shell')?.append(probe);
+    const computed = getComputedStyle(probe);
+    const out: Record<string, string> = {};
+    for (const property of Object.keys(wanted)) out[property] = computed.getPropertyValue(property);
+    probe.remove();
+    return out;
+  }, styles);
+
+// the computed values of an element; the background is that of the nearest element that paints one
+const seenOn = (locator: ReturnType<Page['locator']>, properties: string[]): Promise<Style> =>
+  locator.evaluate((el, names) => {
+    const out: Record<string, string> = {};
+    for (const name of names) {
+      let at: Element | null = el;
+      let value = getComputedStyle(at).getPropertyValue(name);
+      while (name === 'background-color' && value === 'rgba(0, 0, 0, 0)' && at.parentElement) {
+        at = at.parentElement;
+        value = getComputedStyle(at).getPropertyValue(name);
+      }
+      out[name] = value;
+    }
+    return out;
+  }, properties);
+
+const expectTokens = async (page: Page, locator: ReturnType<Page['locator']>, styles: Style): Promise<void> => {
+  const wanted = await tokens(page, styles);
+  await expect.poll(() => seenOn(locator, Object.keys(styles))).toEqual(wanted);
+};
+
+const type = { 'font-family': 'var(--rp-font-family)', 'font-size': 'var(--rp-text-md)' };
+
+for (const [name, query] of [
+  ['light', 'shell=advanced&scheme=light'],
+  ['dark', 'shell=advanced&scheme=dark'],
+  ['second theme', 'shell=advanced&theme=second'],
+] as const) {
+  test(`REQ-18: colours, type, radius and focus of the SVAR components are the tokens (${name})`, async ({ page }) => {
+    await open(page, query);
+    const cell = page.getByRole('gridcell', { name: 'Relay 7', exact: true });
+    await expectTokens(page, cell, { ...type, color: 'var(--rp-color-text)', 'background-color': 'var(--rp-color-surface)' });
+    await expectTokens(page, page.getByRole('columnheader').first(), { ...type, color: 'var(--rp-color-text)', 'background-color': 'var(--rp-color-bg)' });
+    await cell.click();
+    await expectTokens(page, cell, { 'background-color': 'var(--rp-color-selected)' });
+    const input = page.getByRole('complementary', { name: 'Inspector' }).getByLabel('name', { exact: true });
+    await expectTokens(page, input, { ...type, color: 'var(--rp-color-text)', 'background-color': 'var(--rp-color-bg)', 'border-top-left-radius': 'var(--rp-radius)' });
+    await input.focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(input).toBeFocused();
+    const outline = await tokens(page, { 'outline-color': 'var(--rp-focus-color)' });
+    const width = await tokens(page, { width: 'var(--rp-focus-width)' });
+    await expect.poll(() => seenOn(input, ['outline-color', 'outline-style', 'outline-width'])).toEqual({ ...outline, 'outline-style': 'solid', 'outline-width': width['width'] });
+    const command = page.getByRole('toolbar', { name: /Entry commands/ }).getByRole('button', { name: 'Duplicate', exact: true });
+    await expectTokens(page, command, { ...type, color: 'var(--rp-color-text)', 'background-color': 'var(--rp-color-bg)' });
+    await page.getByRole('toolbar', { name: /Entry commands/ }).getByRole('button', { name: 'Delete', exact: true }).click();
+    const heading = page.getByRole('dialog').getByRole('heading');
+    await expectTokens(page, heading, { 'font-family': 'var(--rp-font-family)', 'background-color': 'var(--rp-color-surface)' });
+  });
+}
+
+test('REQ-18: grid text has a contrast of at least 4.5 to 1 in the second theme, also in a selected row', async ({ page }) => {
+  await open(page, 'shell=advanced&theme=second');
+  const cell = page.getByRole('gridcell', { name: 'Relay 7', exact: true });
+  const check = async (): Promise<void> => {
+    const seen = await seenOn(cell, ['color', 'background-color']);
+    expect(ratio(await toRgb(page, seen['color'] ?? ''), await toRgb(page, seen['background-color'] ?? ''))).toBeGreaterThanOrEqual(4.5);
+  };
+  await check();
+  await cell.click();
+  await check();
+});
