@@ -2706,3 +2706,139 @@ fn a_selector_in_another_record_must_be_placed_once() {
     let e = err(placed(|f| f["regions"][0]["count"] = json!(1)));
     assert!(e.contains("exactly once"), "{e}");
 }
+
+// ----------------------------------------------------------------------- list rules of schema 1.2.0, not built yet
+
+/// [`with_rules`] at `version`, with a counted field `members` that a second reference reads.
+fn with_list(version: &'static str) -> Vec<(&'static str, Value)> {
+    with(with_rules(), "fields.json", |f| {
+        f["schema_version"] = json!(version);
+        f["records"].as_array_mut().unwrap().push(marks(
+            json!({"key": "demo.list", "name": "List", "size": 2}),
+        ));
+        f["fields"].as_array_mut().unwrap().push(marks(json!({
+            "key": "demo.list.members", "record": "demo.list", "offset": 0, "size": 1, "count": 2,
+            "type": "u8", "kind": "decoded", "doc_key": "members"
+        })));
+        f["references"].as_array_mut().unwrap().push(marks(json!({
+            "key": "demo.r_members", "field": "demo.list.members", "path": "lists.*.members",
+            "table": "demo.items", "none": [255], "on_delete": "clear"
+        })));
+    })
+}
+
+/// The key that uses a property, the property, and the change that adds it.
+type ListRule = (&'static str, &'static str, fn(&mut Value));
+
+/// The five uses of the four properties. Each is on an entry that is not the first of its list, except the table (see
+/// the test of the second table).
+fn list_rules() -> Vec<ListRule> {
+    vec![
+        ("demo.items", "capacity", |f| {
+            f["tables"][0]["capacity"] = json!(6)
+        }),
+        ("demo.items", "capacity", |f| {
+            f["tables"][0]["capacity"] = json!([{"models": ["D1"], "capacity": 6}])
+        }),
+        ("demo.list.members", "min_members", |f| {
+            f["fields"][5]["min_members"] = json!({"count": 1, "below": "refuse"})
+        }),
+        ("demo.r_members", "tag", |f| {
+            f["references"][1]["tag"] = json!({"field": "demo.head.count", "value": 1})
+        }),
+        ("demo.r_members", "eligible", |f| {
+            f["references"][1]["eligible"] =
+                json!([{"field": "demo.item.v", "op": "eq", "value": 1}])
+        }),
+    ]
+}
+
+fn list_err(version: &'static str, edit: impl FnOnce(&mut Value)) -> String {
+    err(build(with(with_list(version), "fields.json", edit)))
+}
+
+#[test]
+fn list_rules_below_1_2_0_name_the_version_they_need() {
+    for version in ["1.0.0", "1.1.0"] {
+        for (key, property, edit) in list_rules() {
+            let e = list_err(version, edit);
+            let want = format!(
+                "fields.json: {key} uses {property}, which needs schema_version 1.2.0 (the file declares {version})"
+            );
+            assert!(e.ends_with(&want), "{e}");
+        }
+    }
+}
+
+#[test]
+fn list_rules_are_refused_until_the_kit_builds_them() {
+    for version in ["1.2.0", "1.2.7"] {
+        for (key, property, edit) in list_rules() {
+            let e = list_err(version, edit);
+            let want =
+                format!("fields.json: {key} uses {property}, which this kit does not support yet");
+            assert!(e.ends_with(&want), "{e}");
+        }
+    }
+}
+
+#[test]
+fn an_unbuilt_list_rule_is_refused_before_the_semantic_checks() {
+    // a second table that is also a slot table without a live bitmap and has an unknown record
+    let e = list_err("1.2.0", |f| {
+        let mut second = f["tables"][0].clone();
+        second["key"] = json!("demo.slots");
+        second["identity"] = json!("slot");
+        second["record"] = json!("demo.nope");
+        second["capacity"] = json!(6);
+        f["tables"].as_array_mut().unwrap().push(second);
+    });
+    assert!(
+        e.ends_with("fields.json: demo.slots uses capacity, which this kit does not support yet"),
+        "{e}"
+    );
+    // the schema check still comes first
+    let e = list_err("1.2.0", |f| f["tables"][0]["capacity"] = json!(0));
+    assert!(e.contains("does not follow fields.schema.json"), "{e}");
+}
+
+#[test]
+fn two_tagged_references_on_one_field_are_refused() {
+    let edit = |f: &mut Value| {
+        let mut table = f["tables"][0].clone();
+        table["key"] = json!("demo.others");
+        table["path"] = json!("others");
+        f["tables"].as_array_mut().unwrap().push(table);
+        let mut other = f["references"][1].clone();
+        other["key"] = json!("demo.r_others");
+        other["table"] = json!("demo.others");
+        other["tag"] = json!({"field": "demo.head.count", "value": 2});
+        f["references"][1]["tag"] = json!({"field": "demo.head.count", "value": 1});
+        f["references"].as_array_mut().unwrap().push(other);
+    };
+    let e = list_err("1.2.0", edit);
+    assert!(
+        e.ends_with("demo.r_members uses tag, which this kit does not support yet"),
+        "{e}"
+    );
+    let e = list_err("1.1.0", edit);
+    assert!(
+        e.contains("demo.r_members uses tag, which needs schema_version 1.2.0"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_dictionary_without_the_list_rules_loads_as_before() {
+    for version in ["1.1.0", "1.2.0"] {
+        build(with_list(version)).expect("tables, references and a counted field load");
+        // the `tag` of a union and of its cases is another property
+        build(with(demo(), "fields.json", |f| {
+            f["schema_version"] = json!(version);
+            f["fields"][0]["type"] = json!("union");
+            f["fields"][0]["union"] =
+                json!({"tag": "demo.head.count", "cases": [{"tag": 1, "record": "demo.item"}]});
+        }))
+        .expect("a union loads");
+    }
+}

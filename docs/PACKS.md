@@ -1333,6 +1333,12 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   A pack's integration tier calls `rigpack_conformance::edits::run(&KIT, &root)`; toyclone has a slot table
   (`conformance/toyclone/edits/`), toypacket positions, ids, sorting, every policy and every derived kind
   (`conformance/toypacket/edits/`).
+- **Not supported yet: the list rules of schema 1.2.0 (ADR 0046).** The schema allows four properties that the kit does
+  not build yet: `capacity` of a table (one integer, or a list per model), `min_members` of a field, and `tag` and
+  `eligible` of a reference. `Spec::new` refuses each of them, so no pack loads with a rule that has no effect. In a
+  `fields.json` below schema 1.2.0 the refusal names the version that the property needs. At 1.2.0 or later it says
+  that this kit does not support the property yet, until the kit builds the rule. Both refusals name the key of the
+  table, field or reference and the property. The `tag` of a `union` field is another property and works.
 
 ## 13. Container fields: checksums, load length, value policy (schema 0.1.6, checksums and scales 0.1.9)
 
