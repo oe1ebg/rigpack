@@ -17,6 +17,19 @@ describe('FileBar', () => {
     expect(onopen).toHaveBeenCalledOnce();
   });
 
+  it('disables Open while an open is pending, and only then', async () => {
+    const onopen = vi.fn();
+    const session = createSession(fakeApi());
+    const button = () => screen.getByRole('button', { name: 'Open…' }) as HTMLButtonElement;
+    const view = render(FileBar, { props: { st: { ...session.state, pending: ['open'] }, session, onopen } });
+    expect(button().disabled).toBe(true);
+    await view.rerender({ st: { ...session.state, pending: ['import', 'compare'] }, session, onopen });
+    expect(button().disabled).toBe(false);
+    await view.rerender({ st: session.state, session, onopen });
+    await fireEvent.click(button());
+    expect(onopen).toHaveBeenCalledOnce();
+  });
+
   it('shows the open file and undoes an edit', async () => {
     const { session } = openSession();
     const platform = fakePlatform();

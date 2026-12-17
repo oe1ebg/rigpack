@@ -70,4 +70,22 @@ describe('labels, ranges and groups', () => {
       [OTHER_GROUP, ['f', 'e', 'a']],
     ]);
   });
+
+  it('merges a declared group with the text of the ungrouped group into one last group, ordered as a whole', () => {
+    const fields = [
+      { key: 'a', group: OTHER_GROUP },
+      { key: 'b', group: 'G' },
+      { key: 'c' },
+      { key: 'd', group: OTHER_GROUP, order: 2 },
+      { key: 'e', order: 1 },
+    ];
+    expect(groupFields(fields).map((g) => [g.group, g.items.map((i) => i.key)])).toEqual([
+      ['G', ['b']],
+      [OTHER_GROUP, ['e', 'd', 'a', 'c']],
+    ]);
+  });
+
+  it('puts a declared group with that text last also without an ungrouped field', () => {
+    expect(groupFields([{ key: 'a', group: OTHER_GROUP }, { key: 'b', group: 'G' }]).map((g) => g.group)).toEqual(['G', OTHER_GROUP]);
+  });
 });

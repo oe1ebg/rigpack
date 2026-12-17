@@ -13,7 +13,7 @@
 </script>
 
 <div class="filebar">
-  <button type="button" class="primary" onclick={onopen}>Open…</button>
+  <button type="button" class="primary" onclick={onopen} disabled={st.pending.includes('open')}>Open…</button>
   {#if st.source}
     <span class="filename" title={st.source.name}>{st.source.name}</span>
     <span class="chip">{st.source.kind === 'file' ? (st.source.detected?.format ?? '') : 'radio document'}</span>
