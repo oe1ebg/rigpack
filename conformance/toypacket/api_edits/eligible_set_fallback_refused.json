@@ -1,0 +1,31 @@
+{
+ "base": "files/image_d_eligible.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.lists",
+  "slot": 5,
+  "values": {
+   "members": []
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "fallback-member",
+  "min-members",
+  "ineligible-target"
+ ],
+ "description": "The members are cleared and the fallback member is not eligible: refused.",
+ "name": "eligible_set_fallback_refused",
+ "outcome": {
+  "findings": [
+   {
+    "code": "min-members",
+    "offset": 251,
+    "region": "tp_image.lists",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

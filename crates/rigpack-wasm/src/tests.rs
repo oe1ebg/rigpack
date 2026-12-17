@@ -774,3 +774,56 @@ fn the_list_and_get_functions_give_the_limits_of_toypacket() {
         .unwrap();
     assert_eq!(members["limits"], json!({"capacity": 6, "minimum": 1}));
 }
+
+#[test]
+fn an_ineligible_target_is_refused_and_the_get_functions_give_the_references() {
+    ready();
+    let file = |name: &str| {
+        let bytes = fixture(name);
+        let doc = export(&bytes, true).unwrap();
+        (bytes, doc)
+    };
+    let (bytes, doc) = file("toypacket/files/image_d_lists.tpimg");
+    for (priority, applied) in [(5, true), (0, true), (3, false)] {
+        let e = channels_set(
+            &doc,
+            Some(&bytes),
+            "tp.lists",
+            5,
+            &json!({"priority": priority}),
+        )
+        .unwrap();
+        assert_eq!(e.facts["applied"], applied, "{priority}");
+        if !applied {
+            assert_eq!(e.facts["findings"][0]["code"], "ineligible-target");
+        }
+    }
+    let column = |got: &Value, key: &str| -> Value {
+        got["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["key"] == key)
+            .unwrap()["references"]
+            .clone()
+    };
+    let got = channels_get(&doc, Some(&bytes), "tp.lists").unwrap();
+    let members = column(&got, "members");
+    assert_eq!(members[0]["list"], "tp.channels");
+    assert!(members[0].get("name_key").is_none() && members[0].get("target_key").is_none());
+    let (bytes, doc) = file("toypacket/files/image_d_tagged.tpimg");
+    let got = channels_get(&doc, Some(&bytes), "tp.crews").unwrap();
+    let crew = column(&got, "crew");
+    assert_eq!(crew[0]["tag"], json!({"key": "kind", "value": 0}));
+    assert_eq!(crew[1]["tag"], json!({"key": "kind", "value": 1}));
+    assert_eq!(
+        (&crew[0]["list"], &crew[1]["list"]),
+        (&json!("tp.marks"), &json!("tp.spots"))
+    );
+    let (bytes, doc) = file("toyclone/files/image_a_basic.tcimg");
+    let got = settings_get(&doc, Some(&bytes), Some("scan_list")).unwrap();
+    assert_eq!(
+        got["settings"][0]["references"],
+        json!([{"list": "tc.channels", "base": 0, "none": []}])
+    );
+}

@@ -32,6 +32,7 @@ pub mod dump;
 pub mod edit;
 pub mod edit_api;
 mod edit_limits;
+mod eligible;
 pub mod field_type;
 pub mod format;
 pub mod lookup;

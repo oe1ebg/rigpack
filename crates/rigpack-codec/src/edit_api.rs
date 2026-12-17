@@ -92,6 +92,87 @@ pub struct FieldInfo {
     /// The limits of a member list (ADR 0046).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limits: Option<ListLimits>,
+    /// The references of the field (ADR 0046): what a picker needs to offer the targets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub references: Option<Vec<ReferenceInfo>>,
+}
+
+/// One reference of a column or a setting (`column_reference` of `cli_results`). Keys are document keys.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReferenceInfo {
+    /// The list that holds the targets.
+    pub list: String,
+    /// The stored value that names a target is its address in the list plus this number.
+    pub base: i64,
+    /// The values that name no target.
+    pub none: Vec<i64>,
+    /// Values that name no entry and have a meaning of their own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keep: Vec<i64>,
+    /// A list of member records: the key of the reference in a member.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_key: Option<String>,
+    /// The tag value under which the reference applies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<TagInfo>,
+    /// The key of the target entry's name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_key: Option<String>,
+    /// The conditions a target must meet to be set.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub eligible: Vec<ConditionInfo>,
+}
+
+/// The tag of a reference.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TagInfo {
+    pub key: String,
+    pub value: Value,
+}
+
+/// The references of the field `f` at the document path pattern `path`, in dictionary order.
+fn reference_infos(spec: &Spec, f: &Field, path: &str) -> Option<Vec<ReferenceInfo>> {
+    let doc_key = |key: &str| spec.field(key).and_then(|f| f.doc_key.clone());
+    let lists = spec.member_lists();
+    let mut out = Vec::new();
+    for r in &spec.references {
+        let target_key = lists
+            .iter()
+            .find(|l| l.reference.key == r.key && l.field.key == f.key && l.path == path)
+            .and_then(|l| l.target)
+            .and_then(|t| t.doc_key.clone());
+        if target_key.is_none() && !(r.field == f.key && r.path == path) {
+            continue;
+        }
+        let Some(t) = spec.table(&r.table) else {
+            continue;
+        };
+        out.push(ReferenceInfo {
+            list: r.table.clone(),
+            base: base(t, r),
+            none: r.none.clone(),
+            keep: r.keep.clone(),
+            target_key,
+            tag: r.tag.as_ref().and_then(|t| {
+                Some(TagInfo {
+                    key: doc_key(&t.field)?,
+                    value: tag::document_value(spec, &t.field, t.value)?,
+                })
+            }),
+            name_key: r.name_field.as_deref().and_then(doc_key),
+            eligible: r
+                .eligible
+                .iter()
+                .filter_map(|c| {
+                    Some(ConditionInfo {
+                        field: doc_key(&c.field)?,
+                        comparison: (&c.comparison).into(),
+                    })
+                })
+                .collect(),
+        });
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// An entry field that its condition locks.
@@ -343,7 +424,7 @@ fn id_key(spec: &Spec, t: &TableDef) -> Option<String> {
 }
 
 /// The live entries of a table: (index in the list, the key that names it).
-fn live_entries(spec: &Spec, t: &TableDef, doc: &Value) -> Result<Vec<(usize, i64)>> {
+pub(crate) fn live_entries(spec: &Spec, t: &TableDef, doc: &Value) -> Result<Vec<(usize, i64)>> {
     let all = entries(t, doc)?;
     Ok(match t.identity {
         Identity::Slot => {
@@ -401,6 +482,7 @@ fn field_info(spec: &Spec, f: &Field, derived: &BTreeSet<&str>) -> FieldInfo {
         limits: is_member_list(spec, f)
             .then(|| ListLimits::new(f.count, f.min_members.as_ref().map(|m| m.count)))
             .flatten(),
+        references: None,
     }
 }
 
@@ -766,11 +848,23 @@ fn finish(kit: &Kit, parsed: &Parsed, spec: &Spec, doc: Document, what: &str) ->
         return Ok(Outcome::refused(engine.findings));
     }
     engine.recompute()?;
+    engine.eligible_rules(&before);
+    if !engine.findings.is_empty() {
+        return Ok(Outcome::refused(engine.findings));
+    }
     crate::names::annotate(spec, &mut engine.doc)?;
     // the edit re-masks with a fresh seed: the document an applied edit returns has no stored seed
     crate::mask::drop_seeds(spec, &mut engine.doc);
     let bytes = rebuild(kit, parsed, &engine.doc, what)?;
     Ok(Outcome::done(engine.doc, bytes))
+}
+
+/// Whether the `eligible` rules refused the edit.
+fn ineligible(outcome: &Outcome) -> bool {
+    outcome
+        .findings
+        .iter()
+        .any(|f| f.code == codes::INELIGIBLE_TARGET)
 }
 
 fn from_edit(outcome: EditOutcome) -> Outcome {
@@ -809,6 +903,7 @@ fn attribute_info(a: &AttributeDef) -> FieldInfo {
         group: None,
         order: None,
         limits: None,
+        references: None,
     }
 }
 
@@ -986,7 +1081,12 @@ pub fn channels_get(kit: &Kit, parsed: &Parsed, list: &str) -> Result<ChannelsGe
         count: out.len(),
         columns: record_fields(spec, &t.record)
             .into_iter()
-            .map(|f| field_info(spec, f, &derived))
+            .map(|f| {
+                let mut info = field_info(spec, f, &derived);
+                let path = format!("{}.*.{}", t.path, info.key);
+                info.references = reference_infos(spec, f, &path);
+                info
+            })
             .chain(attrs.iter().map(|a| attribute_info(a)))
             .collect(),
         entries: out,
@@ -1101,6 +1201,9 @@ pub fn channels_set(
             attributes::set_value(a, &mut next, slot, v.as_deref());
         }
         let outcome = finish(kit, parsed, spec, next, &format!("list {list}"))?;
+        if ineligible(&outcome) {
+            return Ok(result(false, Vec::new(), outcome));
+        }
         let mut done = result(false, changed, outcome);
         done.effects = effects;
         return Ok(done);
@@ -1842,6 +1945,7 @@ pub fn settings_get(kit: &Kit, parsed: &Parsed, setting: Option<&str>) -> Result
             continue;
         }
         let mut info = field_info(spec, f, &derived);
+        info.references = reference_infos(spec, f, &format!("settings.{k}"));
         if let Some(b) = section.and_then(|s| dependencies::blocked_by(spec, &f.record, k, s)) {
             if info.editable {
                 info.editable = false;
@@ -1967,6 +2071,9 @@ pub fn settings_set(
         }
     }
     let outcome = finish(kit, parsed, spec, next, "settings")?;
+    if ineligible(&outcome) {
+        return Ok(result(Vec::new(), outcome));
+    }
     let held = outcome
         .document
         .as_ref()

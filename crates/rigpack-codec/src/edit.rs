@@ -21,6 +21,7 @@ use crate::check::{codes, Finding, Severity};
 use crate::document::Document;
 use crate::dump::{resolve_all, View};
 use crate::edit_limits::Change;
+use crate::eligible;
 use crate::format::walker::stored_index;
 use crate::tag;
 
@@ -301,6 +302,10 @@ pub struct Engine<'a> {
     pub findings: Vec<Finding>,
     /// The table of the last edit, for the error of a build that fails.
     pub last_table: String,
+    /// The entry that the current edit added.
+    added: Option<Path>,
+    /// The values that the current edit set to a fallback of a reference with conditions.
+    fallbacks: Vec<(&'a RefDef, Path, i64)>,
 }
 
 fn invalid(table: &str, what: impl std::fmt::Display) -> Error {
@@ -326,6 +331,8 @@ impl<'a> Engine<'a> {
             notes: Vec::new(),
             findings: Vec::new(),
             last_table: String::new(),
+            added: None,
+            fallbacks: Vec::new(),
         }
     }
 
@@ -492,6 +499,7 @@ impl<'a> Engine<'a> {
         // member records that `drop` removes, by list and place: removed after every renumbering, so that the paths
         // stay valid meanwhile
         let mut dropped: BTreeMap<(usize, Path, usize), (String, usize)> = BTreeMap::new();
+        let mut fallbacks = Vec::new();
         for r in refs {
             let Some(f) = spec.field(&r.field) else {
                 continue;
@@ -506,6 +514,9 @@ impl<'a> Engine<'a> {
                 if !tag::applies_at(spec, r, &self.doc, &p) {
                     continue;
                 }
+                let judged = r.on_delete == OnDelete::Fallback
+                    && !r.eligible.is_empty()
+                    && !self.in_dead_slot(&p);
                 let step = |v: i64| -> Remap {
                     if r.none.contains(&v) || r.keep.contains(&v) {
                         return Remap::Same;
@@ -535,7 +546,12 @@ impl<'a> Engine<'a> {
                                 Remap::Same => out.push(v),
                                 Remap::To(n) => out.push(n),
                                 Remap::Gone => match gone(ev) {
-                                    Some(n) => out.push(n),
+                                    Some(n) => {
+                                        if judged {
+                                            fallbacks.push((r, p.clone(), n));
+                                        }
+                                        out.push(n);
+                                    }
                                     None => removed += 1,
                                 },
                             }
@@ -568,7 +584,13 @@ impl<'a> Engine<'a> {
                             let new = match step {
                                 Remap::Same => v,
                                 Remap::To(n) => n,
-                                Remap::Gone => gone(ev).unwrap_or(v),
+                                Remap::Gone => {
+                                    let new = gone(ev);
+                                    if let Some(n) = new.filter(|_| judged) {
+                                        fallbacks.push((r, p.clone(), n));
+                                    }
+                                    new.unwrap_or(v)
+                                }
                             };
                             set_at(&mut self.doc, &p, Value::from(new));
                         }
@@ -577,6 +599,7 @@ impl<'a> Engine<'a> {
                 }
             }
         }
+        self.fallbacks.extend(fallbacks);
         // the deepest lists first, and each list from its back
         for ((_, list, at), (doc_key, bytes)) in dropped.into_iter().rev() {
             if let Some(Value::Array(a)) = get_mut(&mut self.doc, &list) {
@@ -607,10 +630,75 @@ impl<'a> Engine<'a> {
 
     pub fn apply(&mut self, edit: &Edit) -> Result<()> {
         self.last_table = edit.table().to_owned();
+        self.added = None;
+        self.fallbacks.clear();
         match edit {
             Edit::Add { table, at, entry } => self.add(table, *at, entry),
             Edit::Delete { table, index } => self.delete(table, *index),
             Edit::Move { table, from, to } => self.mv(table, *from, *to),
+        }?;
+        if self.findings.is_empty() {
+            self.eligible_after_step()?;
+        }
+        Ok(())
+    }
+
+    /// The `eligible` rules after one add, delete or move. The document holds the renumbered references and, not yet,
+    /// the derived values: what was eligible before the edit is judged on it.
+    fn eligible_after_step(&mut self) -> Result<()> {
+        let spec: &'a Spec = self.spec;
+        if spec.references.iter().all(|r| r.eligible.is_empty()) {
+            return Ok(());
+        }
+        let after = self.recomputed()?;
+        let mut found = eligible::broken(spec, &self.doc, &after);
+        // every value of a new entry is newly named
+        if let Some(added) = &self.added {
+            found.extend(eligible::in_entry(spec, &after, added));
+        }
+        for (r, p, value) in &self.fallbacks {
+            if eligible::judge(spec, &after, r, *value) == Some(false) {
+                found.push(eligible::Broken {
+                    r,
+                    at: p.clone(),
+                    path: p.clone(),
+                });
+            }
+        }
+        self.ineligible_findings(found);
+        Ok(())
+    }
+
+    /// The document with its derived values, this one unchanged.
+    pub(crate) fn recomputed(&self) -> Result<Value> {
+        let mut probe = Engine::new(self.spec, self.doc.clone(), self.loc);
+        probe.recompute()?;
+        Ok(probe.doc)
+    }
+
+    /// The `eligible` rules of a set: `before` is the document before the call, with entries at the same places.
+    pub(crate) fn eligible_rules(&mut self, before: &Value) {
+        let found = eligible::broken(self.spec, before, &self.doc);
+        self.ineligible_findings(found);
+    }
+
+    fn ineligible_findings(&mut self, found: Vec<eligible::Broken>) {
+        for b in found {
+            let at = self.reference_at(b.r, &b.at);
+            let path = b.path.join(".");
+            let mut f = self.finding(
+                codes::INELIGIBLE_TARGET,
+                &b.r.key,
+                at,
+                format!(
+                    "{path} names an entry that is not eligible in list {}",
+                    b.r.table
+                ),
+            );
+            f.path = Some(path);
+            if !self.findings.contains(&f) {
+                self.findings.push(f);
+            }
         }
     }
 
@@ -768,6 +856,7 @@ impl<'a> Engine<'a> {
     fn new_entry_rules(&mut self, t: &TableDef, at: usize) {
         let mut path = split(&t.path);
         path.push(at.to_string());
+        self.added = Some(path.clone());
         self.member_rules(&Change::New(path));
     }
 
@@ -842,14 +931,8 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    fn field_finding(
-        &self,
-        code: &str,
-        r: &RefDef,
-        p: &[String],
-        tkey: &str,
-        index: usize,
-    ) -> Finding {
+    /// The offset and region of the value of `r` at the concrete path `p`.
+    fn reference_at(&self, r: &RefDef, p: &[String]) -> (usize, String) {
         let f = self.spec.field(&r.field);
         let rec = f.map(|f| f.record.as_str()).unwrap_or_default();
         let el = p.iter().find_map(|s| s.parse::<usize>().ok()).unwrap_or(0);
@@ -859,11 +942,22 @@ impl<'a> Engine<'a> {
             .member_lists()
             .into_iter()
             .find(|l| l.reference.key == r.key && l.target.is_some());
-        let at = match list {
+        match list {
             Some(l) => self.loc.field(l.place.0, el, l.place.1),
             None => self.loc.field(rec, el, f.map_or(0, |f| f.offset)),
         }
-        .unwrap_or((0, String::new()));
+        .unwrap_or((0, String::new()))
+    }
+
+    fn field_finding(
+        &self,
+        code: &str,
+        r: &RefDef,
+        p: &[String],
+        tkey: &str,
+        index: usize,
+    ) -> Finding {
+        let at = self.reference_at(r, p);
         let mut fi = self.finding(
             code,
             &r.key,

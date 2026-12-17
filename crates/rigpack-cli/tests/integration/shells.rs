@@ -363,7 +363,7 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
             );
         }
     }
-    assert_eq!(n, 55, "every case ran");
+    assert_eq!(n, 64, "every case ran");
 }
 
 #[test]
@@ -661,4 +661,76 @@ pub(crate) fn doc_cases() -> Vec<DocCase> {
         }
     }
     out
+}
+
+/// The `references` that the get actions and the doc tools give: the tagged crew list, the plain member list and the
+/// scan list setting. `get(pack, file, list or setting)` returns the column or the setting.
+pub(crate) fn expected_references() -> [(
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Value,
+); 3] {
+    let ne = |field: &str, value: &str| json!([{"field": field, "op": "ne", "value": value, "values": null}]);
+    [
+        (
+            "toypacket",
+            "image_d_tagged.tpimg",
+            "tp.crews",
+            "crew",
+            json!([
+            {"list": "tp.marks", "base": 0, "none": [], "target_key": "target", "tag": {"key": "kind", "value": 0}},
+            {"list": "tp.spots", "base": 0, "none": [], "target_key": "target", "tag": {"key": "kind", "value": 1},
+             "eligible": ne("name", "Sp1")}]),
+        ),
+        (
+            "toypacket",
+            "image_d_lists.tpimg",
+            "tp.lists",
+            "members",
+            json!([
+            {"list": "tp.channels", "base": 1, "none": [0], "eligible": ne("name", "Air")}]),
+        ),
+        (
+            "toyclone",
+            "image_a_basic.tcimg",
+            "",
+            "scan_list",
+            json!([
+            {"list": "tc.channels", "base": 0, "none": []}]),
+        ),
+    ]
+}
+
+pub(crate) fn named<'a>(got: &'a Value, shape: &str, key: &str) -> &'a Value {
+    got[shape]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["key"] == key)
+        .unwrap()
+}
+
+#[test]
+fn the_get_actions_give_the_references_of_a_column_and_a_setting() {
+    for (pack, name, list, key, want) in expected_references() {
+        let file = s(&root(pack).join("files").join(name));
+        let (words, result, shape) = if list.is_empty() {
+            (
+                vec!["--json", "settings", "--setting", key, "get", &file],
+                "settings_get",
+                "settings",
+            )
+        } else {
+            (
+                vec!["--json", "channels", "get", &file, "--list", list],
+                "channels_get",
+                "columns",
+            )
+        };
+        let got = value(&cli(&words));
+        assert_result(CLI_SCHEMA, Some(result), &got, key);
+        assert_eq!(named(&got, shape, key)["references"], want, "{key}");
+    }
 }

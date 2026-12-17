@@ -513,6 +513,14 @@ def tagged_api_cases():
          ['dangling-reference', 'tag'], [(1, 3)] + crew[1:],
          {'kind': 'refused', 'findings': [{'code': 'dangling-reference', 'severity': 'error', 'offset': at,
                                            'region': 'tp_image.crews'}]})
+    case('eligible_tag_refused', 'A member of kind 1 names spot 1, which is not eligible: refused.',
+         ['ineligible-target', 'tag'], [(1, 1)] + crew[1:],
+         {'kind': 'refused', 'findings': [{'code': 'ineligible-target', 'severity': 'error', 'offset': at,
+                                           'region': 'tp_image.crews'}]})
+    other = [(0, 1)] + crew[1:]
+    out['toypacket/api_edits/eligible_tag_other_table.tpimg'] = image_bytes(tagged_image(marks, spots, other))
+    case('eligible_tag_other_table', 'A member of kind 0 names mark 1: the condition on the spots does not apply.',
+         ['ineligible-target', 'tag'], other, {'kind': 'bytes', 'file': 'eligible_tag_other_table.tpimg'})
     return out
 
 
@@ -629,7 +637,15 @@ def edit_images():
     full = [chan(446000 + i, 'C%d' % i, 0, 1, 0) for i in range(CHANNEL_CAPACITY['TP1A'])]
     d_full = d_image('TP1A', full, [], [py_item(id=4, name='Solo', members=[1])],
                      py_index(slots=[3, 0, 0, 0, 0, 0, 0, 0], home=1))
-    return {'image_d_lists': d_lists, 'image_d_min': d_min, 'image_d_stale': d_stale, 'image_d_full': d_full}
+    # the `eligible` rules (ADR 0046): channel 0, the fallback target of the member lists and of the home channel, is an
+    # AM channel with a name that the member lists do not take; two lists have the same priority channel
+    bad = [dict(c) for c in chans]
+    bad[0] = chan(446006, 'Air', 2, 1, 0)
+    d_eligible = d_image('TP1A', bad, zones, [py_item(id=8, name='Dora', members=[2], priority=6),
+                                              py_item(id=5, name='Gama', members=[6], priority=6)],
+                         py_index(slots=[2, 4, 0, 0, 0, 0, 0, 0], home=3))
+    return {'image_d_lists': d_lists, 'image_d_min': d_min, 'image_d_stale': d_stale, 'image_d_full': d_full,
+            'image_d_eligible': d_eligible}
 
 
 def clone(im):
@@ -806,6 +822,17 @@ def edit_cases(images):
          [{'op': 'delete', 'table': 'tp.channels', 'index': 0}], None, base_name='image_d_full',
          findings=[{'code': 'min-members', 'severity': 'error', 'offset': table_at(full, 'lists') + 10,
                     'region': 'tp_image.lists'}])
+    bad = images['image_d_eligible']
+    case('eligible_fallback_refused', 'The home channel is deleted and its fallback, channel 0, is an AM channel: '
+         'refused.', ['delete', 'fallback', 'ineligible-target'], [{'op': 'delete', 'table': 'tp.channels', 'index': 2}],
+         None, base_name='image_d_eligible',
+         findings=[{'code': 'ineligible-target', 'severity': 'error', 'offset': table_at(bad, 'index') + 8,
+                    'region': 'tp_image.index'}])
+    case('eligible_member_fallback_refused', 'The only member of a list is deleted and the fallback member is not '
+         'eligible: refused.', ['delete', 'fallback-member', 'ineligible-target', 'min-members'],
+         [{'op': 'delete', 'table': 'tp.channels', 'index': 5}], None, base_name='image_d_eligible',
+         findings=[{'code': 'min-members', 'severity': 'error', 'offset': table_at(bad, 'lists') + 21 + 10,
+                    'region': 'tp_image.lists'}])
     case('pos_delete_min_members', 'Deleting the channel of the only used fixed slot would leave the slots without a '
          'member: refused.', ['delete', 'min-members'], [{'op': 'delete', 'table': 'tp.channels', 'index': 2}], None,
          base_name='image_d_full',
@@ -936,6 +963,39 @@ def api_edit_cases(images):
          {'fn': 'channels_delete', 'list': 'tp.channels', 'slots': [2]}, None, base_name='image_d_full',
          findings=[{'code': 'min-members', 'severity': 'error', 'offset': table_at(full, 'index'),
                     'region': 'tp_image.index'}])
+    # eligible targets (ADR 0046): a list takes no member named Air and no AM priority channel, the home channel is no
+    # AM channel
+    def list_set(name, text, covers, slot, values, result=None, findings=None, base_name='image_d_lists'):
+        case(name, text, covers + ['ineligible-target'],
+             {'fn': 'channels_set', 'list': 'tp.lists', 'slot': slot, 'values': values}, result, findings=findings,
+             base_name=base_name)
+
+    def refused(offset, code='ineligible-target', region='tp_image.lists'):
+        return {'code': code, 'severity': 'error', 'offset': offset, 'region': region}
+
+    gama = table_at(base, 'lists') + 21 * 2
+    for name, value, text in (('eligible_set', 5, 'An NFM channel becomes the priority channel.'),
+                              ('eligible_set_none', 0, 'The priority channel is cleared: none is always accepted.')):
+        im = clone(base)
+        tables_of(im)['lists'][1][2]['priority'] = value
+        list_set(name, text, ['set-in-place'], 5, {'priority': value}, py_derive(im))
+    list_set('eligible_set_refused', 'An AM channel as priority channel is refused.', ['set-in-place'], 5,
+             {'priority': 3}, findings=[refused(gama + 16)])
+    list_set('eligible_member_refused', 'A member named Air is refused.', ['set-in-place'], 5, {'members': [6, 4]},
+             findings=[refused(gama + 10)])
+    im = clone(base)
+    tables_of(im)['lists'][1][0]['name'] = 'Alfb'
+    list_set('eligible_stored_kept', 'The stored AM priority channel stays when the name of its list changes.',
+             ['set-in-place', 'stored-ineligible'], 7, {'name': 'Alfb'}, py_derive(im))
+    bad = images['image_d_eligible']
+    lists_at = table_at(bad, 'lists')
+    case('eligible_made_ineligible', 'Channel 5, the priority channel of two lists, changes to AM: refused, with each '
+         'list in the findings.', ['set-in-place', 'ineligible-target', 'referrer'],
+         {'fn': 'channels_set', 'list': 'tp.channels', 'slot': 5, 'values': {'mode': 'AM'}}, None,
+         base_name='image_d_eligible', findings=[refused(lists_at + 16), refused(lists_at + 21 + 16)])
+    list_set('eligible_set_fallback_refused', 'The members are cleared and the fallback member is not eligible: '
+             'refused.', ['set-in-place', 'fallback-member', 'min-members'], 5, {'members': []},
+             findings=[refused(lists_at + 21 + 10, 'min-members')], base_name='image_d_eligible')
     # settings
     im = clone(base)
     tables_of(im)['settings'][1][0]['lang'] = LANGS.index('fr')

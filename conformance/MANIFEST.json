@@ -2341,6 +2341,58 @@
    "sha256": "5e3959a81692c8df8fcc085bacbfdccca2f23a0eb1939c4375e020ac9faf8c6a",
    "size": 326
   },
+  "toypacket/api_edits/eligible_made_ineligible.json": {
+   "sha256": "1015e59dcdeca1d69e68bfd0bb1a41e600c2714613520c26242bf3bea818426a",
+   "size": 708
+  },
+  "toypacket/api_edits/eligible_member_refused.json": {
+   "sha256": "5cdbe5c342d2b52b5766b202329ff298bc6b1aecc283d0bf29b9fb39b9836913",
+   "size": 515
+  },
+  "toypacket/api_edits/eligible_set.json": {
+   "sha256": "b646cf6a630dc3786f8701ebabf4d40d4058074b784c28947cda9c9904da3068",
+   "size": 392
+  },
+  "toypacket/api_edits/eligible_set.tpimg": {
+   "sha256": "67023ec988eafa9173dcf0d0e51d9401862622397ab78e09397c5a2457870737",
+   "size": 310
+  },
+  "toypacket/api_edits/eligible_set_fallback_refused.json": {
+   "sha256": "08390c83d56bca3db9b32e37e4fadda4760fb225fb00e9847d2d9770c146f426",
+   "size": 582
+  },
+  "toypacket/api_edits/eligible_set_none.json": {
+   "sha256": "d58fd073dfeeca2c6c377866f8eeb37ea7f352c79836ef659b5561b2691bd0bd",
+   "size": 415
+  },
+  "toypacket/api_edits/eligible_set_none.tpimg": {
+   "sha256": "e515944fb123f3934fd1dd5b91cb62ec3eaf1a4eca2fe275f758b1c2fff0dac5",
+   "size": 310
+  },
+  "toypacket/api_edits/eligible_set_refused.json": {
+   "sha256": "6b4bf8183c933514a760dc3bf72174bffde1049e6d6e28e7e7f76babe3048944",
+   "size": 510
+  },
+  "toypacket/api_edits/eligible_stored_kept.json": {
+   "sha256": "31c6f93047ec37771becb6ed755297d5bbdd568c077912d6063601f92f4be3e6",
+   "size": 459
+  },
+  "toypacket/api_edits/eligible_stored_kept.tpimg": {
+   "sha256": "22a3cef0880520c8935c75aec07af8d1fa9e9403e223111c28f4c6510482993d",
+   "size": 310
+  },
+  "toypacket/api_edits/eligible_tag_other_table.json": {
+   "sha256": "fa1fee8a47680cd59dd7d1aff4fa065337f66c6505689d06c525cc4d22ea27bc",
+   "size": 669
+  },
+  "toypacket/api_edits/eligible_tag_other_table.tpimg": {
+   "sha256": "90f4913e199aa03d82644a958e7bcc8a8ec7aa8fe39be8841da75dac8a333c8e",
+   "size": 113
+  },
+  "toypacket/api_edits/eligible_tag_refused.json": {
+   "sha256": "9f3767f8416b96995701627309a4b74706cf951924b8f017d38f5a4749bf5539",
+   "size": 750
+  },
   "toypacket/api_edits/move_back.json": {
    "sha256": "2a06bf8bfe06f0b36323a23a2a41c9089d34905de449aae75be2863c8a648564",
    "size": 321
@@ -2973,6 +3025,14 @@
    "sha256": "fb146d3392361a913a99d6b9c7ed3ddc3ee24b421cf3145b13180f50ee036df4",
    "size": 180
   },
+  "toypacket/edits/eligible_fallback_refused.json": {
+   "sha256": "78285c4c74c98378b3679de987da7ca6f2db6c60546155215605339ba069141d",
+   "size": 539
+  },
+  "toypacket/edits/eligible_member_fallback_refused.json": {
+   "sha256": "c003ac7325f9baa619ed9b069c5394436987e55386c2780aa24407bd5197677d",
+   "size": 567
+  },
   "toypacket/edits/id_add_members_over.json": {
    "sha256": "ab648ed314ed446142518e0bafee024e3723083bb4769197fbff690348e89812",
    "size": 762
@@ -3368,6 +3428,30 @@
   "toypacket/files/image_c_narrow.tpimg": {
    "sha256": "4b336324220c66706e3d4ddc07353c0f4ed35d3ad371ac322554616e19311d19",
    "size": 136
+  },
+  "toypacket/files/image_d_eligible.detect.json": {
+   "sha256": "653d9780d1c641d1d907dd663656d89c176fe492001fcb7060a49032b2837cbc",
+   "size": 146
+  },
+  "toypacket/files/image_d_eligible.findings.json": {
+   "sha256": "73f9fc20ff854ee236d956e2c155f4eab971494d8cff77b0432e8e9e91de0f6c",
+   "size": 168
+  },
+  "toypacket/files/image_d_eligible.lossless.json": {
+   "sha256": "9571cbbc8d1c57b9707ad27110ecfb831034f6cc74b30cd0a62b6910667fe489",
+   "size": 2433
+  },
+  "toypacket/files/image_d_eligible.plain.json": {
+   "sha256": "9571cbbc8d1c57b9707ad27110ecfb831034f6cc74b30cd0a62b6910667fe489",
+   "size": 2433
+  },
+  "toypacket/files/image_d_eligible.secrets.json": {
+   "sha256": "1541cb377385894476230dbb3223f8c11e3c8a3ee950f9f3e42723674d00a746",
+   "size": 215
+  },
+  "toypacket/files/image_d_eligible.tpimg": {
+   "sha256": "f963329361fc820e1e1158f52eee2811d8d4f995fe7bff0c845978c4829b01c6",
+   "size": 289
   },
   "toypacket/files/image_d_full.detect.json": {
    "sha256": "3252c0f40494b76b5642e528d51793fcffc40a9ae6ca51a15caf6920338f9d7e",

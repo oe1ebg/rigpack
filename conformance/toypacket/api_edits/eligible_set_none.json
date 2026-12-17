@@ -1,0 +1,22 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.lists",
+  "slot": 5,
+  "values": {
+   "priority": 0
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "ineligible-target"
+ ],
+ "description": "The priority channel is cleared: none is always accepted.",
+ "name": "eligible_set_none",
+ "outcome": {
+  "file": "eligible_set_none.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

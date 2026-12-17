@@ -250,3 +250,38 @@ describe('the limits of the lists (ADR 0046)', () => {
     expect(members?.limits).toEqual({ capacity: 6, minimum: 1 });
   });
 });
+
+describe('eligible targets and the references of a column or a setting', () => {
+  const file = (pack: string, name: string) => {
+    const base = readBytes(pack, 'files', name);
+    return { base, document: rigpack.exportDocument(base, { lossless: true }) };
+  };
+  const ne = (field: string, value: string) => [{ field, op: 'ne', value, values: null }];
+
+  it('takes an eligible target and none, and refuses an ineligible one', () => {
+    const { base, document } = file('toypacket', 'image_d_lists.tpimg');
+    for (const [priority, applied] of [[5, true], [0, true], [3, false]] as const) {
+      const r = rigpack.channelsSet(document, 'tp.lists', 5, { priority }, { template: base });
+      expect(r.applied).toBe(applied);
+      expect(r.findings.map((f) => (f as { code: string }).code)).toEqual(applied ? [] : ['ineligible-target']);
+    }
+  });
+
+  it('gives one entry per reference', () => {
+    const column = (name: string, list: string, key: string) => {
+      const { base, document } = file('toypacket', name);
+      return rigpack.channelsGet(document, list, { template: base }).columns.find((c) => c.key === key)?.references;
+    };
+    const member = { base: 0, none: [], target_key: 'target' };
+    expect(column('image_d_tagged.tpimg', 'tp.crews', 'crew')).toEqual([
+      { ...member, list: 'tp.marks', tag: { key: 'kind', value: 0 } },
+      { ...member, list: 'tp.spots', tag: { key: 'kind', value: 1 }, eligible: ne('name', 'Sp1') },
+    ]);
+    expect(column('image_d_lists.tpimg', 'tp.lists', 'members')).toStrictEqual([
+      { list: 'tp.channels', base: 1, none: [0], eligible: ne('name', 'Air') },
+    ]);
+    const { base, document } = file('toyclone', 'image_a_basic.tcimg');
+    const got = rigpack.settingsGet(document, { setting: 'scan_list', template: base });
+    expect(got.settings[0]?.references).toEqual([{ list: 'tc.channels', base: 0, none: [] }]);
+  });
+});

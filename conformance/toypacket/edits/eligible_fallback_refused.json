@@ -1,0 +1,29 @@
+{
+ "base": "files/image_d_eligible.tpimg",
+ "covers": [
+  "delete",
+  "fallback",
+  "ineligible-target"
+ ],
+ "description": "The home channel is deleted and its fallback, channel 0, is an AM channel: refused.",
+ "edits": [
+  {
+   "index": 2,
+   "op": "delete",
+   "table": "tp.channels"
+  }
+ ],
+ "name": "eligible_fallback_refused",
+ "outcome": {
+  "findings": [
+   {
+    "code": "ineligible-target",
+    "offset": 270,
+    "region": "tp_image.index",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

@@ -1,0 +1,9 @@
+{
+ "base": "image_d_eligible",
+ "case": "image_d_eligible",
+ "findings": [],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "1.0.0"
+}

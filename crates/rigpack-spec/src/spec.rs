@@ -21,7 +21,7 @@ use crate::dependencies::DependencyDef;
 use crate::error::{Error, Result};
 use crate::masks::MaskDef;
 use crate::schema;
-use crate::tables::{refuse_unbuilt_list_rules, DerivedDef, Identity, RefDef, TableDef};
+use crate::tables::{check_list_rule_versions, DerivedDef, Identity, RefDef, TableDef};
 
 // ---------------------------------------------------------------------------------------------- fields.json
 
@@ -1102,7 +1102,7 @@ impl Spec {
                 used.map(|x| x.key.as_str()),
             )?;
         }
-        refuse_unbuilt_list_rules(need("fields.json")?, &f.schema_version)?;
+        check_list_rule_versions(need("fields.json")?, &f.schema_version)?;
         let info: VersionInfo = parse_file("version.json", need("version.json")?)?;
         if info.spec_version != f.spec_version {
             return Err(Error::Spec(format!(

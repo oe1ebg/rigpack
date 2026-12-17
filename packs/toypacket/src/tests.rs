@@ -923,7 +923,10 @@ fn an_id_table_gives_the_smallest_unused_id_and_refuses_a_duplicate_and_a_move()
     let mut e = lossless(&p)["lists"][0].clone();
     e.as_object_mut().unwrap().remove("id");
     e["name"] = json!("Aa");
-    let EditOutcome::Applied(a) = KIT
+    // the copy is a new entry: it may not name the ineligible channels of the source (ADR 0046)
+    e["priority"] = json!(0);
+    e["members"] = json!([2]);
+    let outcome = KIT
         .edit(
             &p,
             &[Edit::Add {
@@ -932,9 +935,10 @@ fn an_id_table_gives_the_smallest_unused_id_and_refuses_a_duplicate_and_a_move()
                 entry: e.clone(),
             }],
         )
-        .unwrap()
-    else {
-        panic!("applied");
+        .unwrap();
+    let a = match outcome {
+        EditOutcome::Applied(a) => a,
+        EditOutcome::Refused(f) => panic!("{f:?}"),
     };
     assert_eq!(
         a.document["lists"][0]["id"], 1,

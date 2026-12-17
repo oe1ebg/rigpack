@@ -1,0 +1,43 @@
+{
+ "base": "files/image_d_tagged.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.crews",
+  "slot": 0,
+  "values": {
+   "crew": [
+    {
+     "kind": 0,
+     "target": 1
+    },
+    {
+     "kind": 1,
+     "target": 0
+    },
+    {
+     "kind": 0,
+     "target": 1
+    },
+    {
+     "kind": 1,
+     "target": 1
+    },
+    {
+     "kind": 9,
+     "target": 1
+    }
+   ]
+  }
+ },
+ "covers": [
+  "ineligible-target",
+  "tag"
+ ],
+ "description": "A member of kind 0 names mark 1: the condition on the spots does not apply.",
+ "name": "eligible_tag_other_table",
+ "outcome": {
+  "file": "eligible_tag_other_table.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

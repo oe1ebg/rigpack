@@ -1,0 +1,30 @@
+{
+ "base": "files/image_d_eligible.tpimg",
+ "covers": [
+  "delete",
+  "fallback-member",
+  "ineligible-target",
+  "min-members"
+ ],
+ "description": "The only member of a list is deleted and the fallback member is not eligible: refused.",
+ "edits": [
+  {
+   "index": 5,
+   "op": "delete",
+   "table": "tp.channels"
+  }
+ ],
+ "name": "eligible_member_fallback_refused",
+ "outcome": {
+  "findings": [
+   {
+    "code": "min-members",
+    "offset": 251,
+    "region": "tp_image.lists",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

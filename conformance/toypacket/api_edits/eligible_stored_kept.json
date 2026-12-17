@@ -1,0 +1,23 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.lists",
+  "slot": 7,
+  "values": {
+   "name": "Alfb"
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "stored-ineligible",
+  "ineligible-target"
+ ],
+ "description": "The stored AM priority channel stays when the name of its list changes.",
+ "name": "eligible_stored_kept",
+ "outcome": {
+  "file": "eligible_stored_kept.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

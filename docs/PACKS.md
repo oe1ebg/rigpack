@@ -1399,9 +1399,31 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
     reference, where `tag.field` is the document key of the tag field. It has no `x-reference`.
   - **Example:** toypacket's crew member records over the tables `tp.marks` and `tp.spots`
     (`conformance/toypacket/edits/tag_*.json`, `api_edits/tag_*.json`).
-- **Not supported yet: `eligible` of a reference (ADR 0046).** `Spec::new` refuses it, so no pack loads with a rule
-  that has no effect. In a `fields.json` below schema 1.2.0 the refusal names the version that the property needs. At
-  1.2.0 or later it says that this kit does not support the property yet. Both refusals name the key and the property.
+- **Eligible targets (schema 1.2.0, ADR 0046 D5).** A reference may declare
+  `"eligible": [{"field": "<key>", "op": "ne", "value": "AM"}]`: conditions on fields of the record of the target
+  table, with the operators and the comparison of a dependency condition (`eq`, `ne`, `in`, `not_in`). A target is
+  eligible when every condition holds for the entry it names. A tagged reference has its own conditions per table.
+  - **The loader refuses** a condition on an unknown field, on a field of another record, on a secret field or on a
+    field without a document key, and a value that the field cannot hold. The error names the reference and the field.
+  - **New names.** An edit that newly names an ineligible target is refused with `ineligible-target`: a set, a set that
+    creates an entry, an add, a duplicate, a bulk set, a settings call and a declared side effect. `none` and `keep`
+    values are always accepted. A value that names no live entry is still `dangling-reference`.
+  - **Stored references stay.** A stored value that names an ineligible target blocks no other edit. A list may be
+    given again, shortened or extended, as long as it names that target no more often than before under the same
+    reference. Parse, import, build and check do not use the rule.
+  - **Referrers.** An edit that makes a referenced, until then eligible target ineligible (itself, through a side
+    effect or through a derived value) is refused, with one finding per referrer. A value in a slot that is not live is
+    no referrer. A move with `on_move: stay` is not checked for eligibility: it names other entries as before.
+  - **A bulk set** is judged item by item in the order of the call. The call is atomic.
+  - **Fallbacks.** A delete with `on_delete: fallback` that would set an ineligible fallback entry is refused with
+    `ineligible-target`; in a `position` table this includes the neighbour that replaces a deleted fallback entry. The
+    fallback member of `min_members` is never set when it is not eligible: the edit is refused with `min-members`.
+  - **`references` in the results.** `channels_get` gives each column, and `settings_get` each setting, one entry per
+    reference of the field in dictionary order (`column_reference` of the results schema): `list`, `base`, `none`,
+    and, when they apply, `keep`, `target_key`, `tag`, `name_key` and `eligible`. A field without a reference and a
+    file-only column have no `references` key.
+  - **Example:** toypacket's `tp.list_members`, `tp.list_priority`, `tp.index_home` and `tp.r_crew_spot`
+    (`conformance/toypacket/edits/eligible_*.json`, `api_edits/eligible_*.json`).
 
 ## 13. Container fields: checksums, load length, value policy (schema 0.1.6, checksums and scales 0.1.9)
 
