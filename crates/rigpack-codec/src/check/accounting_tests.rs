@@ -40,6 +40,22 @@ fn build_with(
     table: Option<usize>,
     tweak: &dyn Fn(&mut Value),
 ) -> &'static Spec {
+    build_spec(rules, seen, extra, table, tweak, &|_| {})
+}
+
+/// The spec of [`spec`] without rules, with changes of the fields and the undecoded documents before it loads.
+fn build_ranges(fields: &dyn Fn(&mut Value), undecoded: &dyn Fn(&mut Value)) -> &'static Spec {
+    build_spec(false, true, &[], None, fields, undecoded)
+}
+
+fn build_spec(
+    rules: bool,
+    seen: bool,
+    extra: &[ValueRule],
+    table: Option<usize>,
+    tweak: &dyn Fn(&mut Value),
+    tweak_undecoded: &dyn Fn(&mut Value),
+) -> &'static Spec {
     let mut fields = json!({
         "schema_version": "1.0.0", "spec_version": "1.0.0",
         "formats": [marks(json!({"key": "acct_file", "name": "A", "radio": "Acct",
@@ -98,11 +114,12 @@ fn build_with(
     if !seen {
         unk.as_object_mut().unwrap().remove("values_seen");
     }
-    let undecoded = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "ranges": [
+    let mut undecoded = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "ranges": [
         unk,
         marks(json!({"key": "acct_file.spare", "format": "acct_file", "layouts": ["l"], "kind": "zero", "seen": "0",
             "field": "acct.item.spare"})),
     ]});
+    tweak_undecoded(&mut undecoded);
     let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Acct"]});
     let mut files = vec![
         ("fields.json", fields),
@@ -1170,4 +1187,111 @@ fn a_selector_value_without_a_case_is_a_finding_at_the_selected_field() {
             ("value", Some(21), "acct_file.items")
         ]
     );
+}
+
+// ---------------------------------------------------------------------------------- ranges placed by a derived field
+
+/// The accounting spec with a counted region of two one-byte records `demo.status` in place of the zero region
+/// (offsets 8 to 11, four records): a raw byte, a derived flag (bit 0) and the other bits (`rest`), which an
+/// undecoded range of `kind` places. `derived` marks `rest` as derived.
+fn status_spec(kind: &'static str, derived: bool) -> &'static Spec {
+    build_ranges(
+        &move |fields| {
+            fields["regions"][1] = marks(
+                json!({"key": "acct_file.status", "format": "acct_file", "layouts": ["l", "var"],
+                "offset": 8, "size": 4, "kind": "decoded", "name": "Status", "record": "demo.status", "count": 4}),
+            );
+            fields["records"].as_array_mut().unwrap().push(marks(
+                json!({"key": "demo.status", "name": "Status", "size": 1}),
+            ));
+            let flds = fields["fields"].as_array_mut().unwrap();
+            flds.push(marks(
+                json!({"key": "demo.status.raw", "record": "demo.status", "offset": 0, "size": 1,
+                "type": "u8", "kind": "decoded"}),
+            ));
+            flds.push(marks(
+                json!({"key": "demo.status.beep", "record": "demo.status", "offset": 0, "size": 1,
+                "type": "flag", "mask": "0x01", "kind": "decoded", "derived": true}),
+            ));
+            flds.push(marks(
+                json!({"key": "demo.status.rest", "record": "demo.status", "offset": 0, "size": 1,
+                "type": "u8", "mask": "0xFE", "kind": "unknown", "derived": derived}),
+            ));
+        },
+        &move |undecoded| {
+            undecoded["ranges"].as_array_mut().unwrap().push(marks(
+                json!({"key": "demo.status.rest", "format": "acct_file", "layouts": ["l"], "kind": kind,
+                "seen": "x", "field": "demo.status.rest"}),
+            ));
+        },
+    )
+}
+
+/// `good()` with the byte 0x08 in the second and the last status record.
+fn status_bytes() -> Vec<u8> {
+    let mut b = good();
+    b[9] = 0x08;
+    b[11] = 0x08;
+    b
+}
+
+#[test]
+fn an_unknown_range_on_a_derived_field_gives_no_finding() {
+    assert!(run(status_spec("unknown", true), &status_bytes(), "l").is_empty());
+}
+
+#[test]
+fn a_zero_range_on_a_derived_field_gives_no_finding() {
+    assert!(run(status_spec("zero", true), &status_bytes(), "l").is_empty());
+}
+
+#[test]
+fn a_range_on_a_field_that_is_not_derived_is_checked() {
+    let found = |kind| run(status_spec(kind, false), &status_bytes(), "l");
+    let expect = |code: &str, severity| {
+        [9, 11].map(|at| {
+            (
+                code.to_owned(),
+                Some(at),
+                "acct_file.status".to_owned(),
+                severity,
+            )
+        })
+    };
+    assert_eq!(
+        found("unknown"),
+        expect("known-undecoded", Severity::Warning)
+    );
+    assert_eq!(found("zero"), expect("unknown-bytes", Severity::Error));
+    // one byte, one warning
+    let mut b = good();
+    b[9] = 0x08;
+    assert_eq!(
+        run(status_spec("unknown", false), &b, "l"),
+        expect("known-undecoded", Severity::Warning)[..1]
+    );
+}
+
+#[test]
+fn a_range_with_its_own_place_is_checked_when_it_names_a_derived_field() {
+    let s = build_ranges(&|_| {}, &|undecoded| {
+        undecoded["ranges"][0]["field"] = json!("acct.head.version");
+    });
+    let derived = build_ranges(
+        &|fields| fields["fields"][0]["derived"] = json!(true),
+        &|undecoded| undecoded["ranges"][0]["field"] = json!("acct.head.version"),
+    );
+    let mut b = good();
+    b[12..16].copy_from_slice(&[0, 0, 9, 9]);
+    for spec in [s, derived] {
+        assert_eq!(
+            run(spec, &b, "l"),
+            [(
+                "known-undecoded".into(),
+                Some(14),
+                "acct_file.unk".into(),
+                Severity::Warning
+            )]
+        );
+    }
 }

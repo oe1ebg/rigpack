@@ -290,6 +290,11 @@ usually lists:
   regions of the detected format from `Format::regions` (`Ctx::format`), so a format whose record sizes are known only
   at run time (toypacket) gets run-time strides (`record_stride`): a field that does not lie wholly inside the stride
   is skipped, as in `Codec::decode_record_sized`. Without a format it falls back to the regions of the spec.
+- Undecoded ranges and derived fields. The accounting skips a range of `undecoded.json` of kind `unknown` or `zero`
+  that is placed only by a `field` with the field property `derived: true`, because another field already covers
+  those bytes. It checks a range on a field that is not derived, and a range with its own `regions`, `offset` and
+  `size` (also when it names a derived field), as usual. The field property `derived: true` is not the top-level
+  `derived` list of `fields.json`, which describes values that the kit recomputes on a table edit.
 - The value rules of the accounting. An enum code that the enum lists neither as a value nor as a raw value is the rule
   `field_enum`; a number below `min`, above `max` or off the `step` grid is the rule `field_range`. Each has its own
   entry in `check.json` (code, severity, `fatal`). `field_value` is kept as a compatibility alias: the kit takes the
