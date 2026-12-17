@@ -216,7 +216,12 @@ impl<'a> Engine<'a> {
             None => Value::from(target),
             Some(f) => {
                 let mut m = Map::new();
-                for other in spec.fields_of(&f.record) {
+                let record = l.field.element.as_deref().unwrap_or(&f.record);
+                for other in spec
+                    .inline_records(record)
+                    .into_iter()
+                    .flat_map(|(r, _)| spec.fields_of(r))
+                {
                     if let (Some(k), Some(d)) = (&other.doc_key, &other.default) {
                         m.insert(k.clone(), d.clone());
                     }
@@ -284,7 +289,7 @@ impl<'a> Engine<'a> {
             .unwrap_or(0);
         let at = self
             .loc
-            .field(&f.record, element, f.offset)
+            .field(l.place.0, element, l.place.1)
             .unwrap_or((0, String::new()));
         let mut finding = self.finding(code, &f.key, at, message);
         finding.path = Some(path.join("."));

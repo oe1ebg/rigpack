@@ -140,7 +140,13 @@ pub struct MemberList<'a> {
     pub target: Option<&'a Field>,
     /// Document path pattern of the list.
     pub path: &'a str,
+    /// Where a file holds the field: a record and the offset in it. For a field of a record inside a table record,
+    /// these are the table record and the offset from its start.
+    pub place: (&'a str, usize),
 }
+
+/// A table record and the records at one document path of it, each with its offset in the table record.
+type RecordsAt<'a> = (&'a str, Vec<(&'a str, usize)>);
 
 /// A value of the document that names an entry of a table.
 #[derive(Debug, Clone, Deserialize)]
@@ -450,8 +456,14 @@ impl Spec {
             if r.none.contains(&fb.target) || r.keep.contains(&fb.target) {
                 return bad("the fallback target is a none or keep value of the reference");
             }
-            let Some(target) = l.target else { continue };
-            for other in self.fields_of(&target.record) {
+            let (Some(target), Some(member)) = (l.target, l.field.element.as_deref()) else {
+                continue;
+            };
+            for other in self
+                .inline_records(member)
+                .into_iter()
+                .flat_map(|(r, _)| self.fields_of(r))
+            {
                 if other.key == target.key
                     || other.doc_key.is_none()
                     || other.derived
@@ -480,11 +492,13 @@ impl Spec {
                 continue;
             }
             if f.count.is_some() {
+                let container = r.path.rsplit_once('.').map_or("", |(c, _)| c);
                 out.push(MemberList {
                     field: f,
                     reference: r,
                     target: None,
                     path: &r.path,
+                    place: self.place(self.records_at(container).as_ref(), f),
                 });
                 continue;
             }
@@ -493,16 +507,24 @@ impl Spec {
                 continue;
             };
             let container = list.rsplit_once('.').map_or("", |(c, _)| c);
-            let at = self.record_at(container);
+            let at = self.records_at(container);
             for holder in &self.fields {
                 // A prefix below no table names no record: then the holder is in none of the table records.
-                let in_prefix = match at {
-                    Some(record) => holder.record == record,
-                    None => self.tables.iter().all(|t| t.record != holder.record),
+                let in_prefix = match &at {
+                    Some((_, records)) => records.iter().any(|(r, _)| *r == holder.record),
+                    None => self.tables.iter().all(|t| {
+                        self.inline_records(&t.record)
+                            .iter()
+                            .all(|(r, _)| *r != holder.record)
+                    }),
                 };
                 if in_prefix
                     && holder.count.is_some()
-                    && holder.element.as_deref() == Some(f.record.as_str())
+                    && holder.element.as_deref().is_some_and(|e| {
+                        self.inline_records(e)
+                            .iter()
+                            .any(|(r, _)| *r == f.record.as_str())
+                    })
                     && holder.doc_key.as_deref() == Some(last_segment(list))
                 {
                     out.push(MemberList {
@@ -510,6 +532,7 @@ impl Spec {
                         reference: r,
                         target: Some(f),
                         path: list,
+                        place: self.place(at.as_ref(), holder),
                     });
                 }
             }
@@ -517,8 +540,27 @@ impl Spec {
         out
     }
 
-    /// The record at the document path `path`, when the path starts at the list of a table.
-    fn record_at(&self, path: &str) -> Option<&str> {
+    /// `record` and the records it holds through fields without a `doc_key` (their fields are keys of `record` in a
+    /// document), each with its offset in `record`.
+    pub fn inline_records<'a>(&'a self, record: &'a str) -> Vec<(&'a str, usize)> {
+        let mut out = vec![(record, 0)];
+        let mut next = 0;
+        while let Some(&(rec, base)) = out.get(next) {
+            next += 1;
+            for f in self.fields_of(rec).filter(|f| f.doc_key.is_none()) {
+                if let Some(el) = f.element.as_deref() {
+                    if out.iter().all(|(r, _)| *r != el) {
+                        out.push((el, base + f.offset));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The table record and the records at the document path `path`, each with its offset in the table record, when the
+    /// path starts at the list of a table.
+    fn records_at(&self, path: &str) -> Option<RecordsAt<'_>> {
         let segments: Vec<&str> = path.split('.').collect();
         let (table, rest) = self
             .tables
@@ -529,14 +571,29 @@ impl Spec {
                 Some((t, rest.strip_prefix(&["*"])?))
             })
             .min_by_key(|(_, rest)| rest.len())?;
-        rest.iter()
-            .filter(|s| **s != "*")
-            .try_fold(table.record.as_str(), |record, s| {
-                self.fields_of(record)
-                    .find(|f| f.doc_key.as_deref() == Some(*s) && f.element.is_some())?
-                    .element
-                    .as_deref()
-            })
+        let records = rest.iter().filter(|s| **s != "*").try_fold(
+            self.inline_records(&table.record),
+            |records, s| {
+                let (f, base) = records.iter().find_map(|&(record, base)| {
+                    self.fields_of(record)
+                        .find(|f| f.doc_key.as_deref() == Some(*s) && f.element.is_some())
+                        .map(|f| (f, base + f.offset))
+                })?;
+                let inner = self.inline_records(f.element.as_deref()?);
+                Some(inner.into_iter().map(|(r, o)| (r, base + o)).collect())
+            },
+        )?;
+        Some((table.record.as_str(), records))
+    }
+
+    /// Where a file holds `field`: the record and the offset in it. A field of a record inside a table record is at its
+    /// offset in the table record.
+    fn place<'a>(&self, at: Option<&RecordsAt<'a>>, field: &'a Field) -> (&'a str, usize) {
+        at.and_then(|(table, records)| {
+            let (_, base) = records.iter().find(|(r, _)| *r == field.record)?;
+            Some((*table, base + field.offset))
+        })
+        .unwrap_or((field.record.as_str(), field.offset))
     }
 
     /// Whether any layout stores the list of `record` with a count, in a region or in a counted record field.

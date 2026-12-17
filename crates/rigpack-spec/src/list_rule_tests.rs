@@ -254,6 +254,42 @@ fn a_record_that_a_listed_record_holds_once_has_the_count_of_the_list() {
 }
 
 #[test]
+fn a_member_list_in_an_inline_sub_record_is_matched_and_placed_in_the_table_record() {
+    let s = loaded(|f| {
+        let records = f["records"].as_array_mut().unwrap();
+        for (key, size) in [("demo.m", 1), ("demo.base", 2), ("demo.outer", 4)] {
+            records.push(marks(json!({"key": key, "name": "R", "size": size})));
+        }
+        let list = records.iter_mut().find(|r| r["key"] == "demo.list");
+        list.unwrap()["size"] = json!(2);
+        let fields = f["fields"].as_array_mut().unwrap();
+        fields[5] = marks(
+            json!({"key": "demo.list.members", "record": "demo.base", "offset": 0,
+            "size": 2, "count": 2, "type": "record", "element": "demo.m", "kind": "decoded",
+            "doc_key": "members"}),
+        );
+        fields.push(marks(
+            json!({"key": "demo.outer.base", "record": "demo.outer", "offset": 2, "size": 2,
+            "type": "record", "element": "demo.base", "kind": "decoded"}),
+        ));
+        fields.push(marks(
+            json!({"key": "demo.m.t", "record": "demo.m", "offset": 0, "size": 1,
+            "type": "u8", "kind": "decoded", "doc_key": "t"}),
+        ));
+        f["tables"].as_array_mut().unwrap().push(marks(
+            json!({"key": "outers", "path": "outers", "record": "demo.outer", "identity": "position"}),
+        ));
+        f["references"][1]["field"] = json!("demo.m.t");
+        f["references"][1]["path"] = json!("outers.*.members.*.t");
+        f["fields"][5]["min_members"] = fallback(1);
+    });
+    let lists = s.member_lists();
+    assert_eq!(lists.len(), 1);
+    assert_eq!(lists[0].field.key, "demo.list.members");
+    assert_eq!(lists[0].place, ("demo.outer", 2));
+}
+
+#[test]
 fn a_member_record_list_belongs_to_the_record_of_its_path() {
     let s = loaded(|f| {
         let records = f["records"].as_array_mut().unwrap();
