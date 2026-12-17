@@ -13,7 +13,7 @@ export interface RadioStatus {
   text: string;
 }
 
-export type ViewId = 'overview' | 'list' | 'settings' | 'bytes' | 'diff' | 'export' | 'radio' | 'write';
+export type ViewId = 'findings' | 'overview' | 'list' | 'settings' | 'bytes' | 'diff' | 'export' | 'radio' | 'write';
 
 export interface UiState {
   view: ViewId;
@@ -32,6 +32,10 @@ export interface UiState {
   filters: ColumnFilters;
   /** A request to put the focus on a field of the inspector; `n` counts the requests so the same field can be asked again. */
   focus: { field: string; n: number } | null;
+  /** The search text of the Settings view; a view setting only. */
+  settingsFind: string;
+  /** A request to put the focus on a setting of the form; the form takes it once. */
+  settingFocus: { key: string } | null;
   radio: RadioStatus;
 }
 
@@ -90,6 +94,8 @@ const INITIAL: UiState = {
   sort: null,
   filters: {},
   focus: null,
+  settingsFind: '',
+  settingFocus: null,
   radio: NO_RADIO,
 };
 
@@ -141,6 +147,20 @@ export class UiStore implements Readable<UiState> {
   /** Show every entry again: the search, the filters and the sort are cleared. The document is not touched. */
   clearView(): void {
     this.patch({ find: '', sort: null, filters: {} });
+  }
+
+  setSettingsFind(settingsFind: string): void {
+    this.patch({ settingsFind });
+  }
+
+  /** Show the Settings view with `key` as the current setting and ask for the focus on it. */
+  openSetting(key: string): void {
+    this.patch({ view: 'settings', setting: key, settingFocus: { key } });
+  }
+
+  /** The focus request was served. */
+  settingFocused(): void {
+    this.patch({ settingFocus: null });
   }
 
   selectSetting(setting: string | null): void {

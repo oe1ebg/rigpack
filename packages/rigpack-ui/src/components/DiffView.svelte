@@ -3,13 +3,17 @@
   import { secretKeys } from '../logic/settingsForm.js';
   import type { Platform } from '../logic/platform.js';
   import type { Session, SessionState } from '../logic/session.js';
+  import StatePanel from './StatePanel.svelte';
 
   interface Props {
     st: SessionState;
     session: Session;
     platform: Platform;
+    /** Offers "Open a file" for a document, which has no bytes. */
+    onopen?: () => void;
   }
-  let { st, session, platform }: Props = $props();
+  let { st, session, platform, onopen }: Props = $props();
+  const comparing = $derived(st.pending.includes('compare'));
 
   const got = $derived(st.document ? session.settings() : null);
   const view = $derived(describeDiff(st.diff, secretKeys(got?.ok ? got.value : null)));
@@ -18,10 +22,10 @@
 <section>
   <h2>Compare</h2>
   {#if st.source?.kind !== 'file'}
-    <p class="muted">The comparison needs a codeplug file. Open one first.</p>
+    <StatePanel kind="empty" text="The comparison needs a codeplug file. Open one first." actions={onopen ? [{ label: 'Open a file…', run: onopen }] : []} />
   {:else}
     <div class="row">
-      <button type="button" class="primary" onclick={() => session.openSecondWith(platform)}>Compare with another file…</button>
+      <button type="button" class="primary" disabled={comparing} onclick={() => session.openSecondWith(platform)}>Compare with another file…</button>
       <button type="button" onclick={() => session.diffWithBuilt(st.inputReport?.ok === false)} disabled={!st.dirty}>Compare with the file built from my edits</button>
     </div>
 
@@ -58,7 +62,7 @@
         </div>
       {/if}
     {:else}
-      <p class="muted">Pick a second file to compare with <strong>{st.source.name}</strong>.</p>
+      <StatePanel kind="empty" text={`Pick a second file to compare with ${st.source.name}.`} actions={comparing ? [] : [{ label: 'Choose a file…', run: () => void session.openSecondWith(platform) }]} />
     {/if}
   {/if}
 </section>

@@ -106,3 +106,11 @@ accessibility standard.
 | focus indicator | pass: `shell.spec.ts` compares the outline of every Tab stop with the tokens | pass: `tokens.spec.ts` checks the outline of an inspector input | not tested |
 | focus after close | not applicable | not applicable | pass: the focus is not left on the page body (`editor.spec.ts`) |
 | text size 200 percent | the toolbar and navigation are measured in `shell.spec.ts`; the entry commands and the sort and filter controls in `editor.spec.ts`; the grid cells are not measured | `editor.spec.ts` measures the inspector inputs and labels | `editor.spec.ts` measures the delete confirmation and, on toypacket, the new-entry form |
+
+## 5. Settings, findings and shared states
+
+The advanced shell has a Findings section, a grouped settings form with its own search and help in the inspector, and one form
+for loading, empty, error and partial-failure states. `packages/rigpack-ui/README.md` describes their behaviour. The contextual
+help uses the field data of `settingsGet`; it does not show the dictionary's help text, because the get results do not carry it.
+The browser tests are in `packages/rigpack-ui/tests/e2e/settings.spec.ts`. Import as one undoable edit and the close guard stay
+open (ADR 0043 decision 9).

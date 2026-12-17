@@ -40,3 +40,7 @@ Playwright in headless Chromium (one project) over a harness page. SPEC R15, ADR
 Run: `pnpm -r build`, then `just browser-tier` (once), then `pnpm --filter rigpack-ui run test:e2e`. `tools/ci.sh --integration`
 runs it when Chromium is installed and skips it otherwise. The vitest projects never collect this folder, and its files are
 not part of the coverage numbers.
+
+`settings.spec.ts` covers the advanced shell: the toyclone case `channel_and_setting` from the Findings section to the saved
+files, a keyboard-only search, edit and undo of a setting, a text size of 200 percent, the setting link of the toypacket check
+fixture `range_out_of_bounds`, and wide views at a viewport of 1280 pixels in both densities.

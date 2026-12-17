@@ -78,3 +78,16 @@ one undo step, and a finding that names a field links to it. The gaps of the com
 `tests/e2e/` holds the end-to-end tests (Playwright, Chromium only): a harness page that mounts the App from source with the
 built rigpack-js and an in-memory Platform, and one test that edits a synthetic image through the page. See
 `tests/e2e/README.md`. It is outside coverage.
+
+## Findings, settings and shared states of the advanced shell
+
+- **Findings** is the first section. It names the file and its verdict, and after an edit also the check of the edited document.
+  A finding that names a setting or a field of a list entry is a button that opens it. Findings of an earlier state of the
+  document have no link. The findings area above the workspace is absent while this section is shown.
+- **Settings** shows the settings in their declared groups and order, with labels and display units, all from `settingsGet`.
+  A number with a display format is typed in its display unit, also in the existing `App`, which uses the same form. The view has
+  its own search over label, key and group. The inspector explains the current setting. A secret setting is a placeholder
+  without a control.
+- **Shared states**: loading, empty, error and partial-failure states use one component. A pending open, import or compare can be
+  cancelled; a file that arrives later is ignored. A failed read of one part offers "Try again" and leaves the other parts
+  usable. A failed check after an edit keeps the edit and offers "Check again". The dictionary's help text of a field is not shown.

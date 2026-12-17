@@ -24,7 +24,7 @@
     <button type="button" onclick={() => session.undo()} disabled={!st.canUndo}>Undo</button>
     <button type="button" onclick={() => session.redo()} disabled={!st.canRedo}>Redo</button>
     <button type="button" onclick={() => session.revert()} disabled={!st.dirty}>Revert</button>
-    {#if platform}<button type="button" onclick={() => session.saveEdited(platform)} disabled={!st.dirty}>Save edited file…</button>{/if}
+    {#if platform}<button type="button" onclick={() => session.guardSave(session.saveEdited(platform))} disabled={!st.dirty}>Save edited file…</button>{/if}
     <button type="button" onclick={() => session.close()}>Close</button>
   {/if}
 </div>

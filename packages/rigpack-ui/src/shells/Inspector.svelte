@@ -7,7 +7,7 @@
   import type { Rec } from '../logic/doc.js';
   import { isRedacted, REDACTED_TEXT } from '../logic/format.js';
   import type { Session, SessionState } from '../logic/session.js';
-  import { formOf, rangeHint } from '../logic/settingsForm.js';
+  import { formOf, helpOf } from '../logic/settingsForm.js';
   import type { ChannelList, ChannelsGetResult } from 'rigpack-js';
   import type { UiState } from '../state/ui.js';
 
@@ -219,11 +219,14 @@
     {/each}
     {#if refusal}<p class="error-text" role="alert">{refusal}</p>{/if}
   {:else if field}
-    <h3>{field.key}</h3>
-    <p class="hint">Type: {field.type}{rangeHint(field) ? `, ${rangeHint(field)}` : ''}</p>
-    {#if field.reason && !field.readOnly}<p class="hint reason" data-reason={field.key}>{field.reason}</p>{/if}
-    {#if field.readOnly}<p class="hint">This setting is read only.</p>{/if}
-    {#if field.effects.length > 0}<p class="hint">A change {field.effects.join('; ')}.</p>{/if}
+    {@const help = helpOf(field)}
+    <h3>{help.heading}</h3>
+    {#if help.key}<p class="hint">Key: {help.key}</p>{/if}
+    <p class="hint">Group: {help.group}</p>
+    <p class="hint">Type: {help.type}</p>
+    {#each help.lines as line, n (n)}<p class="hint">{line}</p>{/each}
+  {:else if ui.view === 'settings'}
+    <p class="muted">Nothing is selected. Click a setting or move the focus to it with the Tab key.</p>
   {:else}
     <p class="muted">Nothing is selected. Select an entry of a list or a setting.</p>
   {/if}
@@ -231,6 +234,7 @@
 
 <style>
   .inspector {
+    overflow-wrap: anywhere;
     padding: var(--rp-space-3) var(--rp-space-4);
     background: var(--rp-color-surface);
     border-left: 1px solid var(--rp-color-line);

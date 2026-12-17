@@ -41,7 +41,7 @@ describe('AdvancedShell', () => {
   it('lists the sections of the open document and marks the current one', async () => {
     await open();
     const names = within(nav()).getAllByRole('button').map((b) => b.textContent);
-    expect(names).toEqual(['Overview', LIST, 'Settings', 'Bytes', 'Diff', 'Export / import', 'Read']);
+    expect(names).toEqual(['Findings', 'Overview', LIST, 'Settings', 'Bytes', 'Diff', 'Export / import', 'Read']);
     expect(within(nav()).getByRole('button', { name: 'Overview' }).getAttribute('aria-current')).toBe('page');
     await go('Bytes');
     expect(within(nav()).getByRole('button', { name: 'Bytes' }).getAttribute('aria-current')).toBe('page');

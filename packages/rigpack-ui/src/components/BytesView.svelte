@@ -2,15 +2,24 @@
   import { BYTES_PER_ROW, KINDS, KIND_LABELS, PAGE_BYTES, hexRows, pageCount, strip } from '../logic/bytemap.js';
   import { formatBytes, hex } from '../logic/format.js';
   import type { Session, SessionState } from '../logic/session.js';
+  import { tick } from 'svelte';
+  import StatePanel from './StatePanel.svelte';
 
   interface Props {
     st: SessionState;
     session: Session;
+    /** Offers "Open a file" for a document, which has no bytes. */
+    onopen?: () => void;
   }
-  let { st, session }: Props = $props();
+  let { st, session, onopen }: Props = $props();
+  let tries = $state(0);
+  let hexView: HTMLElement | undefined = $state();
 
   // the map is computed from the opened file (st.source), not from the edits
-  const mapResult = $derived(st.source ? session.byteMap() : null);
+  const mapResult = $derived.by(() => {
+    void tries;
+    return st.source ? session.byteMap() : null;
+  });
   const map = $derived(mapResult && mapResult.ok ? mapResult.value : null);
   let page = $state(0);
 
@@ -20,15 +29,16 @@
 
   function jump(offset: number): void {
     page = Math.floor(offset / PAGE_BYTES);
+    void tick().then(() => hexView?.querySelector(`[data-offset="${offset}"]`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }));
   }
 </script>
 
 <section>
   <h2>Bytes</h2>
   {#if !st.source || st.source.kind !== 'file'}
-    <p class="muted">A radio document has no bytes. Open a file to see its byte map.</p>
+    <StatePanel kind="empty" text="A radio document has no bytes. Open a file to see its byte map." actions={onopen ? [{ label: 'Open a file…', run: onopen }] : []} />
   {:else if !map}
-    <p class="muted">The regions of this file could not be listed{mapResult && !mapResult.ok ? `: ${mapResult.error}` : ''}.</p>
+    <StatePanel kind="error" text={`The regions of this file could not be listed${mapResult && !mapResult.ok ? `: ${mapResult.error}` : ''}.`} actions={[{ label: 'Try again', run: () => (tries += 1) }]} />
   {:else}
     <p>
       {formatBytes(map.coverage.total)}; <strong>{map.coverage.understood.toFixed(1)} %</strong> of the bytes are understood. This is
@@ -101,7 +111,7 @@
         </table>
       </div>
 
-      <div class="hexwrap">
+      <div class="hexwrap" bind:this={hexView}>
         {#if pages > 1}
           <div class="row">
             <button type="button" onclick={() => (page = Math.max(0, page - 1))} disabled={page === 0}>Previous</button>

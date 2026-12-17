@@ -5,17 +5,20 @@
   import { columnsOf } from '../logic/channels.js';
   import type { Rec } from '../logic/doc.js';
   import { Willow } from '@svar-ui/svelte-grid';
-  import { findingTarget, summarize } from '../logic/findings.js';
+  import { findingTarget, settingTarget, summarize } from '../logic/findings.js';
+  import { formOf, searchSettings } from '../logic/settingsForm.js';
   import { slotOf } from '../logic/channels.js';
   import type { Platform, RigpackApi } from '../logic/platform.js';
   import { createSession } from '../logic/session.js';
 import { createWriteController } from '../logic/write.js';
 import type { WriteState } from '../logic/write.js';
-  import type { Session, SessionState } from '../logic/session.js';
+  import type { PendingKind, Session, SessionState } from '../logic/session.js';
   import { gridRows } from '../state/gridView.js';
   import { createUiState, writeStatus } from '../state/ui.js';
   import type { UiState, ViewId } from '../state/ui.js';
   import BytesView from '../components/BytesView.svelte';
+  import FindingsSection from '../components/FindingsSection.svelte';
+  import StatePanel from '../components/StatePanel.svelte';
   import DiffView from '../components/DiffView.svelte';
   import ExportImport from '../components/ExportImport.svelte';
   import FindingsTable from '../components/FindingsTable.svelte';
@@ -92,9 +95,18 @@ import type { WriteState } from '../logic/write.js';
     store.reset();
   });
 
-  const lists = $derived(st.document ? session.lists() : []);
+  // counts the "Try again" requests of the lists: each asks the core again
+  let tries = $state(0);
+  const listsGot = $derived.by(() => {
+    void tries;
+    return st.document ? session.listsOutcome() : null;
+  });
+  const lists = $derived(listsGot?.ok ? listsGot.value : []);
   const list = $derived(lists.find((l) => l.list === ui.list) ?? lists[0]);
-  const got = $derived(st.document && list ? session.channels(list.list) : null);
+  const got = $derived.by(() => {
+    void tries;
+    return st.document && list ? session.channels(list.list) : null;
+  });
   const result = $derived(got && got.ok ? got.value : null);
   const columns = $derived(result ? columnsOf(result) : []);
   const entries: Rec[] = $derived(result ? (result.entries as Rec[]) : []);
@@ -113,7 +125,23 @@ import type { WriteState } from '../logic/write.js';
       return found;
     };
   });
-  const linkTarget = (path: string) => (st.document ? findingTarget(lists, path, entriesOf) : null);
+  // the settings of the current document, read when a finding first asks for them; a failed read is asked again
+  const settingsOf = $derived.by(() => {
+    void st.document;
+    let read: ReturnType<typeof formOf> | undefined;
+    return () => {
+      if (read) return read;
+      const r = session.settings();
+      if (!r.ok) return [];
+      read = formOf(r.value);
+      return read;
+    };
+  });
+  const settingOf = (path: string): string | null =>
+    path.startsWith('settings.') ? settingTarget(path, new Set(settingsOf().map((f) => f.key))) : null;
+  // findings of an earlier state of the document lead nowhere
+  const canLink = (path: string): boolean =>
+    st.document !== null && st.staleCheck === null && (findingTarget(lists, path, entriesOf) !== null || settingOf(path) !== null);
   const summary = $derived(summarize(st.report));
 
   interface NavItem {
@@ -124,8 +152,11 @@ import type { WriteState } from '../logic/write.js';
     needsFile: boolean;
   }
   const items: NavItem[] = $derived([
+    { id: 'findings', view: 'findings', label: 'Findings', needsFile: true },
     { id: 'overview', view: 'overview', label: 'Overview', needsFile: true },
     ...lists.map((l): NavItem => ({ id: `list:${l.list}`, view: 'list', list: l.list, label: l.list, needsFile: true })),
+    // a document without lists, or with lists that cannot be read, still has a place that says so
+    ...(st.document && lists.length === 0 ? [{ id: 'list:', view: 'list', label: 'Lists', needsFile: true } satisfies NavItem] : []),
     { id: 'settings', view: 'settings', label: 'Settings', needsFile: true },
     { id: 'bytes', view: 'bytes', label: 'Bytes', needsFile: true },
     { id: 'diff', view: 'diff', label: 'Diff', needsFile: true },
@@ -153,10 +184,20 @@ import type { WriteState } from '../logic/write.js';
     store.selectEntry(first.index);
   }
 
+  // a finding that names a setting opens it; a search that hides it is cleared
+  function openSettingFinding(key: string): void {
+    if (!searchSettings(settingsOf(), ui.settingsFind).some((f) => f.key === key)) store.setSettingsFind('');
+    store.openSetting(key);
+  }
+
   // a finding that names a field of an entry: open its list, show every entry again, select the entry and focus the field
   function openFinding(path: string): void {
-    const target = linkTarget(path);
-    if (!target) return;
+    const target = findingTarget(lists, path, entriesOf);
+    if (!target) {
+      const key = settingOf(path);
+      if (key !== null) openSettingFinding(key);
+      return;
+    }
     store.selectList(target.list);
     store.clearView();
     const found = session.channels(target.list);
@@ -171,6 +212,13 @@ import type { WriteState } from '../logic/write.js';
   async function openFile(): Promise<void> {
     await session.openWith(platform);
   }
+
+  const WAITING: Record<PendingKind, string> = {
+    open: 'Waiting for a file to open…',
+    import: 'Waiting for a document to import…',
+    compare: 'Waiting for a file to compare…',
+  };
+  const opening = $derived(st.pending.includes('open'));
 </script>
 
 <svelte:head>
@@ -189,12 +237,12 @@ import type { WriteState } from '../logic/write.js';
   </header>
 
   <div class="toolbar" role="toolbar" aria-label="Actions">
-    <button type="button" class="primary" onclick={openFile}>Open</button>
+    <button type="button" class="primary" onclick={openFile} disabled={opening}>Open</button>
     <button type="button" onclick={() => session.undo()} disabled={!st.canUndo}>Undo</button>
     <button type="button" onclick={() => session.redo()} disabled={!st.canRedo}>Redo</button>
-    <button type="button" onclick={() => session.saveEdited(platform)} disabled={!st.source}>Save edited file</button>
-    {#if st.forceSave}<button type="button" onclick={() => session.saveWithErrors(platform)}>Save with errors</button>{/if}
-    <button type="button" onclick={() => session.saveDocument(platform, 'json')} disabled={!st.source}>Save as JSON</button>
+    <button type="button" onclick={() => session.guardSave(session.saveEdited(platform))} disabled={!st.source}>Save edited file</button>
+    {#if st.forceSave}<button type="button" onclick={() => session.guardSave(session.saveWithErrors(platform))}>Save with errors</button>{/if}
+    <button type="button" onclick={() => session.guardSave(session.saveDocument(platform, 'json'))} disabled={!st.source}>Save as JSON</button>
     <label class="find">
       <span>Find</span>
       <input
@@ -207,10 +255,10 @@ import type { WriteState } from '../logic/write.js';
     </label>
   </div>
 
-  {#if summary.items.length > 0}
+  {#if summary.items.length > 0 && !(ui.view === 'findings' && st.source)}
     <section class="findings" aria-label="Findings">
       <p class={`verdict ${summary.level}`}>{summary.headline}.</p>
-      <FindingsTable {summary} canLink={(path) => linkTarget(path) !== null} onlink={openFinding} />
+      <FindingsTable {summary} {canLink} onlink={openFinding} />
     </section>
   {/if}
 
@@ -235,6 +283,16 @@ import type { WriteState } from '../logic/write.js';
           <button type="button" onclick={() => session.clearError()}>Dismiss</button>
         </div>
       {/if}
+      {#each st.pending as kind (kind)}
+        <StatePanel kind="loading" text={WAITING[kind]} actions={[{ label: 'Cancel', run: () => session.cancel(kind) }]} />
+      {/each}
+      {#if st.staleCheck !== null}
+        <StatePanel
+          kind="error"
+          text={`The check failed (${st.staleCheck}). The findings shown belong to an earlier state of the document.`}
+          actions={[{ label: 'Check again', run: () => session.recheck() }]}
+        />
+      {/if}
       {#if ui.view === 'radio'}
         <RadioPanel
           {api}
@@ -249,21 +307,34 @@ import type { WriteState } from '../logic/write.js';
         <section class="welcome">
           <h2>Open a codeplug file</h2>
           <p>A radio image or file of a format the product knows, or a radio document (JSON or YAML). Edits change the document, never a radio.</p>
-          <button type="button" class="primary" onclick={openFile}>Open a file…</button>
+          <button type="button" class="primary" onclick={openFile} disabled={opening}>Open a file…</button>
         </section>
       {:else if ui.view === 'write' && writer}<WritePanel {st} {platform} controller={writer} blocked={readBusy} />
-      {:else if ui.view === 'overview'}<Overview {st} />
+      {:else if ui.view === 'findings'}<FindingsSection {st} {canLink} onlink={openFinding} />
+      {:else if ui.view === 'overview'}<Overview {st} onretry={() => session.retryInfo()} />
       {:else if ui.view === 'list'}
-        {#if got && !got.ok}
-          <p class="error-text" role="alert">{got.error}</p>
+        {#if listsGot && !listsGot.ok}
+          <StatePanel kind="error" text={listsGot.error} actions={[{ label: 'Try again', run: () => (tries += 1) }]} />
+        {:else if got && !got.ok}
+          <StatePanel kind="error" text={got.error} actions={[{ label: 'Try again', run: () => (tries += 1) }]} />
         {:else if list}
           <EntryTable {session} {store} {list} {columns} {entries} {ui} />
         {:else}
-          <p class="muted">This document has no editable lists.</p>
+          <StatePanel kind="empty" text="This document has no editable lists." actions={[{ label: 'Open another file…', run: openFile }]} />
         {/if}
-      {:else if ui.view === 'settings'}<SettingsForm {st} {session} onselect={(key) => store.selectSetting(key)} />
-      {:else if ui.view === 'bytes'}<BytesView {st} {session} />
-      {:else if ui.view === 'diff'}<DiffView {st} {session} {platform} />
+      {:else if ui.view === 'settings'}
+        <SettingsForm
+          {st}
+          {session}
+          onselect={(key) => store.selectSetting(key)}
+          onopen={openFile}
+          query={ui.settingsFind}
+          onquery={(q) => store.setSettingsFind(q)}
+          focus={ui.settingFocus}
+          onfocused={() => store.settingFocused()}
+        />
+      {:else if ui.view === 'bytes'}<BytesView {st} {session} onopen={openFile} />
+      {:else if ui.view === 'diff'}<DiffView {st} {session} {platform} onopen={openFile} />
       {:else if ui.view === 'export'}<ExportImport {st} {session} {platform} onopened={() => store.selectView('overview')} />
       {/if}
     </main>
@@ -360,7 +431,8 @@ import type { WriteState } from '../logic/write.js';
   .body {
     grid-row: 4;
     display: grid;
-    grid-template-columns: minmax(9rem, 13rem) minmax(0, 1fr) minmax(14rem, 22rem);
+    /* the side columns grow to a share of the width only: at a large text size the workspace keeps its room */
+    grid-template-columns: minmax(9rem, min(13rem, 20%)) minmax(0, 1fr) minmax(14rem, min(22rem, 28%));
     min-height: 0;
   }
   .sections {
@@ -384,5 +456,7 @@ import type { WriteState } from '../logic/write.js';
   .workspace {
     padding: var(--rp-space-3) var(--rp-space-4);
     min-width: 0;
+    overflow-x: auto;
+    overflow-wrap: break-word;
   }
 </style>
