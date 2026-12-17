@@ -290,7 +290,10 @@ export class Session implements Readable<SessionState> {
   /** Run a save and show a rejection of the host's `saveFile`; the session keeps its document, history and edited mark. */
   async guardSave(save: Promise<boolean>): Promise<boolean> {
     try {
-      return await save;
+      const saved = await save;
+      // a save that worked takes the alert of an earlier failed one away
+      if (saved) this.patch({ error: null });
+      return saved;
     } catch (e) {
       return this.fail(`the file could not be saved: ${messageOf(e)}`);
     }

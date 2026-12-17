@@ -75,6 +75,13 @@ describe('SettingsForm: groups, display units and search', () => {
     expect(container.querySelectorAll('.setting')).toHaveLength(GROUPED.length);
   });
 
+  it('shows a read-only number in its display unit', () => {
+    const settings = GROUPED.map((s) => (s.key === 'first' ? { ...s, read_only: true } : s));
+    const { session } = openSession({ settingsGet: () => ({ pack: 'madeup', setting: null, settings }) });
+    const { container } = render(SettingsForm, { props: { st: session.state, session } });
+    expect(container.querySelector('#s-first')?.textContent).toBe('12.500');
+  });
+
   it('calls settingsSet with the document value and makes no edit for the shown value', async () => {
     const { api, session } = openSession(grouped);
     render(SettingsForm, { props: { st: session.state, session } });

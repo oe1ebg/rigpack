@@ -125,7 +125,7 @@
           {#if f.kind === 'redacted'}
             <code class="json redacted" id={`s-${f.key}`}>{displayValue(f.value, true)}</code>
           {:else if f.readOnly || f.kind === 'complex'}
-            <code class="json" id={`s-${f.key}`}>{shortValue(f.value, 100)}</code>
+            <code class="json" id={`s-${f.key}`}>{typeof f.value === 'number' ? inputText(f) : shortValue(f.value, 100)}</code>
           {:else if f.kind === 'choice'}
             <select id={`s-${f.key}`} disabled={!f.editable} value={String(f.value)} onchange={(e) => commit(f, e.currentTarget.value)}>
               {#if isRawChoice(f)}<option value={String(f.value)}>{String(f.value)} (no name)</option>{/if}

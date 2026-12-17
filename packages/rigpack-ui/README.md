@@ -76,7 +76,7 @@ one undo step, and a finding that names a field links to it. The gaps of the com
 `docs/UI-EDITOR.md`.
 
 `tests/e2e/` holds the end-to-end tests (Playwright, Chromium only): a harness page that mounts the App from source with the
-built rigpack-js and an in-memory Platform, and one test that edits a synthetic image through the page. See
+built rigpack-js and an in-memory Platform. The tests edit synthetic images and run the views through the page. See
 `tests/e2e/README.md`. It is outside coverage.
 
 ## Findings, settings and shared states of the advanced shell
@@ -91,3 +91,12 @@ built rigpack-js and an in-memory Platform, and one test that edits a synthetic 
 - **Shared states**: loading, empty, error and partial-failure states use one component. A pending open, import or compare can be
   cancelled; a file that arrives later is ignored. A failed read of one part offers "Try again" and leaves the other parts
   usable. A failed check after an edit keeps the edit and offers "Check again". The dictionary's help text of a field is not shown.
+
+Tests of these parts:
+
+- Unit (`tests/unit/`): `settingsView.component.test.ts` (groups, search, display units, help, the link from a finding),
+  `FindingsSection.component.test.ts`, `StatePanel.component.test.ts` and `shellStates.component.test.ts` (loading, empty,
+  error and partial-failure states).
+- Integration (`tests/integration/settings.component.test.ts`): a setting edit of each synthetic pack through the advanced
+  shell, over the real rigpack-js, with the saved file compared with its conformance case.
+- Chromium (`tests/e2e/settings.spec.ts`): see `tests/e2e/README.md`.

@@ -126,6 +126,10 @@ describe('AdvancedShell: loading, empty, error and partial failure', () => {
     expect(session.state.dirty).toBe(true);
     expect(session.state.canUndo).toBe(true);
     await expect(session.saveEdited(platform)).rejects.toThrow('made-up save failure');
+    // a retry that works takes the alert away
+    platform.saveFile = () => Promise.resolve();
+    await fireEvent.click(toolbar('Save as JSON'));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
   it('shows failed lists apart from the other sections, and reads them again', async () => {
