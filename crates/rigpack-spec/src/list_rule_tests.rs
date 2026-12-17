@@ -149,6 +149,16 @@ fn a_minimum_that_cannot_work_is_refused() {
         &[at, "bitmap"],
     );
     refused(minimum(fallback(300)), &[at, "does not fit"]);
+    // the size of a counted field is that of the whole list, not of one element
+    refused(
+        |f| {
+            f["fields"][5]["count"] = json!(3);
+            f["fields"][5]["size"] = json!(3);
+            f["records"].as_array_mut().unwrap().last_mut().unwrap()["size"] = json!(3);
+            minimum(fallback(300))(f);
+        },
+        &[at, "does not fit"],
+    );
     refused(minimum(fallback(255)), &[at, "none or keep"]);
     refused(
         |f| {
@@ -219,4 +229,26 @@ fn the_stored_count_of_a_list_is_common_only_when_every_layout_agrees() {
         .count();
     assert_eq!(s.common_stored_count("demo.item"), (every > 0).then_some(2));
     assert_eq!(s.common_stored_count("demo.nope"), None);
+}
+
+#[test]
+fn a_record_that_a_listed_record_holds_once_has_the_count_of_the_list() {
+    let s = build(with(with_rules(), "fields.json", |f| {
+        f["records"]
+            .as_array_mut()
+            .unwrap()
+            .push(marks(json!({"key": "demo.outer", "name": "O", "size": 4})));
+        f["fields"].as_array_mut().unwrap().push(marks(
+            json!({"key": "demo.outer.inner", "record": "demo.outer", "offset": 0, "size": 4,
+            "type": "record", "element": "demo.item", "kind": "decoded"}),
+        ));
+        f["regions"][1]["record"] = json!("demo.outer");
+        f["regions"][1]["count"] = json!(2);
+    }))
+    .unwrap();
+    let r = &s.regions[1];
+    assert_eq!(
+        s.stored_count(&r.format, &r.layouts[0], "demo.item"),
+        Some(2)
+    );
 }

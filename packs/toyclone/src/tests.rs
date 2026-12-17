@@ -3645,3 +3645,11 @@ fn a_mirror_that_differs_is_found_at_its_byte_and_the_image_alone_stays_clean() 
     assert!(codes(&img).is_empty());
     assert!(codes(&c).is_empty());
 }
+
+#[test]
+fn the_slot_table_gives_its_number_of_slots_as_capacity() {
+    let lists = rigpack_codec::edit_api::channel_lists(&KIT, "toyclone").unwrap();
+    let l = lists.iter().find(|l| l.list == "tc.channels").unwrap();
+    assert_eq!(l.fixed_size, Some(100));
+    assert_eq!(l.limits.and_then(|m| m.capacity), Some(100));
+}

@@ -285,14 +285,26 @@ fn is_integer_type(ty: &str) -> bool {
         && t[1..].chars().all(|c| c.is_ascii_digit())
 }
 
-/// The stored range of an integer or bits field.
+/// The stored range of an integer or bits field. For a counted field the size is that of the whole list.
 fn stored_range(spec: &Spec, key: &str) -> Result<(i128, i128)> {
     let f = spec
         .field(key)
         .ok_or_else(|| Error::Spec(format!("{key}: unknown field")))?;
+    range_of(f, f.size)
+}
+
+/// The stored range of one element of an integer or bits field.
+fn element_range(spec: &Spec, key: &str) -> Result<(i128, i128)> {
+    let f = spec
+        .field(key)
+        .ok_or_else(|| Error::Spec(format!("{key}: unknown field")))?;
+    range_of(f, (f.size / f.count.unwrap_or(1).max(1)).max(1))
+}
+
+fn range_of(f: &Field, size: usize) -> Result<(i128, i128)> {
     let bits = match mask_of(f)? {
         Some(m) => m.count_ones(),
-        None => (f.size.min(8) * 8) as u32,
+        None => (size.min(8) * 8) as u32,
     };
     let signed = f.ty.starts_with('i');
     Ok(if signed {
@@ -431,7 +443,7 @@ impl Spec {
         };
         for l in &lists {
             let r = l.reference;
-            let (lo, hi) = stored_range(self, &r.field)?;
+            let (lo, hi) = element_range(self, &r.field)?;
             if i128::from(fb.target) < lo || i128::from(fb.target) > hi {
                 return bad("the fallback target does not fit the reference field");
             }
@@ -506,9 +518,17 @@ impl Spec {
                 .fields
                 .iter()
                 .any(|f| f.element.as_deref() == Some(record) && f.count.is_some())
+            || self.formats.iter().any(|f| {
+                f.layouts.iter().any(|l| {
+                    self.places(&f.key, &l.name, record)
+                        .iter()
+                        .any(Option::is_some)
+                })
+            })
     }
 
     /// The places of the list of `record` in one layout, with the count of each (`None`: stored without a count).
+    /// A record that another record holds once has the count of that holder.
     fn places(&self, format: &str, layout: &str, record: &str) -> Vec<Option<usize>> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
@@ -523,18 +543,19 @@ impl Spec {
             if rec == record {
                 out.push(r.count);
             }
-            todo.push(rec);
+            todo.push((rec, r.count));
         }
-        while let Some(rec) = todo.pop() {
-            if !seen.insert(rec) {
+        while let Some((rec, held)) = todo.pop() {
+            if !seen.insert((rec, held)) {
                 continue;
             }
             for f in self.fields_of(rec) {
                 if let Some(el) = f.element.as_deref() {
+                    let count = f.count.or(held);
                     if el == record {
-                        out.push(f.count);
+                        out.push(count);
                     }
-                    todo.push(el);
+                    todo.push((el, count));
                 }
             }
         }
