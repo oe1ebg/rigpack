@@ -4,6 +4,9 @@
   import { displayValue, shortValue } from '../logic/format.js';
   import { coerceSetting, formOf, inputText, isRawChoice, rangeHint, searchSettings, settingGroups } from '../logic/settingsForm.js';
   import StatePanel from './StatePanel.svelte';
+  import CollectionEditor from './CollectionEditor.svelte';
+  import ReferencePicker from './ReferencePicker.svelte';
+  import { sessionRefs, shapeOf } from '../logic/refs.js';
   import type { SettingField } from '../logic/settingsForm.js';
   import type { Session, SessionState } from '../logic/session.js';
 
@@ -51,10 +54,21 @@
       const el = root?.querySelector<HTMLElement>(`[id="s-${CSS.escape(request.key)}"]`);
       if (!el) return;
       if (el.matches('input:not(:disabled), select:not(:disabled)')) el.focus();
-      else el.closest<HTMLElement>('.setting')?.focus();
+      else (el.closest<HTMLElement>('.setting')?.querySelector<HTMLElement>('[data-remove]') ?? el.closest<HTMLElement>('.setting'))?.focus();
       onfocused?.();
     });
   });
+
+  const refsOf = (f: SettingField): ReturnType<typeof sessionRefs> => (st.document ? sessionRefs(session, f.references) : []);
+  const holder = $derived(Object.fromEntries(fields.map((f) => [f.key, f.value])));
+
+  /** Store a reference or a collection; the text of a refusal, or null. */
+  function writeRef(f: SettingField, value: unknown): string | null {
+    if (session.setSetting(f.key, value)) return null;
+    const text = session.state.error ?? 'refused';
+    session.clearError();
+    return text;
+  }
 
   function commitText(f: SettingField, el: HTMLInputElement): void {
     commit(f, el.value);
@@ -109,7 +123,8 @@
         <div class="settings">
       {#each g.items as f (f.key)}
         <!-- a locked or read-only setting has no control that takes the focus: its row does, so it can be selected -->
-        {@const rowFocus = onselect !== undefined && (!f.editable || f.readOnly || f.kind === 'complex' || f.kind === 'redacted')}
+        {@const shape = f.kind === 'redacted' ? null : shapeOf(f, f.value)}
+        {@const rowFocus = onselect !== undefined && (!f.editable || f.readOnly || (f.kind === 'complex' && shape === null) || f.kind === 'redacted')}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div
           class="setting"
@@ -121,9 +136,29 @@
           onfocusin={() => onselect?.(f.key)}
           onclick={() => onselect?.(f.key)}
         >
-          <label for={`s-${f.key}`}>{labelOf(f.key, f)}</label>
+          {#if shape === null}<label for={`s-${f.key}`}>{labelOf(f.key, f)}</label>{:else}<span class="label">{labelOf(f.key, f)}</span>{/if}
           {#if f.kind === 'redacted'}
             <code class="json redacted" id={`s-${f.key}`}>{displayValue(f.value, true)}</code>
+          {:else if shape === 'collection'}
+            <CollectionEditor
+              field={f}
+              resolved={refsOf(f)}
+              value={f.value}
+              name={labelOf(f.key, f)}
+              id={`s-${f.key}`}
+              editable={f.editable && !f.readOnly}
+              commit={(next) => writeRef(f, next)}
+            />
+          {:else if shape === 'single' && !f.readOnly}
+            <ReferencePicker
+              resolved={refsOf(f)}
+              name={labelOf(f.key, f)}
+              id={`s-${f.key}`}
+              value={f.value}
+              {holder}
+              disabled={!f.editable}
+              commit={(v) => writeRef(f, v)}
+            />
           {:else if f.readOnly || f.kind === 'complex'}
             <code class="json" id={`s-${f.key}`}>{typeof f.value === 'number' ? inputText(f) : shortValue(f.value, 100)}</code>
           {:else if f.kind === 'choice'}

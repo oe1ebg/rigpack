@@ -1,6 +1,6 @@
 // The settings form model, built at run time from `settingsGet`: the field type, enum choices, range, unit and read-only flag of
 // each setting. There is no generated menu and no setting name or enum of any radio here.
-import type { SettingInfo, SettingsGetResult } from 'rigpack-js';
+import type { ColumnReference, ListLimits, SettingInfo, SettingsGetResult } from 'rigpack-js';
 import { columnOf, shownRange } from './channels.js';
 import type { FieldKind } from './channels.js';
 import { OTHER_GROUP, fromDisplay, groupFields, labelOf, toDisplay } from './display.js';
@@ -23,6 +23,8 @@ export interface SettingField extends Presentation {
   /** The declared side effects of a change of the setting, one text each. */
   effects: string[];
   value: unknown;
+  references?: ColumnReference[];
+  limits?: ListLimits;
 }
 
 export function fieldOf(info: SettingInfo, secrets: ReadonlySet<string> = new Set()): SettingField {
@@ -41,6 +43,8 @@ export function fieldOf(info: SettingInfo, secrets: ReadonlySet<string> = new Se
   if (c.min !== undefined) field.min = c.min;
   if (c.max !== undefined) field.max = c.max;
   if (c.unit !== undefined) field.unit = c.unit;
+  if (c.references !== undefined) field.references = c.references;
+  if (c.limits !== undefined) field.limits = c.limits;
   if (c.label !== undefined) field.label = c.label;
   if (c.display_unit !== undefined) field.display_unit = c.display_unit;
   if (c.display_format !== undefined) field.display_format = c.display_format;

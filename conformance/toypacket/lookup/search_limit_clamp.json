@@ -188,6 +188,12 @@
     },
     {
      "dictionary": "toypacket/fields",
+     "doc": "0-based mark position of the lead; 255 is none.",
+     "key": "tp.team.lead",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
      "doc": "0 names a mark, 1 a spot; other values are kept.",
      "key": "tp.tag_member.kind",
      "section": "fields"
@@ -751,8 +757,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 122,
-   "total": 122
+   "shown": 123,
+   "total": 123
   }
  },
  "name": "search_limit_clamp",

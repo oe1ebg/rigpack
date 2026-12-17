@@ -9,9 +9,13 @@
   import { parseCell, shownRange, shownText, slotOf } from '../logic/channels.js';
   import type { Column } from '../logic/channels.js';
   import { headerText } from '../logic/display.js';
+  import CollectionEditor from '../components/CollectionEditor.svelte';
+  import ReferencePicker from '../components/ReferencePicker.svelte';
+  import { sessionRefs, shapeOf } from '../logic/refs.js';
   import type { Rec } from '../logic/doc.js';
+  import { plural } from '../logic/format.js';
   import { refusal } from '../logic/session.js';
-  import type { Session } from '../logic/session.js';
+  import type { Referrer, Session } from '../logic/session.js';
   import { gridAria } from '../state/gridAria.js';
   import { ROW_KEYS, rowKey } from '../state/gridKeys.js';
   import type { RowKey, RowRange } from '../state/gridKeys.js';
@@ -26,8 +30,10 @@
     columns: Column[];
     entries: Rec[];
     ui: UiState;
+    /** Open the place of a document path (a referrer of a refused delete); without it no button is offered. */
+    onresolve?: (path: string) => void;
   }
-  let { session, store, list, columns, entries, ui }: Props = $props();
+  let { session, store, list, columns, entries, ui, onresolve }: Props = $props();
 
   const options: ViewOptions = $derived({ find: ui.find, sort: ui.sort, filters: ui.filters });
   const view = $derived(gridRows(entries, columns, options));
@@ -200,6 +206,8 @@
     // the core needs values: it answers with a request error; the shell never reads the wording
     if (session.lastAddKind === 'request') {
       draft = {};
+      refDraft = {};
+      tagDraft = {};
       formPlace = place;
       formReason = session.state.error ?? '';
       session.clearError();
@@ -212,11 +220,21 @@
   let draft: Record<string, string> = $state({});
   let formPlace = $state('');
   let formReason = $state('');
-  const formColumns = $derived(columns.filter((c) => c.editable && !c.readOnly && c.kind !== 'redacted' && c.kind !== 'complex'));
+  const formColumns = $derived(columns.filter((c) => c.editable && !c.readOnly && c.kind !== 'redacted' && (c.kind !== 'complex' || c.references !== undefined)));
+  // the references and collections the user touched in the form; the others are not sent
+  let refDraft: Record<string, unknown> = $state({});
+  let tagDraft: Record<string, Record<string, unknown>> = $state({});
+  const formShape = (c: Column): 'collection' | 'single' | null => shapeOf(c, entries[0]?.[c.key]);
+  const formRefs = (c: Column): ReturnType<typeof sessionRefs> => sessionRefs(session, c.references);
 
   function submitForm(): void {
     const values: Record<string, string | number | boolean> = {};
+    const references: Record<string, unknown> = {};
     for (const c of formColumns) {
+      if (c.references) {
+        if (refDraft[c.key] !== undefined) Object.assign(references, { [c.key]: $state.snapshot(refDraft[c.key]) }, $state.snapshot(tagDraft[c.key] ?? {}));
+        continue;
+      }
       const text = (draft[c.key] ?? '').trim();
       if (text === '') continue;
       const got = c.kind === 'boolean' ? ({ ok: true, value: text === 'yes' } as const) : parseCell(c, c.kind === 'text' ? draft[c.key] ?? '' : text, null, true);
@@ -226,7 +244,7 @@
     const t = formPlace.trim();
     const n = Number(t);
     if (t !== '' && !(Number.isInteger(n) && n >= 0)) return void (formReason = 'The place must be a whole number.');
-    const slot = session.addChannel(list.list, values, t === '' ? undefined : n);
+    const slot = session.addChannel(list.list, { ...values, ...references }, t === '' ? undefined : n);
     if (slot === null) {
       // the form stays open with the typed values and shows the reason
       formReason = session.state.error ?? 'The core refused the entry.';
@@ -293,6 +311,10 @@
   interface Confirm {
     slots: number[];
     changes: string[];
+    references: string[];
+    renumbered: number;
+    /** The referrers of a refused delete; empty for a delete that the core takes. */
+    referrers: Referrer[];
   }
   let confirm: Confirm | null = $state(null);
 
@@ -302,8 +324,12 @@
     if (slots.length === 0) return void (notice = 'Select the entries to delete.');
     const trial = session.previewDelete(list.list, slots);
     if (!trial.ok) return void (notice = trial.error);
-    if (trial.value.document === null) return void (notice = refusal(trial.value.findings));
-    confirm = { slots, changes: trial.value.changes };
+    const { document, findings, referrers, references, renumbered, changes } = trial.value;
+    if (document === null) {
+      if (referrers.length === 0) return void (notice = refusal(findings));
+      notice = '';
+    }
+    confirm = { slots, changes, references, renumbered, referrers };
   }
 
   function focusToolbar(): void {
@@ -316,6 +342,11 @@
     confirm = null;
     if (ok) store.selectEntry(null);
     focusToolbar();
+  }
+
+  function resolve(path: string): void {
+    confirm = null;
+    onresolve?.(path);
   }
 
   function cancelDelete(): void {
@@ -441,7 +472,7 @@
         role="presentation"
         use:dialogFocus={'rp-add-title'}
         onkeydown={(ev) => {
-          if (ev.key === 'Enter' && (ev.target as HTMLElement).tagName === 'INPUT') {
+          if (ev.key === 'Enter' && (ev.target as HTMLInputElement).type === 'text') {
             ev.preventDefault();
             submitForm();
           }
@@ -451,6 +482,38 @@
         {#if formReason}<p class="error-text" role="alert">{formReason}</p>{/if}
         <div class="fields">
           {#each formColumns as c (c.key)}
+            {#if c.references}
+              <div class="reference">
+                <span>{headerText(c.key, c)}</span>
+                {#if formShape(c) === 'collection'}
+                  <CollectionEditor
+                    field={c}
+                    resolved={formRefs(c)}
+                    value={refDraft[c.key] ?? []}
+                    name={headerText(c.key, c)}
+                    id={`rp-new-${c.key}`}
+                    commit={(next) => {
+                      refDraft[c.key] = next;
+                      return null;
+                    }}
+                  />
+                {:else}
+                  <ReferencePicker
+                    resolved={formRefs(c)}
+                    name={headerText(c.key, c)}
+                    id={`rp-new-${c.key}`}
+                    value={refDraft[c.key]}
+                    holder={tagDraft[c.key]}
+                    blank="Default"
+                    commit={(v, tag) => {
+                      refDraft[c.key] = v;
+                      tagDraft[c.key] = tag;
+                      return null;
+                    }}
+                  />
+                {/if}
+              </div>
+            {:else}
             <label>
               <span>{headerText(c.key, c)}{shownRange(c) ? ` (${shownRange(c)})` : ''}</span>
               {#if c.kind === 'choice'}
@@ -468,6 +531,7 @@
                 <input type="text" bind:value={draft[c.key]} />
               {/if}
             </label>
+            {/if}
           {/each}
           <label><span>Place (optional)</span><input type="text" inputmode="numeric" bind:value={formPlace} /></label>
         </div>
@@ -482,22 +546,49 @@
   {#if confirm}
     <Modal title="" buttons={false} oncancel={cancelDelete}>
       <div class="dialog" bind:this={dialogBody}>
-        <h3 id="rp-delete-title">Delete {confirm.slots.length === 1 ? 'one entry' : `${confirm.slots.length} entries`}?</h3>
-        <ul class="names">
-          {#each confirm.slots as s (s)}<li>{list.list} slot {s}</li>{/each}
-        </ul>
-        {#if confirm.changes.length > 0}
-          <p>These values in other lists and in the settings change:</p>
+        {#if confirm.referrers.length > 0}
+          <h3 id="rp-delete-title">The delete is refused</h3>
+          <p>These references name an entry that would be deleted:</p>
           <ul class="changes">
-            {#each confirm.changes as c (c)}<li>{c}</li>{/each}
+            {#each confirm.referrers as r, i (i)}
+              <li>
+                {r.text}
+                {#if r.editable && onresolve}
+                  <button type="button" aria-label={`Edit ${r.text}`} onclick={() => resolve(r.path)}>Edit</button>
+                {:else}
+                  <span class="muted">(not editable here)</span>
+                {/if}
+              </li>
+            {/each}
           </ul>
+          <div class="buttons"><Button text="Cancel" onclick={cancelDelete} /></div>
         {:else}
-          <p>No other value changes.</p>
+          <h3 id="rp-delete-title">Delete {confirm.slots.length === 1 ? 'one entry' : `${confirm.slots.length} entries`}?</h3>
+          <ul class="names">
+            {#each confirm.slots as s (s)}<li>{list.list} slot {s}</li>{/each}
+          </ul>
+          {#if confirm.references.length > 0}
+            <p>These references to a deleted entry change:</p>
+            <ul class="changes">
+              {#each confirm.references as c, i (i)}<li>{c}</li>{/each}
+            </ul>
+          {/if}
+          {#if confirm.renumbered > 0}
+            <p>{plural(confirm.renumbered, 'reference')} {confirm.renumbered === 1 ? 'gets another number and keeps its target' : 'get another number and keep their target'}.</p>
+          {/if}
+          {#if confirm.changes.length > 0}
+            <p>These values in other lists and in the settings change:</p>
+            <ul class="changes">
+              {#each confirm.changes as c (c)}<li>{c}</li>{/each}
+            </ul>
+          {:else if confirm.references.length === 0 && confirm.renumbered === 0}
+            <p>No other value changes.</p>
+          {/if}
+          <div class="buttons">
+            <Button text="Cancel" onclick={cancelDelete} />
+            <Button type="danger" text="Delete" onclick={doDelete} />
+          </div>
         {/if}
-        <div class="buttons">
-          <Button text="Cancel" onclick={cancelDelete} />
-          <Button type="danger" text="Delete" onclick={doDelete} />
-        </div>
       </div>
     </Modal>
   {/if}
@@ -555,6 +646,12 @@
     margin-bottom: var(--rp-space-2);
     max-height: 50vh;
     overflow: auto;
+  }
+  .reference {
+    display: flex;
+    flex-direction: column;
+    gap: var(--rp-space-1);
+    min-width: 0;
   }
   .fields label {
     display: flex;

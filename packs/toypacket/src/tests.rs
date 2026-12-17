@@ -690,7 +690,7 @@ fn the_directory_rule_names_each_kind_of_problem() {
         ),
         (
             "unknown table",
-            edit(&bytes, e0, &[9]),
+            edit(&bytes, e0, &[10]),
             vec![tp("tp-directory", "tp_directory", e0)],
         ),
         (

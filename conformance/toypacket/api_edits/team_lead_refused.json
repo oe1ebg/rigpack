@@ -1,0 +1,28 @@
+{
+ "base": "files/image_d_teams.tpimg",
+ "call": {
+  "fn": "channels_delete",
+  "list": "tp.marks",
+  "slots": [
+   1
+  ]
+ },
+ "covers": [
+  "dangling-reference",
+  "delete"
+ ],
+ "description": "The mark that a lead names cannot be deleted.",
+ "name": "team_lead_refused",
+ "outcome": {
+  "findings": [
+   {
+    "code": "dangling-reference",
+    "offset": 77,
+    "region": "tp_image.teams",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

@@ -19,14 +19,42 @@ import { byteMapOf } from './bytemap.js';
 import type { ByteMap } from './bytemap.js';
 import { looksLikeDocument, packOf } from './doc.js';
 import { columnsOf, slotOf } from './channels.js';
+import { labelOf } from './display.js';
+import type { Rec } from './doc.js';
+import { findingTarget, settingTarget } from './findings.js';
+import { referenceEffect, resolveRefs } from './refs.js';
+import type { RefField } from './refs.js';
 import { attempt } from './errors.js';
 import { displayValue } from './format.js';
-import { secretKeys } from './settingsForm.js';
+import { formOf, secretKeys } from './settingsForm.js';
 import type { Outcome } from './errors.js';
 import { bytesLookLikeText, documentName, editedName, extensionOf, stemOf } from './fileNames.js';
 import type { OpenedFile, Platform, RigpackApi } from './platform.js';
 import { writable } from './store.js';
 import type { Readable } from './store.js';
+
+/** A place that a refused delete names. */
+export interface Referrer {
+  text: string;
+  /** The document path of the finding; empty when it has none. */
+  path: string;
+  /** Whether the UI can edit the field. */
+  editable: boolean;
+}
+
+/** The result of a trial delete. `document` is null when the core refused it. */
+export interface DeletePreview {
+  document: RigpackDocument | null;
+  findings: ReadonlyArray<{ code: string; message: string }>;
+  referrers: Referrer[];
+  removed: number;
+  /** One line per reference to a deleted entry, with what it becomes. */
+  references: string[];
+  /** The references that only get another number and keep their target. */
+  renumbered: number;
+  /** The other values that change. */
+  changes: string[];
+}
 
 export interface SourceFile {
   name: string;
@@ -511,13 +539,17 @@ export class Session implements Readable<SessionState> {
   }
 
   /** A trial delete: the result of the core with nothing committed, and the changes in other lists and settings that it would make. */
-  previewDelete(list: string, slots: number[]): Outcome<{ document: RigpackDocument | null; findings: ReadonlyArray<{ code: string; message: string }>; removed: number; changes: string[] }> {
+  previewDelete(list: string, slots: number[]): Outcome<DeletePreview> {
     const doc = this.state.document;
     if (!doc) return { ok: false, error: 'no file is open' };
     const r = attempt(() => this.api.channelsDelete(doc, list, slots, this.template()));
     if (!r.ok) return r;
     const value = r.value;
-    if (!value.applied || !value.document) return { ok: true, value: { document: null, findings: value.findings, removed: 0, changes: [] } };
+    const none = { references: [], renumbered: 0, changes: [], referrers: [] };
+    if (!value.applied || !value.document) {
+      const referrers = this.referrersOf(value.findings);
+      return { ok: true, value: { ...none, document: null, findings: value.findings, removed: 0, referrers } };
+    }
     const secrets = new Set<string>();
     for (const l of this.lists()) {
       const g = this.channels(l.list);
@@ -525,40 +557,112 @@ export class Session implements Readable<SessionState> {
     }
     const sg = this.settings();
     for (const k of secretKeys(sg.ok ? sg.value : null)) secrets.add(k);
-    return { ok: true, value: { document: value.document, findings: [], removed: value.removed, changes: this.changesOf(doc, value.document, list, secrets) } };
+    return {
+      ok: true,
+      value: { ...none, document: value.document, findings: [], removed: value.removed, ...this.changesOf(doc, value.document, list, slots, secrets) },
+    };
   }
 
-  /** The values in other lists and in the settings that differ between two documents (a secret value shows as its placeholder). */
-  private changesOf(before: RigpackDocument, after: RigpackDocument, deleted: string, secrets: ReadonlySet<string>): string[] {
-    const out: string[] = [];
-    for (const l of this.lists()) {
-      if (l.list === deleted) continue;
-      const a = attempt(() => this.api.channelsGet(before, l.list, this.template()));
-      const b = attempt(() => this.api.channelsGet(after, l.list, this.template()));
-      if (!a.ok || !b.ok) continue;
-      const bySlot = new Map(b.value.entries.map((e, i) => [slotOf(l, e, i), e] as const));
-      a.value.entries.forEach((e, i) => {
-        const slot = slotOf(l, e, i);
-        const n = bySlot.get(slot);
-        if (!n) return;
-        for (const k of Object.keys(e)) {
-          if (JSON.stringify(e[k]) !== JSON.stringify(n[k])) {
-            out.push(`${l.list} slot ${slot} ${k}: ${displayValue(e[k], secrets.has(k), Infinity)} → ${displayValue(n[k], secrets.has(k), Infinity)}`);
+  /** The referrers that a refused delete names: by list, entry and field (or setting) when the path leads there, else the path. */
+  private referrersOf(findings: ReadonlyArray<{ code: string; path?: string | null; region?: string | null }>): Referrer[] {
+    const lists = this.lists();
+    const entriesOf = (l: ChannelList): Rec[] => {
+      const g = this.channels(l.list);
+      return g.ok ? (g.value.entries as Rec[]) : [];
+    };
+    const sg = this.settings();
+    const settings = sg.ok ? formOf(sg.value) : [];
+    return findings
+      .filter((f) => f.code === 'dangling-reference')
+      .map((f): Referrer => {
+        const path = f.path ?? '';
+        const target = findingTarget(lists, path, entriesOf);
+        if (target) {
+          const got = this.channels(target.list);
+          const column = got.ok ? columnsOf(got.value).find((c) => c.key === target.field) : undefined;
+          const meta = lists.find((l) => l.list === target.list);
+          if (column && meta) {
+            const editable = column.editable && !column.readOnly && column.kind !== 'redacted' && column.references !== undefined;
+            return { text: `${target.list} ${meta.address} ${target.slot}, field ${labelOf(column.key, column)}`, path, editable };
           }
         }
+        const key = settingTarget(path, new Set(settings.map((s) => s.key)));
+        const field = settings.find((s) => s.key === key);
+        if (field) return { text: `setting ${labelOf(field.key, field)}`, path, editable: field.editable && !field.readOnly && field.references !== undefined };
+        return { text: path || f.region || 'a place without a path', path, editable: false };
+      });
+  }
+
+  /**
+   * The values in the lists and settings that differ between two documents (a secret value shows as its placeholder).
+   * References are reported by their targets; the other values of the other lists and of the settings as before.
+   */
+  private changesOf(before: RigpackDocument, after: RigpackDocument, deleted: string, slots: number[], secrets: ReadonlySet<string>): Pick<DeletePreview, 'references' | 'renumbered' | 'changes'> {
+    const changes: string[] = [];
+    const references: string[] = [];
+    let renumbered = 0;
+    const lists = this.lists();
+    const reader = (doc: RigpackDocument) => {
+      const cache = new Map<string, ChannelsGetResult | null>();
+      return (list: string): ChannelsGetResult | null => {
+        if (!cache.has(list)) {
+          const g = attempt(() => this.api.channelsGet(doc, list, this.template()));
+          cache.set(list, g.ok ? g.value : null);
+        }
+        return cache.get(list) ?? null;
+      };
+    };
+    const getBefore = reader(before);
+    const getAfter = reader(after);
+    const plain = (where: string, key: string, a: unknown, b: unknown): void => {
+      changes.push(`${where}: ${displayValue(a, secrets.has(key), Infinity)} → ${displayValue(b, secrets.has(key), Infinity)}`);
+    };
+    const compare = (where: string, label: string, field: RefField, a: unknown, b: unknown, holderA: Rec, holderB: Rec, own: boolean): void => {
+      if (field.references && !secrets.has(field.key)) {
+        const effect = referenceEffect(
+          `${where}, ${label}`,
+          field,
+          { resolved: resolveRefs(field.references, lists, getBefore), value: a, holder: holderA },
+          { resolved: resolveRefs(field.references, lists, getAfter), value: b, holder: holderB },
+          deleted,
+          slots,
+        );
+        if (effect.explained) {
+          references.push(...effect.lines);
+          renumbered += effect.renumbered;
+          return;
+        }
+      }
+      // the other values of the deleted list shift with their entries and are not listed
+      if (!own && JSON.stringify(a) !== JSON.stringify(b)) plain(`${where} ${field.key}`, field.key, a, b);
+    };
+    for (const l of lists) {
+      const a = getBefore(l.list);
+      const b = getAfter(l.list);
+      if (!a || !b) continue;
+      const own = l.list === deleted;
+      const bySlot = new Map(b.entries.map((e, i) => [slotOf(l, e as Rec, i), e as Rec] as const));
+      const columns = columnsOf(a);
+      let survivor = 0;
+      a.entries.forEach((entry, i) => {
+        const e = entry as Rec;
+        const slot = slotOf(l, e, i);
+        if (own && slot !== undefined && slots.includes(slot)) return;
+        // a delete keeps the order of the entries that stay
+        const n = own && l.address === 'position' ? (b.entries[survivor++] as Rec | undefined) : bySlot.get(slot);
+        if (!n) return;
+        for (const c of columns) compare(`${l.list} ${l.address} ${slot}`, labelOf(c.key, c), c, e[c.key], n[c.key], e, n, own);
       });
     }
     const sa = attempt(() => this.api.settingsGet(before, this.template()));
     const sb = attempt(() => this.api.settingsGet(after, this.template()));
     if (sa.ok && sb.ok) {
       const now = new Map(sb.value.settings.map((s) => [s.key, s.value] as const));
-      for (const s of sa.value.settings) {
-        if (JSON.stringify(s.value) !== JSON.stringify(now.get(s.key))) {
-          out.push(`setting ${s.key}: ${displayValue(s.value, secrets.has(s.key), Infinity)} → ${displayValue(now.get(s.key), secrets.has(s.key), Infinity)}`);
-        }
-      }
+      const holderA = Object.fromEntries(sa.value.settings.map((s) => [s.key, s.value]));
+      const holderB = Object.fromEntries(now);
+      for (const s of formOf(sa.value)) compare(`setting ${s.key}`, labelOf(s.key, s), s, s.value, now.get(s.key), holderA, holderB, false);
     }
-    return out;
+    return { references, renumbered, changes };
   }
 
   /** The settings of the working document with their field data and values. */

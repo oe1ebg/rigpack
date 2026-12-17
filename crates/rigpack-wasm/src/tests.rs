@@ -374,7 +374,7 @@ fn the_lists_of_a_pack_are_its_tables() {
     assert!(c["lists"][0]["fixed_size"].as_u64().unwrap() > 0);
     let p = channel_lists("toypacket").unwrap();
     let lists = p["lists"].as_array().unwrap();
-    assert_eq!(lists.len(), 6);
+    assert_eq!(lists.len(), 7);
     assert!(lists.iter().all(|l| l["fixed_size"].is_null()));
     assert_eq!(channel_lists("nope").unwrap_err().kind, "request");
 }
@@ -815,6 +815,9 @@ fn an_ineligible_target_is_refused_and_the_get_functions_give_the_references() {
     let got = channels_get(&doc, Some(&bytes), "tp.crews").unwrap();
     let crew = column(&got, "crew");
     assert_eq!(crew[0]["tag"], json!({"key": "kind", "value": 0}));
+    let (team_bytes, team_doc) = file("toypacket/files/image_d_teams.tpimg");
+    let teams = channels_get(&team_doc, Some(&team_bytes), "tp.teams").unwrap();
+    assert_eq!(column(&teams, "lead")[0]["none"], json!([255]));
     assert_eq!(crew[1]["tag"], json!({"key": "kind", "value": 1}));
     assert_eq!(
         (&crew[0]["list"], &crew[1]["list"]),

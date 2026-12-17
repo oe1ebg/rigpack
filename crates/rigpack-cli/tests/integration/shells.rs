@@ -363,7 +363,7 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
             );
         }
     }
-    assert_eq!(n, 64, "every case ran");
+    assert_eq!(n, 68, "every case ran");
 }
 
 #[test]
@@ -434,9 +434,12 @@ fn the_get_actions_of_both_packs_follow_their_schemas() {
             let named = s(&root(pack).join("files/named_a.tpn"));
             // the marks, spots and crews live in the tagged images
             let tagged = s(&root(pack).join("files/image_d_tagged.tpimg"));
+            // the teams live in their own image
+            let teams = s(&root(pack).join("files/image_d_teams.tpimg"));
             let file = match list {
                 "tp.groups" => &named,
                 "tp.marks" | "tp.spots" | "tp.crews" => &tagged,
+                "tp.teams" => &teams,
                 _ => &base,
             };
             let got = value(&cli(&["--json", "channels", "get", file, "--list", list]));

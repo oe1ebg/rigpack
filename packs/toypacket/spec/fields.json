@@ -89,6 +89,10 @@
      "crews": {
       "record": "tp.crew",
       "array": true
+     },
+     "teams": {
+      "record": "tp.team",
+      "array": true
      }
     }
    },
@@ -653,6 +657,15 @@
    "key": "tp.crew",
    "name": "Crew",
    "size": 13,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.team",
+   "name": "Team",
+   "size": 6,
    "evidence": "E",
    "source": [
     "capture"
@@ -1676,6 +1689,50 @@
    ]
   },
   {
+   "key": "tp.team.name",
+   "record": "tp.team",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "name",
+   "chars": 4,
+   "padding": "0x20",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.team.members",
+   "record": "tp.team",
+   "offset": 4,
+   "size": 1,
+   "type": "bitmap",
+   "kind": "decoded",
+   "doc_key": "members",
+   "bit_order": "lsb0",
+   "doc": "Member marks as 0-based positions, one bit each.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.team.lead",
+   "record": "tp.team",
+   "offset": 5,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "lead",
+   "doc": "0-based mark position of the lead; 255 is none.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
    "key": "tp.tag_member.kind",
    "record": "tp.tag_member",
    "offset": 0,
@@ -1791,6 +1848,17 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp.teams",
+   "path": "teams",
+   "record": "tp.team",
+   "identity": "position",
+   "doc": "Teams, named by position.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "references": [
@@ -1901,6 +1969,31 @@
    "on_delete": "clear",
    "name_field": "tp.group.name",
    "doc": "0-based group position; exported as {index, name}, imported by index or by name.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.team_members",
+   "field": "tp.team.members",
+   "path": "teams.*.members",
+   "table": "tp.marks",
+   "base": 0,
+   "on_delete": "drop",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.team_lead",
+   "field": "tp.team.lead",
+   "path": "teams.*.lead",
+   "table": "tp.marks",
+   "base": 0,
+   "none": [255],
+   "on_delete": "refuse",
    "evidence": "E",
    "source": [
     "capture"

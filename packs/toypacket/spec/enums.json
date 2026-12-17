@@ -28,7 +28,8 @@
     },
     {"value": 6, "name": "marks"},
     {"value": 7, "name": "spots"},
-    {"value": 8, "name": "crews"}
+    {"value": 8, "name": "crews"},
+    {"value": 9, "name": "teams"}
    ],
    "evidence": "E",
    "source": [

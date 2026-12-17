@@ -1,0 +1,21 @@
+{
+ "base": "files/image_d_teams.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.teams",
+  "slot": 0,
+  "values": {
+   "lead": 3
+  }
+ },
+ "covers": [
+  "set-in-place"
+ ],
+ "description": "Another mark becomes the lead of a team.",
+ "name": "team_lead_set",
+ "outcome": {
+  "file": "team_lead_set.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

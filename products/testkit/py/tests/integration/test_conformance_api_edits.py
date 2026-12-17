@@ -35,7 +35,7 @@ def run(call, document, base):
 def test_the_cases_listed_in_the_manifest_are_the_cases_of_the_directories_and_cover_every_kind():
     assert CASES == api_edit_cases_in_manifest() != []
     assert {p for p, _ in CASES} == set(PACKS)
-    assert len(CASES) == 64
+    assert len(CASES) == 68
     for pack in PACKS:
         own = [load(p, n) for p, n in CASES if p == pack]
         assert {c["call"]["fn"] for c in own} >= {
@@ -156,3 +156,12 @@ def test_add_duplicate_and_bulk_set_refuse_an_ineligible_target():
     for result in results:
         assert result["applied"] is False and result["document"] is None
         assert [f["code"] for f in result["findings"]] == ["ineligible-target"]
+
+
+def test_the_teams_list_is_read_with_the_references_of_its_members_and_its_lead():
+    data = (CORPUS / "toypacket" / "files" / "image_d_teams.tpimg").read_bytes()
+    got = rk.channels_get(rk.export(data, lossless=True), "tp.teams", template=data)
+    references = {c["key"]: c.get("references") for c in got["columns"]}
+    assert references["members"] == [{"list": "tp.marks", "base": 0, "none": []}]
+    assert references["lead"] == [{"list": "tp.marks", "base": 0, "none": [255]}]
+    assert got["count"] == 2
