@@ -3,8 +3,10 @@ import importlib.util
 import io
 import json
 import pathlib
+import socket
 import subprocess
 import tarfile
+import urllib.error
 import zipfile
 
 import pytest
@@ -356,6 +358,129 @@ def test_without_only_every_tool_is_processed(monkeypatch):
     assert len(installed) == 4
 
 
-def test_the_installer_never_fetches_without_a_hook_in_tests():
-    # the default fetcher is the only network path; it is not called by any test above
-    assert callable(idt.download)
+# ---- the retry of the default download ------------------------------------------------------------------------------
+# `urlopen` and `time.sleep` are fakes: no test opens a connection or waits.
+
+
+class Response:
+    """What the fake `urlopen` returns: `read` gives the bytes, or raises the exception given instead."""
+
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        if isinstance(self.body, BaseException):
+            raise self.body
+        return self.body
+
+
+class Net:
+    """One outcome per try: bytes (good), ('read', error) raised while reading, or an error raised by `urlopen`."""
+
+    def __init__(self, monkeypatch, *outcomes):
+        self.outcomes = list(outcomes)
+        self.timeouts = []
+        self.pauses = []
+        monkeypatch.setattr(idt.urllib.request, 'urlopen', self.urlopen)
+        monkeypatch.setattr(idt.time, 'sleep', self.pauses.append)
+
+    def urlopen(self, url, timeout=None):
+        self.timeouts.append(timeout)
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return Response(outcome[1] if isinstance(outcome, tuple) else outcome)
+
+
+def http_error(code):
+    return urllib.error.HTTPError('https://example.invalid/a', code, 'status %d' % code, {}, None)
+
+
+URL = 'https://example.invalid/a'
+
+TRANSIENT = {
+    'timeout while reading': lambda: ('read', TimeoutError('slow')),
+    'socket timeout while reading': lambda: ('read', socket.timeout('slow')),
+    'timeout of urlopen': lambda: TimeoutError('slow'),
+    'URLError of a timeout': lambda: urllib.error.URLError(TimeoutError('slow')),
+    'status 500': lambda: http_error(500),
+    'status 502': lambda: http_error(502),
+    'status 503': lambda: http_error(503),
+    'status 504': lambda: http_error(504),
+}
+
+
+def assert_tries(net, tries):
+    assert net.timeouts == [120] * tries
+    assert len(net.pauses) == tries - 1
+    assert all(p > 0 for p in net.pauses) and sum(net.pauses) <= 30
+
+
+@pytest.mark.parametrize('failure', TRANSIENT.values(), ids=TRANSIENT.keys())
+@pytest.mark.parametrize('failures', [1, 2])
+def test_a_download_is_tried_again_after_a_timeout_or_a_server_error(monkeypatch, failure, failures):
+    net = Net(monkeypatch, *[failure() for _ in range(failures)], b'complete')
+    assert idt.download(URL) == b'complete'
+    assert_tries(net, failures + 1)
+
+
+def test_a_good_download_makes_one_try_and_no_pause(monkeypatch):
+    net = Net(monkeypatch, b'complete')
+    assert idt.download(URL) == b'complete'
+    assert_tries(net, 1)
+
+
+@pytest.mark.parametrize('failure', TRANSIENT.values(), ids=TRANSIENT.keys())
+def test_a_download_that_fails_at_every_try_raises_the_last_error(monkeypatch, failure):
+    outcomes = [failure() for _ in range(3)]
+    last = outcomes[-1][1] if isinstance(outcomes[-1], tuple) else outcomes[-1]
+    net = Net(monkeypatch, *outcomes)
+    with pytest.raises(OSError) as raised:
+        idt.download(URL)
+    assert raised.value is last
+    assert_tries(net, 3)
+
+
+def test_main_fails_and_installs_nothing_when_every_try_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(idt, 'release_binaries', lambda deps=None: {'betterleaks': pin(b'x')})
+    monkeypatch.setattr(idt, 'platform_key', lambda *a: 'linux-x64')
+    net = Net(monkeypatch, http_error(503), TimeoutError('slow'), http_error(502))
+    out = tmp_path / 'o'
+    # the error leaves `main`, so a run as a program ends with a non-zero exit code
+    with pytest.raises(urllib.error.HTTPError):
+        idt.main(['--only', 'betterleaks', '--bin-dir', str(out)], run=no_binary)
+    assert_tries(net, 3)
+    assert not (out / 'betterleaks').exists()
+
+
+def test_a_wrong_checksum_is_not_downloaded_again(tmp_path, monkeypatch, capsys):
+    archive = targz({'betterleaks': b'x'})
+    net = Net(monkeypatch, archive)
+    out = tmp_path / 'bin'
+    p = pin(archive, sha='0' * 64)
+    assert idt.install_release_binary('betterleaks', p, out, no_binary, key='linux-x64') == 1
+    assert_tries(net, 1)
+    err = capsys.readouterr().err
+    assert 'betterleaks_1.10.1_linux_x64.tar.gz' in err and 'mismatch' in err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize('error', [
+    http_error(403),
+    http_error(404),
+    urllib.error.URLError(ConnectionRefusedError('refused')),
+    urllib.error.URLError(socket.gaierror('name lookup failed')),
+    ConnectionResetError('reset'),
+], ids=['403', '404', 'refused', 'name lookup', 'reset'])
+def test_another_error_fails_at_once(monkeypatch, error):
+    net = Net(monkeypatch, error)
+    with pytest.raises(OSError) as raised:
+        idt.download(URL)
+    assert raised.value is error
+    assert_tries(net, 1)

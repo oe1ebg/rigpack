@@ -117,6 +117,8 @@ non-zero on a refusal. `tools/ci.sh` runs it with `--tracked` right after the ra
 `tools/check_secrets.py` runs the pinned betterleaks scanner. Install it with `just dev-tools`: the installer downloads the
 release asset of your platform, checks its SHA-256 before it extracts anything and installs only the binary into
 `.local/bin` in the home folder (on Windows a folder under `%LOCALAPPDATA%`; `--bin-dir` overrides it). Put that folder on `PATH`.
+The download is tried up to 3 times after a timeout or a server error (a 5xx status). Every other error and a wrong
+checksum fail at once.
 
 To install only the scanner, without building the cargo-installed tools, run
 `uv run tools/install_dev_tools.py --only betterleaks` (add `--bin-dir DIR` to choose the folder). `--only` is repeatable and
