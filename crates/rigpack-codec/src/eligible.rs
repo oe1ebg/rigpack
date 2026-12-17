@@ -10,6 +10,8 @@ use rigpack_spec::{Identity, RefDef, Spec, TableDef};
 
 use crate::edit::{expand, get, split, Path};
 use crate::edit_api::{held, live_entries};
+use crate::field_type::FieldTypes;
+use crate::format::walker::Codec;
 use crate::tag;
 
 /// Whether the entry that the stored value `n` of `r` names meets every condition of `r`. `None`: the value names no
@@ -25,11 +27,15 @@ pub(crate) fn judge(spec: &Spec, doc: &Value, r: &RefDef, n: i64) -> Option<bool
         .into_iter()
         .find(|(_, k)| *k == key)?;
     let entry = get(doc, &split(&t.path))?.get(index)?.as_object()?;
+    // the value counts as it is after the build: an edit holds a text as the caller gave it
+    let codec = Codec::new(spec, FieldTypes::NONE);
     Some(r.eligible.iter().all(|c| {
-        spec.field(&c.field)
-            .and_then(|f| f.doc_key.as_deref())
-            .and_then(|k| held(entry, k))
-            .is_some_and(|v| c.comparison.holds(v))
+        spec.field(&c.field).is_some_and(|f| {
+            f.doc_key
+                .as_deref()
+                .and_then(|k| held(entry, k))
+                .is_some_and(|v| c.comparison.holds(&codec.as_built(f, v)))
+        })
     }))
 }
 

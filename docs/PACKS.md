@@ -1403,8 +1403,10 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   `"eligible": [{"field": "<key>", "op": "ne", "value": "AM"}]`: conditions on fields of the record of the target
   table, with the operators and the comparison of a dependency condition (`eq`, `ne`, `in`, `not_in`). A target is
   eligible when every condition holds for the entry it names. A tagged reference has its own conditions per table.
-  - **The loader refuses** a condition on an unknown field, on a field of another record, on a secret field or on a
-    field without a document key, and a value that the field cannot hold. The error names the reference and the field.
+  - **The loader refuses** a condition on an unknown field, on a field of another record, on a secret field, on a
+    field without a document key, on a field with `count`, `value_select` or `doc_part` (its document value is not one
+    value of its type), and a value that the field cannot hold. The error names the reference and the field. A text is
+    compared as the field gives it back after a build (without its trailing padding).
   - **New names.** An edit that newly names an ineligible target is refused with `ineligible-target`: a set, a set that
     creates an entry, an add, a duplicate, a bulk set, a settings call and a declared side effect. `none` and `keep`
     values are always accepted. A value that names no live entry is still `dangling-reference`.

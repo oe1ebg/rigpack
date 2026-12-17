@@ -184,3 +184,27 @@ fn only_a_new_name_or_a_lost_eligibility_of_a_live_value_is_broken() {
     let more = paths(&before, &doc("a", json!([1, 1]), json!(9)));
     assert_eq!(more, ["slots.0.freq"]);
 }
+
+/// A text counts as the field gives it back after a build: trailing padding does not hide an ineligible value.
+#[test]
+fn a_text_is_judged_without_its_trailing_padding() {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    let tag = f["fields"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|x| x["key"] == "mini.row.tag")
+        .unwrap();
+    tag["padding"] = json!("0x20");
+    f["tables"] = json!([{"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position",
+        "evidence": "E", "source": ["capture"]}]);
+    f["references"] = json!([{"key": "r.freq", "field": "mini.row.freq", "path": "rows.*.freq", "table": "t.rows",
+        "none": [9], "on_delete": "clear", "eligible": [{"field": "mini.row.tag", "op": "ne", "value": ""}],
+        "evidence": "E", "source": ["capture"]}]);
+    let spec = mini::spec(files).expect("loads");
+    let doc = |tag: &str| json!({"rows": [{"tag": tag, "freq": 0}]});
+    assert_eq!(super::broken(spec, &doc("a"), &doc(" ")).len(), 1);
+    assert!(super::broken(spec, &doc("a"), &doc("b")).is_empty());
+}

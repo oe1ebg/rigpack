@@ -453,6 +453,16 @@ impl Spec {
             if f.secret {
                 return bad("a secret field takes no condition");
             }
+            // the document value of these is not one value of the field's type, so no condition could judge it
+            if f.count.is_some() {
+                return bad("a field with a count takes no condition");
+            }
+            if f.value_select.is_some() {
+                return bad("a field with a value_select takes no condition");
+            }
+            if f.doc_part.is_some() {
+                return bad("a part of a value takes no condition");
+            }
             if let Err(m) = c.comparison.check_shape() {
                 return bad(&m);
             }

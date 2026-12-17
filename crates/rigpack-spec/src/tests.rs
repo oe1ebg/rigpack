@@ -2833,6 +2833,13 @@ fn a_condition_that_no_target_can_be_judged_by_is_refused_with_both_keys() {
     for (property, value, why) in [
         ("secret", json!(true), "secret"),
         ("doc_key", Value::Null, "no document key"),
+        ("count", json!(1), "count"),
+        ("doc_part", json!(1), "part of a value"),
+        (
+            "value_select",
+            json!({"selector": "demo.head.count", "cases": [{"value": 0, "offset": 0}]}),
+            "value_select",
+        ),
     ] {
         let docs = with(eligible(eq("demo.item.v", json!(1))), "fields.json", |f| {
             let field = f["fields"]
