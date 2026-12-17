@@ -18,10 +18,13 @@ rustc's (e.g. Homebrew's `llvm`); `--llvm-env` prints the variables that point i
 
 A `release-binary` tool is a prebuilt archive: the asset of the host platform is downloaded with the standard library, its
 SHA-256 is checked before anything is extracted, and only the binary member (by its exact root name) is extracted into the
-tool folder. A platform without an asset gets a message and the other tools go on.
+tool folder. A platform without an asset gets a message and the other tools go on. A download that times out or gets a 5xx
+status is tried up to 3 times; every other error and a wrong checksum fail at once.
 """
 import os
 import shutil
+import socket
+import time
 import argparse
 import hashlib
 import io
@@ -33,6 +36,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -41,6 +45,9 @@ DEPS = json.loads((ROOT / 'tools' / 'build_deps.json').read_text(encoding='utf-8
 
 
 KINDS = ('cargo-install', 'npm-global')
+
+# the pauses between the tries of one download, in seconds; there is one try more than there are pauses
+RETRY_PAUSES = (5, 15)
 
 
 def release_binaries(deps=DEPS):
@@ -62,9 +69,31 @@ def default_bin_dir(system=None):
     return pathlib.Path.home() / '.local' / 'bin'
 
 
-def download(url):
+def is_transient(error):
+    """True for a timeout or a 5xx answer, the only download errors that are tried again."""
+    if isinstance(error, urllib.error.HTTPError):  # before URLError, its base class
+        return 500 <= error.code < 600
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    return isinstance(error, (TimeoutError, socket.timeout))  # two different classes before Python 3.10
+
+
+def fetch_once(url):
     with urllib.request.urlopen(url, timeout=120) as r:  # noqa: S310 (a pinned https URL)
         return r.read()
+
+
+def download(url):
+    """The bytes at `url`. A transient error is tried again after each pause; the error of the last try is raised."""
+    for pause in RETRY_PAUSES:
+        try:
+            return fetch_once(url)
+        except OSError as e:
+            if not is_transient(e):
+                raise
+            print('download failed (%s), next try in %d s' % (e, pause), file=sys.stderr)
+            time.sleep(pause)
+    return fetch_once(url)
 
 
 def extract_member(data, asset, member):
