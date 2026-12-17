@@ -26,8 +26,8 @@
   <h2>Export the document</h2>
   <p>The radio document is the data of the file in the spec's own names, lossless, as JSON or YAML text.</p>
   <div class="row">
-    <button type="button" class="primary" onclick={() => session.saveDocument(platform, 'json')}>Save as JSON…</button>
-    <button type="button" onclick={() => session.saveDocument(platform, 'yaml')}>Save as YAML…</button>
+    <button type="button" class="primary" onclick={() => session.guardSave(session.saveDocument(platform, 'json'))}>Save as JSON…</button>
+    <button type="button" onclick={() => session.guardSave(session.saveDocument(platform, 'yaml'))}>Save as YAML…</button>
   </div>
 </section>
 
@@ -35,7 +35,7 @@
   <h2>Import a document</h2>
   <p>A JSON or YAML document is built into a file and opened like any file, with its findings first.</p>
   <div class="row">
-    <button type="button" class="primary" onclick={importFile}>Import a JSON or YAML file…</button>
+    <button type="button" class="primary" disabled={st.pending.includes('import')} onclick={importFile}>Import a JSON or YAML file…</button>
   </div>
   <label>
     Or paste JSON or YAML
@@ -49,7 +49,7 @@
   <p>The file you opened supplies what the document does not express. The built file is checked first; a file with errors is refused.</p>
   <div class="row">
     <button type="button" class="primary" onclick={() => session.build()} disabled={st.source?.kind !== 'file'}>Build</button>
-    {#if st.built}<button type="button" onclick={() => session.saveBuilt(platform)}>Save {st.built.name}…</button>{/if}
+    {#if st.built}<button type="button" onclick={() => session.guardSave(session.saveBuilt(platform))}>Save {st.built.name}…</button>{/if}
   </div>
   {#if st.built}
     <p class={`verdict ${st.built.result.errors ? 'error' : st.built.result.warnings ? 'warning' : 'ok'}`}>

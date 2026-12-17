@@ -11,7 +11,7 @@ import { finding } from './support.js';
 
 afterEach(cleanup);
 
-const ui = (over: Partial<UiState> = {}): UiState => ({ view: 'list', list: 'madeup.list_a', entry: null, setting: null, find: '', selection: [], sort: null, filters: {}, focus: null, radio: NO_RADIO, ...over });
+const ui = (over: Partial<UiState> = {}): UiState => ({ view: 'list', list: 'madeup.list_a', entry: null, setting: null, find: '', selection: [], sort: null, filters: {}, focus: null, settingsFind: '', settingFocus: null, radio: NO_RADIO, ...over });
 
 // a typed value reaches the SVAR input through its input event, the commit through its change event
 async function type(el: HTMLElement, value: string): Promise<void> {

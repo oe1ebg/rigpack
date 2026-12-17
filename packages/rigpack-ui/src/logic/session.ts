@@ -42,7 +42,16 @@ export interface BuiltFile {
   data: Uint8Array;
 }
 
+/** A request for a file that waits for the host's `openFile`. */
+export type PendingKind = 'open' | 'import' | 'compare';
+
 export interface SessionState {
+  /** The requests that wait for the host; each can be cancelled. */
+  pending: readonly PendingKind[];
+  /** Why the check after the last edit, undo or redo failed: `report` then belongs to an earlier state of the document. */
+  staleCheck: string | null;
+  /** Why the facts of the opened file could not be read (`info` is then `null`). */
+  infoError: string | null;
   source: SourceFile | null;
   /** The facts of the opened file (`info`); `null` for a document or when `info` refused. */
   info: Info | null;
@@ -78,6 +87,9 @@ export interface SessionState {
 }
 
 const EMPTY: SessionState = {
+  pending: [],
+  staleCheck: null,
+  infoError: null,
   source: null,
   info: null,
   document: null,
@@ -111,6 +123,7 @@ interface Loaded {
   document: RigpackDocument;
   report: CheckReport;
   info: Info | null;
+  infoError: string | null;
 }
 
 /** Detect by content: a binary file of a known format, or else text that is a radio document. */
@@ -129,6 +142,7 @@ export function loadSource(api: RigpackApi, name: string, bytes: Uint8Array): Ou
         document: doc.value,
         report: report.value,
         info: info.ok ? info.value : null,
+        infoError: info.ok ? null : info.error,
       },
     };
   }
@@ -141,7 +155,7 @@ export function loadSource(api: RigpackApi, name: string, bytes: Uint8Array): Ou
     if (doc.ok) {
       const report = attempt(() => api.check(bytes));
       if (!report.ok) return report;
-      return { ok: true, value: { source: { name, bytes, detected: null, kind: 'document' }, document: doc.value, report: report.value, info: null } };
+      return { ok: true, value: { source: { name, bytes, detected: null, kind: 'document' }, document: doc.value, report: report.value, info: null, infoError: null } };
     }
     return { ok: false, error: `not a known file (${detected.error}) and not a radio document (${doc.error})` };
   }
@@ -160,6 +174,9 @@ export class Session implements Readable<SessionState> {
   private openedDocument: RigpackDocument | null = null;
 
   subscribe = this.store.subscribe.bind(this.store);
+  /** The number of the request that is waited for, by kind; a cancelled request has none, so its file is ignored. */
+  private waiting: Partial<Record<PendingKind, number>> = {};
+  private requests = 0;
 
   constructor(private readonly api: RigpackApi) {}
 
@@ -210,8 +227,10 @@ export class Session implements Readable<SessionState> {
     this.openedDocument = loaded.value.document;
     this.store.set({
       ...EMPTY,
+      pending: this.state.pending,
       source: loaded.value.source,
       info: loaded.value.info,
+      infoError: loaded.value.infoError,
       document: loaded.value.document,
       inputReport: loaded.value.report,
       report: loaded.value.report,
@@ -221,7 +240,7 @@ export class Session implements Readable<SessionState> {
 
   /** Ask the Platform for a file and open it; a cancelled dialog leaves everything as it is. */
   async openWith(platform: Platform): Promise<boolean> {
-    const file = await platform.openFile();
+    const file = await this.request('open', platform);
     if (!file) return false;
     return this.open(file.name, file.bytes);
   }
@@ -232,7 +251,68 @@ export class Session implements Readable<SessionState> {
     this.regionCache = null;
     this.savedDocument = null;
     this.openedDocument = null;
+    this.waiting = {};
     this.store.set(EMPTY);
+  }
+
+  // --- requests for a file ----------------------------------------------------------------------------------------
+
+  /** Ask the host for a file; `null` when one of this kind is pending, the dialog was cancelled, it failed or the request was cancelled. */
+  private async request(kind: PendingKind, platform: Platform): Promise<OpenedFile | null> {
+    if (this.waiting[kind] !== undefined) return null;
+    const mine = ++this.requests;
+    this.waiting[kind] = mine;
+    const before = this.state;
+    this.patch({ pending: [...before.pending, kind] });
+    const during = this.state;
+    let file: OpenedFile | null = null;
+    let failure: string | null = null;
+    try {
+      file = (await platform.openFile()) ?? null;
+    } catch (e) {
+      failure = `the file could not be read: ${messageOf(e)}`;
+    }
+    if (this.waiting[kind] !== mine) return null;
+    // a cancelled dialog leaves everything as it was, when nothing else happened meanwhile
+    const untouched = file === null && failure === null && this.state === during;
+    this.cancel(kind);
+    if (untouched) this.store.set(before);
+    if (failure !== null) this.fail(failure);
+    return file;
+  }
+
+  /** Stop waiting for a request: the document, the edits and the history stay, and a file delivered later is ignored. */
+  cancel(kind: PendingKind): void {
+    delete this.waiting[kind];
+    this.patch({ pending: this.state.pending.filter((k) => k !== kind) });
+  }
+
+  /** Run a save and show a rejection of the host's `saveFile`; the session keeps its document, history and edited mark. */
+  async guardSave(save: Promise<boolean>): Promise<boolean> {
+    try {
+      const saved = await save;
+      // a save that worked takes the alert of an earlier failed one away
+      if (saved) this.patch({ error: null });
+      return saved;
+    } catch (e) {
+      return this.fail(`the file could not be saved: ${messageOf(e)}`);
+    }
+  }
+
+  /** Read the facts of the opened file again. */
+  retryInfo(): void {
+    const s = this.state.source;
+    if (!s || s.kind !== 'file') return;
+    const info = attempt(() => this.api.info(s.bytes));
+    this.patch({ info: info.ok ? info.value : null, infoError: info.ok ? null : info.error });
+  }
+
+  /** Check the working document again, after a check that failed. */
+  recheck(): void {
+    const doc = this.state.document;
+    if (!doc) return;
+    const report = attempt(() => this.api.check(documentBytes(doc)));
+    this.patch(report.ok ? { report: report.value, staleCheck: null } : { staleCheck: report.error });
   }
 
   /** Throw away the edits: the document is exported again from the opened file. */
@@ -271,6 +351,7 @@ export class Session implements Readable<SessionState> {
     this.patch({
       document: next,
       report: report.ok ? report.value : this.state.report,
+      staleCheck: report.ok ? null : report.error,
       dirty: true,
       changed: true,
       canUndo: true,
@@ -284,11 +365,17 @@ export class Session implements Readable<SessionState> {
 
   /** The lists of the working document's pack that can be edited: how an entry is addressed, whether it can be created or removed. */
   lists(): ChannelList[] {
+    const r = this.listsOutcome();
+    return r.ok ? r.value : [];
+  }
+
+  /** As {@link lists}, with the reason when the lists cannot be read (a failure is not a document without lists). */
+  listsOutcome(): Outcome<ChannelList[]> {
     const doc = this.state.document;
     const pack = doc ? packOf(doc) : undefined;
-    if (pack === undefined) return [];
+    if (pack === undefined) return { ok: true, value: [] };
     const r = attempt(() => this.api.channelLists(pack));
-    return r.ok ? r.value.lists : [];
+    return r.ok ? { ok: true, value: r.value.lists } : r;
   }
 
   /** The current entries of a list and its columns, from the working document. */
@@ -520,6 +607,7 @@ export class Session implements Readable<SessionState> {
     this.patch({
       document: doc,
       report: report.ok ? report.value : this.state.report,
+      staleCheck: report.ok ? null : report.error,
       dirty: doc !== this.savedDocument,
       changed: doc !== this.openedDocument,
       canUndo: this.undoStack.length > 0,
@@ -562,7 +650,7 @@ export class Session implements Readable<SessionState> {
   }
 
   async importWith(platform: Platform): Promise<boolean> {
-    const file = await platform.openFile();
+    const file = await this.request('import', platform);
     if (!file) return false;
     return this.importFile(file);
   }
@@ -656,7 +744,7 @@ export class Session implements Readable<SessionState> {
   }
 
   async openSecondWith(platform: Platform): Promise<boolean> {
-    const file = await platform.openFile();
+    const file = await this.request('compare', platform);
     if (!file) return false;
     return this.setSecond(file.name, file.bytes);
   }
@@ -693,6 +781,8 @@ export class Session implements Readable<SessionState> {
     return this.open(name, bytes);
   }
 }
+
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** The text of an applied side effect: what changed and which field caused it (no value of the document is named twice). */
 export function effectText(e: AppliedEffect, secrets: ReadonlySet<string> = new Set()): string {

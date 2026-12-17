@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import { labelOf } from '../logic/display.js';
   import { displayValue, shortValue } from '../logic/format.js';
-  import { coerceSetting, formOf, isRawChoice, rangeHint } from '../logic/settingsForm.js';
+  import { coerceSetting, formOf, inputText, isRawChoice, rangeHint, searchSettings, settingGroups } from '../logic/settingsForm.js';
+  import StatePanel from './StatePanel.svelte';
   import type { SettingField } from '../logic/settingsForm.js';
   import type { Session, SessionState } from '../logic/session.js';
 
@@ -9,13 +12,58 @@
     session: Session;
     /** Called with the key of a setting when it is clicked or takes the focus (the shell's inspector shows that setting). */
     onselect?: (key: string) => void;
+    /** Offers "Open another file" for a document without settings. */
+    onopen?: () => void;
+    /** The search text, when the host keeps it; else the form keeps its own. */
+    query?: string;
+    onquery?: (query: string) => void;
+    /** A request to focus a setting; `onfocused` is called when it was served. */
+    focus?: { key: string } | null;
+    onfocused?: () => void;
   }
-  let { st, session, onselect }: Props = $props();
+  let { st, session, onselect, onopen, query, onquery, focus = null, onfocused }: Props = $props();
+
+  let own = $state('');
+  const search = $derived(query ?? own);
+  function setSearch(text: string): void {
+    own = text;
+    onquery?.(text);
+  }
+  // counts the "Try again" requests: each asks the core again
+  let tries = $state(0);
+  let root: HTMLElement | undefined = $state();
 
   let errors: Record<string, string> = $state({});
   // the form is built from `settingsGet` at run time: type, choices, range, unit and read-only flag of each setting
-  const got = $derived(st.document ? session.settings() : null);
+  const got = $derived.by(() => {
+    void tries;
+    return st.document ? session.settings() : null;
+  });
   const fields: SettingField[] = $derived(got && got.ok ? formOf(got.value) : []);
+  const shown = $derived(searchSettings(fields, search));
+  const groups = $derived(settingGroups(shown));
+
+  // the control of the requested setting takes the focus; its row when the control cannot
+  $effect(() => {
+    const request = focus;
+    if (!request || !root) return;
+    void tick().then(() => {
+      const el = root?.querySelector<HTMLElement>(`[id="s-${CSS.escape(request.key)}"]`);
+      if (!el) return;
+      if (el.matches('input:not(:disabled), select:not(:disabled)')) el.focus();
+      else el.closest<HTMLElement>('.setting')?.focus();
+      onfocused?.();
+    });
+  });
+
+  function commitText(f: SettingField, el: HTMLInputElement): void {
+    commit(f, el.value);
+    // a taken value shows in its display format, also when the document holds it already
+    if (!errors[f.key]) void tick().then(() => {
+      const now = fields.find((x) => x.key === f.key);
+      if (now) el.value = inputText(now);
+    });
+  }
 
   function commit(f: SettingField, input: string | boolean): void {
     if (f.kind === 'redacted') return;
@@ -33,20 +81,33 @@
   }
 </script>
 
-<section>
+<section bind:this={root}>
   <h2>Settings</h2>
   {#if got && !got.ok}
-    <p class="error-text" role="alert">{got.error}</p>
+    <StatePanel kind="error" text={got.error} actions={[{ label: 'Try again', run: () => (tries += 1) }]} />
   {:else if fields.length === 0}
-    <p class="muted">This document has no settings.</p>
+    <StatePanel kind="empty" text="This document has no settings." actions={onopen ? [{ label: 'Open another file…', run: onopen }] : []} />
   {:else}
+    <div class="row wrap">
+      <label class="settings-search">
+        <span>Search settings</span>
+        <input type="search" value={search} oninput={(e) => setSearch(e.currentTarget.value)} />
+      </label>
+      <span class="muted" role="status" aria-label="Settings shown">{shown.length} of {fields.length} settings shown</span>
+    </div>
     {#if st.effects.length > 0}
       <ul class="effects" role="status" aria-label="Side effects">
         {#each st.effects as text (text)}<li>{text}</li>{/each}
       </ul>
     {/if}
-    <div class="settings">
-      {#each fields as f (f.key)}
+    {#if shown.length === 0}
+      <StatePanel kind="empty" text="No setting matches the search." actions={[{ label: 'Show every setting', run: () => setSearch('') }]} />
+    {/if}
+    {#each groups as g (g.group)}
+      <fieldset class="settings-group">
+        <legend>{g.group}</legend>
+        <div class="settings">
+      {#each g.items as f (f.key)}
         <!-- a locked or read-only setting has no control that takes the focus: its row does, so it can be selected -->
         {@const rowFocus = onselect !== undefined && (!f.editable || f.readOnly || f.kind === 'complex' || f.kind === 'redacted')}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -55,16 +116,16 @@
           class:bad={errors[f.key]}
           class:locked={!f.editable && !f.readOnly}
           role={rowFocus ? 'group' : undefined}
-          aria-label={rowFocus ? `Details of ${f.key}` : undefined}
+          aria-label={rowFocus ? `Details of ${labelOf(f.key, f)}` : undefined}
           tabindex={rowFocus ? 0 : undefined}
           onfocusin={() => onselect?.(f.key)}
           onclick={() => onselect?.(f.key)}
         >
-          <label for={`s-${f.key}`}>{f.key}</label>
+          <label for={`s-${f.key}`}>{labelOf(f.key, f)}</label>
           {#if f.kind === 'redacted'}
             <code class="json redacted" id={`s-${f.key}`}>{displayValue(f.value, true)}</code>
           {:else if f.readOnly || f.kind === 'complex'}
-            <code class="json" id={`s-${f.key}`}>{shortValue(f.value, 100)}</code>
+            <code class="json" id={`s-${f.key}`}>{typeof f.value === 'number' ? inputText(f) : shortValue(f.value, 100)}</code>
           {:else if f.kind === 'choice'}
             <select id={`s-${f.key}`} disabled={!f.editable} value={String(f.value)} onchange={(e) => commit(f, e.currentTarget.value)}>
               {#if isRawChoice(f)}<option value={String(f.value)}>{String(f.value)} (no name)</option>{/if}
@@ -73,7 +134,7 @@
           {:else if f.kind === 'boolean'}
             <input id={`s-${f.key}`} type="checkbox" disabled={!f.editable} checked={Boolean(f.value)} onchange={(e) => commit(f, e.currentTarget.checked)} />
           {:else}
-            <input id={`s-${f.key}`} type="text" disabled={!f.editable} inputmode={f.kind === 'number' ? 'numeric' : 'text'} value={String(f.value)} onchange={(e) => commit(f, e.currentTarget.value)} />
+            <input id={`s-${f.key}`} type="text" disabled={!f.editable} inputmode={f.kind === 'number' ? (f.display_format ? 'decimal' : 'numeric') : 'text'} value={inputText(f)} onchange={(e) => commitText(f, e.currentTarget)} />
           {/if}
           <span class="hint">{rangeHint(f)}</span>
           {#if f.reason && !f.readOnly}<span class="hint reason" data-reason={f.key}>{f.reason}</span>{/if}
@@ -81,11 +142,32 @@
           {#if errors[f.key]}<span class="error-text" role="alert">{errors[f.key]}</span>{/if}
         </div>
       {/each}
-    </div>
+        </div>
+      </fieldset>
+    {/each}
   {/if}
 </section>
 
 <style>
+  .settings-group {
+    min-width: 0;
+    margin: 0 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  .settings-group legend {
+    font-weight: 600;
+  }
+  .settings {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  }
+  .setting {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .setting :is(input:not([type='checkbox']), select) {
+    max-width: 100%;
+  }
   /* a click on a disabled control reaches its row, which selects the setting */
   .setting :disabled {
     pointer-events: none;

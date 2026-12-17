@@ -14,7 +14,7 @@ const entries = [
 describe('the shared UI state', () => {
   it('starts on the overview with nothing selected and no radio', () => {
     const ui = createUiState();
-    expect(ui.state).toEqual({ view: 'overview', list: null, entry: null, setting: null, find: '', selection: [], sort: null, filters: {}, focus: null, radio: NO_RADIO });
+    expect(ui.state).toEqual({ view: 'overview', list: null, entry: null, setting: null, find: '', selection: [], sort: null, filters: {}, focus: null, settingsFind: '', settingFocus: null, radio: NO_RADIO });
   });
 
   it('hands every change to its subscribers', () => {
@@ -44,7 +44,7 @@ describe('the shared UI state', () => {
     ui.setFind('x');
     ui.setRadio(radioStatus('done'));
     ui.reset();
-    expect(ui.state).toEqual({ view: 'overview', list: null, entry: null, setting: null, find: '', selection: [], sort: null, filters: {}, focus: null, radio: radioStatus('done') });
+    expect(ui.state).toEqual({ view: 'overview', list: null, entry: null, setting: null, find: '', selection: [], sort: null, filters: {}, focus: null, settingsFind: '', settingFocus: null, radio: radioStatus('done') });
   });
 
   it('names every radio phase', () => {

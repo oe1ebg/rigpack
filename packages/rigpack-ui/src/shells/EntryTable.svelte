@@ -1,4 +1,5 @@
 <script lang="ts">
+  import StatePanel from '../components/StatePanel.svelte';
   // The entry grid of the advanced shell (SPEC R15, ADR 0045): the SVAR grid shows what the kit's own view state says (which
   // entries, in which order); the grid keeps no second copy of the document. Search, sort and filter change the view only.
   import { Grid } from '@svar-ui/svelte-grid';
@@ -424,9 +425,9 @@
 
   <p class="count" role="status">{view.count}</p>
   {#if entries.length === 0}
-    <p class="muted">This list is empty.</p>
+    <StatePanel kind="empty" text="This list is empty." />
   {:else if view.rows.length === 0}
-    <p class="muted">No matching entries.</p>
+    <StatePanel kind="empty" text="No matching entries." actions={[{ label: 'Show every entry', run: () => store.clearView() }]} />
   {:else}
     <div class="gridbox" role="region" aria-label={`Grid of ${list.list}`} bind:this={gridbox} use:oneTabStop use:gridAria={{ rows: data.map((r) => r.id as number), selected: selection.map(rowId) }}>
       <Grid {data} columns={gridColumns} selectedRows={selection.map(rowId)} multiselect select {hotkeys} {sortMarks} init={hookGrid} sizes={{ rowHeight: rowPx, headerHeight: rowPx }} />

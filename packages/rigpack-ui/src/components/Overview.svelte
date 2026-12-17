@@ -1,11 +1,14 @@
 <script lang="ts">
   import { formatBytes, shortValue } from '../logic/format.js';
   import type { SessionState } from '../logic/session.js';
+  import StatePanel from './StatePanel.svelte';
 
   interface Props {
     st: SessionState;
+    /** Read the file facts again. */
+    onretry?: () => void;
   }
-  let { st }: Props = $props();
+  let { st, onretry }: Props = $props();
 
   const facts = $derived(Object.entries((st.info ?? {}) as Record<string, unknown>));
 </script>
@@ -34,6 +37,9 @@
         <dd>{typeof value === 'string' ? value : shortValue(value, 120)}</dd>
       {/each}
     </dl>
+    {#if st.infoError}
+      <StatePanel kind="error" text={`The file facts are missing: ${st.infoError}`} actions={onretry ? [{ label: 'Try again', run: onretry }] : []} />
+    {/if}
     {#if st.source.detected && st.source.detected.notes.length > 0}
       <h3>Notes</h3>
       <ul>

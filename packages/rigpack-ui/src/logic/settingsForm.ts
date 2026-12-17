@@ -1,11 +1,13 @@
 // The settings form model, built at run time from `settingsGet`: the field type, enum choices, range, unit and read-only flag of
 // each setting. There is no generated menu and no setting name or enum of any radio here.
 import type { SettingInfo, SettingsGetResult } from 'rigpack-js';
-import { columnOf, rangeText } from './channels.js';
+import { columnOf, shownRange } from './channels.js';
 import type { FieldKind } from './channels.js';
+import { OTHER_GROUP, fromDisplay, groupFields, labelOf, toDisplay } from './display.js';
+import type { Grouped, Presentation } from './display.js';
 import { isRedacted } from './format.js';
 
-export interface SettingField {
+export interface SettingField extends Presentation {
   key: string;
   type: string;
   kind: FieldKind;
@@ -39,6 +41,11 @@ export function fieldOf(info: SettingInfo, secrets: ReadonlySet<string> = new Se
   if (c.min !== undefined) field.min = c.min;
   if (c.max !== undefined) field.max = c.max;
   if (c.unit !== undefined) field.unit = c.unit;
+  if (c.label !== undefined) field.label = c.label;
+  if (c.display_unit !== undefined) field.display_unit = c.display_unit;
+  if (c.display_format !== undefined) field.display_format = c.display_format;
+  if (c.group !== undefined) field.group = c.group;
+  if (c.order !== undefined) field.order = c.order;
   return field;
 }
 
@@ -73,6 +80,8 @@ export function coerceSetting(field: SettingField, input: string | boolean): Coe
       return { ok: false, error: `"${text}" is not one of ${(field.choices ?? []).join(', ')}` };
     }
     case 'number': {
+      // a field with a display format is typed in its display unit
+      if (field.display_format) return fromDisplay(String(input), field.display_format, field.min, field.max);
       const text = String(input).trim();
       const n = Number(text);
       if (text === '' || !Number.isFinite(n)) return { ok: false, error: `"${text}" is not a number` };
@@ -92,4 +101,49 @@ export function isRawChoice(field: SettingField): boolean {
   return field.kind === 'choice' && typeof field.value === 'number';
 }
 
-export const rangeHint = rangeText;
+export const rangeHint = shownRange;
+
+/** The text of a setting's input: a number with a display format in display units. */
+export function inputText(field: SettingField): string {
+  return typeof field.value === 'number' && field.display_format ? toDisplay(field.value, field.display_format) : String(field.value);
+}
+
+/** The settings under their declared groups and in their declared order. */
+export function settingGroups(fields: readonly SettingField[]): Grouped<SettingField>[] {
+  return groupFields(fields);
+}
+
+/** The fields that every word of the query matches, in the label, the key or the group text, without regard to case. Values never match. */
+export function searchSettings(fields: readonly SettingField[], query: string): SettingField[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return fields.filter((f) => {
+    const texts = [labelOf(f.key, f), f.key, f.group || OTHER_GROUP].map((t) => t.toLowerCase());
+    return words.every((w) => texts.some((t) => t.includes(w)));
+  });
+}
+
+/** The contextual help of a setting, from its field data only. It holds no value. */
+export interface SettingHelp {
+  heading: string;
+  /** The document key, when it differs from the heading. */
+  key: string | null;
+  group: string;
+  type: string;
+  /** Further sentences, in order. */
+  lines: string[];
+}
+
+export function helpOf(field: SettingField): SettingHelp {
+  const heading = labelOf(field.key, field);
+  const lines: string[] = [];
+  if (field.kind === 'redacted') lines.push('This setting is secret and is not edited here.');
+  else {
+    if (field.choices) lines.push(`Choices: ${field.choices.join(', ')}.`);
+    const range = field.kind === 'number' ? rangeHint(field) : '';
+    if (range) lines.push(`${field.min === undefined && field.max === undefined ? 'Unit' : 'Range'}: ${range}.`);
+  }
+  if (field.reason && !field.readOnly) lines.push(`${field.reason}.`);
+  if (field.readOnly) lines.push('This setting is read only.');
+  if (field.effects.length > 0) lines.push(`A change ${field.effects.join('; ')}.`);
+  return { heading, key: heading === field.key ? null : field.key, group: field.group || OTHER_GROUP, type: field.type, lines };
+}

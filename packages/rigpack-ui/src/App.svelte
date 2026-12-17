@@ -4,7 +4,8 @@
   import { summarize } from './logic/findings.js';
   import type { Platform, RigpackApi } from './logic/platform.js';
   import { createSession } from './logic/session.js';
-  import type { Session, SessionState } from './logic/session.js';
+  import type { PendingKind, Session, SessionState } from './logic/session.js';
+  import StatePanel from './components/StatePanel.svelte';
   import FileBar from './components/FileBar.svelte';
   import FindingsTable from './components/FindingsTable.svelte';
   import Overview from './components/Overview.svelte';
@@ -50,6 +51,13 @@
   const input = $derived(summarize(st.inputReport));
   const current = $derived(summarize(st.report));
 
+  const WAITING: Record<PendingKind, string> = {
+    open: 'Waiting for a file to open…',
+    import: 'Waiting for a document to import…',
+    compare: 'Waiting for a file to compare…',
+  };
+  const opening = $derived(st.pending.includes('open'));
+
   async function openFile(): Promise<void> {
     if (await session.openWith(platform)) tab = 'findings';
   }
@@ -75,6 +83,10 @@
     </div>
   {/if}
 
+  {#each st.pending as kind (kind)}
+    <StatePanel kind="loading" text={WAITING[kind]} actions={[{ label: 'Cancel', run: () => session.cancel(kind) }]} />
+  {/each}
+
   {#if !st.source && tab !== 'radio'}
     <section class="welcome">
       <h2>Open a codeplug file</h2>
@@ -82,7 +94,7 @@
         A radio image or file of a format the product knows, or a radio document (JSON or YAML). The format is found by
         content, whatever the file is called. Edits change the document, never a radio.
       </p>
-      <button type="button" class="primary" onclick={openFile}>Open a file…</button>
+      <button type="button" class="primary" onclick={openFile} disabled={opening}>Open a file…</button>
       <button type="button" onclick={() => (tab = 'radio')}>Read from a radio…</button>
     </section>
   {:else}
