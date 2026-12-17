@@ -30,7 +30,7 @@ use crate::dependencies::{self, AppliedEffect, ConditionInfo, EffectInfo};
 use crate::document::{Document, ExportOptions, ImportOptions, Parsed};
 use crate::edit::{Edit, EditOutcome, Engine, Locator};
 use crate::edit_limits::{file_capacity, Change};
-use crate::format::walker::get_path;
+use crate::format::walker::{get_path, set_path};
 use crate::pack::{Kit, Pack};
 use crate::secrets::SecretsSource;
 use crate::tag;
@@ -291,6 +291,29 @@ fn dotted<'a>(doc: &'a Value, path: &str) -> Option<&'a Value> {
         .try_fold(doc, |cur, seg| cur.as_object()?.get(seg))
 }
 
+/// The value that `entry` holds at the document key `key`. A dotted key (`a.b`) nests in a document.
+pub(crate) fn held<'a>(entry: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+    match key.split_once('.') {
+        None => entry.get(key),
+        Some((head, rest)) => get_path(entry.get(head)?, rest),
+    }
+}
+
+/// The values of a call (by document key) in the form of a document entry: dotted keys nest.
+fn nested(values: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    // a whole object goes in first, so that a dotted key sets its value inside it
+    for dotted_keys in [false, true] {
+        for (k, v) in values
+            .iter()
+            .filter(|(k, _)| k.contains('.') == dotted_keys)
+        {
+            set_path(&mut out, k, v.clone());
+        }
+    }
+    out
+}
+
 fn entries<'a>(t: &TableDef, doc: &'a Value) -> Result<&'a Vec<Value>> {
     dotted(doc, &t.path)
         .and_then(Value::as_array)
@@ -481,7 +504,7 @@ fn validate(
         if field_info(spec, f, derived).read_only {
             return Err(request(format!("{k}: the key is read-only")));
         }
-        if let Some(o) = old.and_then(|o| o.get(k)) {
+        if let Some(o) = old.and_then(Value::as_object).and_then(|o| held(o, k)) {
             // a tag may give or take the name of a reference: the value is then an object or a bare integer
             let by_tag = spec
                 .references
@@ -1011,14 +1034,14 @@ pub fn channels_set(
         let mut resulting = current.clone();
         let mut pairs = Vec::new();
         for (k, v) in values {
-            if current.get(k) != Some(v) {
+            if held(&current, k) != Some(v) {
                 pairs.push((k.clone(), v.clone()));
             }
-            resulting.insert(k.clone(), v.clone());
+            set_path(&mut resulting, k, v.clone());
         }
         let applied = dependencies::side_effects(spec, &t.record, &pairs, values, &current);
         for a in &applied {
-            resulting.insert(a.target.clone(), a.new.clone());
+            set_path(&mut resulting, &a.target, a.new.clone());
         }
         tag_needs_target(spec, &path, &current, &resulting, values)?;
         // a target that a side effect sets is checked too
@@ -1053,11 +1076,11 @@ pub fn channels_set(
             let current = e.clone();
             let mut pairs = Vec::new();
             for (k, v) in values {
-                if e.get(k) != Some(v) {
+                if held(e, k) != Some(v) {
                     changed.push(k.clone());
                     pairs.push((k.clone(), v.clone()));
                 }
-                e.insert(k.clone(), v.clone());
+                set_path(e, k, v.clone());
             }
             // a changed field whose condition does not hold on the resulting entry is refused
             let locked = not_editable(spec, &loc, &t.record, index, &path, &changed, e);
@@ -1066,7 +1089,7 @@ pub fn channels_set(
             }
             effects = dependencies::side_effects(spec, &t.record, &pairs, values, &current);
             for a in &effects {
-                e.insert(a.target.clone(), a.new.clone());
+                set_path(e, &a.target, a.new.clone());
                 changed.push(a.target.clone());
             }
         }
@@ -1142,7 +1165,17 @@ pub fn channels_set(
         }
     }
     let path = format!("{}.{element}", t.path);
-    let found = dangling(spec, &doc, &loc, &t.record, element, &path, &entry, &entry)?;
+    let document_entry = nested(&entry);
+    let found = dangling(
+        spec,
+        &doc,
+        &loc,
+        &t.record,
+        element,
+        &path,
+        &entry,
+        &document_entry,
+    )?;
     if !found.is_empty() {
         return Ok(result(true, Vec::new(), Outcome::refused(found)));
     }
@@ -1168,7 +1201,7 @@ pub fn channels_set(
         &[Edit::Add {
             table: t.key.clone(),
             at,
-            entry: Value::Object(entry),
+            entry: Value::Object(document_entry),
         }],
     )?);
     // the created entry carries its file-only values
@@ -1370,7 +1403,8 @@ fn add_core(
         .collect();
     for f in record_fields(spec, &t.record) {
         let k = f.doc_key.clone().unwrap_or_default();
-        if entry.contains_key(&k) || missing_ok(f) {
+        // the entry of a duplicate is a document entry: it holds a dotted key nested
+        if held(&entry, &k).is_some() || entry.contains_key(&k) || missing_ok(f) {
             continue;
         }
         match &f.default {
@@ -1395,13 +1429,14 @@ fn add_core(
             }
         }
     }
+    let document_entry = nested(&entry);
     let mut shifts = match t.identity {
         Identity::Slot => false,
         _ => place.at.is_some_and(|a| a < all_len),
     };
     if t.sort.is_some() {
         let engine = Engine::new(spec, sdoc.clone(), &loc);
-        let pos = engine.sorted_position(t, &Value::Object(entry.clone()))?;
+        let pos = engine.sorted_position(t, &Value::Object(document_entry.clone()))?;
         shifts = pos < all_len;
         if t.identity == Identity::Position {
             slot = Some(pos as i64);
@@ -1426,7 +1461,7 @@ fn add_core(
         place.element,
         &path,
         &entry,
-        &entry,
+        &document_entry,
     )?;
     if !found.is_empty() {
         return Ok((None, Vec::new(), Outcome::refused(found)));
@@ -1450,7 +1485,7 @@ fn add_core(
         &[Edit::Add {
             table: t.key.clone(),
             at: place.at,
-            entry: Value::Object(entry),
+            entry: Value::Object(document_entry),
         }],
     )?);
     if !outcome.applied {
@@ -1876,7 +1911,7 @@ pub fn settings_set(
         .cloned()
         .unwrap_or_default();
     let mut resulting = current.clone();
-    resulting.insert(setting.to_owned(), value.clone());
+    set_path(&mut resulting, setting, value.clone());
     let applied = if old != *value {
         let pairs = [(setting.to_owned(), value.clone())];
         dependencies::side_effects(spec, &f.record, &pairs, &one, &current)
@@ -1885,7 +1920,7 @@ pub fn settings_set(
     };
     let mut checked = one.clone();
     for a in &applied {
-        resulting.insert(a.target.clone(), a.new.clone());
+        set_path(&mut resulting, &a.target, a.new.clone());
         let tagged = spec
             .fields_of(&f.record)
             .filter(|f| f.doc_key.as_deref() == Some(a.target.as_str()))
@@ -1927,7 +1962,7 @@ pub fn settings_set(
             let pairs = [(setting.to_owned(), value.clone())];
             effects = dependencies::side_effects(spec, &f.record, &pairs, &one, &current);
             for a in &effects {
-                s.insert(a.target.clone(), a.new.clone());
+                set_path(s, &a.target, a.new.clone());
             }
         }
     }

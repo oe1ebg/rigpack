@@ -850,3 +850,24 @@ fn a_tag_with_a_dotted_document_key_is_read() {
     assert!(!refused.applied);
     assert_eq!(refused.findings[0].rule, "r.a");
 }
+
+#[test]
+fn a_call_that_gives_a_dotted_tag_writes_it_nested_and_checks_its_table() {
+    let (kit, p) = tagged_with(|f| {
+        let fields = f["fields"].as_array_mut().unwrap();
+        let mode = fields.iter_mut().find(|x| x["key"] == "mini.row.mode");
+        mode.unwrap()["doc_key"] = json!("flags.mode");
+        f["references"] = two_tags("mini.row.freq", "rows.*.freq", "mini.row.mode");
+    });
+    let set = |values: Value| channels_set(&kit, &p, "t.rows", 0, &values);
+    // rows 1 to 4 are live in the table of b, rows 0 to 3 in the table of a
+    let done = set(json!({"flags.mode": "b", "freq": 4})).unwrap().outcome;
+    assert!(done.applied);
+    let row = &done.document.unwrap()["rows"][0];
+    assert_eq!(row["flags"]["mode"], json!("b"));
+    assert!(row.get("flags.mode").is_none());
+    let refused = set(json!({"flags.mode": "b", "freq": 0})).unwrap().outcome;
+    assert_eq!(refused.findings[0].rule, "r.b");
+    let e = request_error(set(json!({"flags.mode": "b"})));
+    assert!(e.contains("flags.mode") && e.contains("freq"), "{e}");
+}
