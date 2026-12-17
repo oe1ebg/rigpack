@@ -9,7 +9,8 @@
 //!   not tile the layout (a gap or an overlap: a pack that supplies run-time regions can get this wrong);
 //! * `unknown-bytes`: a non-zero byte in a region of kind `zero`, or in a range of `undecoded.json` of kind `zero`;
 //! * `known-undecoded` (warning): content in a listed `unknown` range that is neither zero nor one of its
-//!   `values_seen`;
+//!   `values_seen`. Exception for both kinds: a range of `undecoded.json` that only a `field` places (no `regions`,
+//!   `offset` and `size`) is skipped when that field has `derived: true`, because another field covers its bytes;
 //! * `value`: an enum code that the enum lists neither as a value nor as a raw value (rule `field_enum`), a number
 //!   outside the `range` of its field (rule `field_range`). A `check.json` entry of `field_value` serves as the
 //!   entry of either when the pack has none for it, and the finding keeps that name. A finding has the document
@@ -277,6 +278,10 @@ fn ranges(ctx: &Ctx, m: &Mount, regions: &[Region], out: &mut Vec<Finding>) {
             }
         } else if let Some(fkey) = u.field.as_deref() {
             let Some(f) = spec.field(fkey) else { continue };
+            // a derived field is a view of bytes that another field covers: nothing in it is undecoded
+            if f.derived {
+                continue;
+            }
             for r in regions
                 .iter()
                 .filter(|r| r.record.as_deref() == Some(&f.record))
