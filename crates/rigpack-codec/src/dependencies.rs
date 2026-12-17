@@ -8,6 +8,8 @@ use serde_json::{Map, Value};
 
 use rigpack_spec::{Comparison, DependencyDef, Field, Spec};
 
+use crate::edit_api::held;
+
 /// A declared comparison, as the edit API shows it: both value slots always present.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ComparisonInfo {
@@ -169,7 +171,7 @@ pub fn side_effects(
                     e.set.clone()
                 };
                 let Some(value) = value else { continue };
-                let old = current.get(tk).cloned().unwrap_or(Value::Null);
+                let old = held(current, tk).cloned().unwrap_or(Value::Null);
                 if old == value {
                     continue;
                 }

@@ -1,0 +1,23 @@
+{
+ "base": "files/image_d_tagged.tpimg",
+ "covers": [
+  "move",
+  "position",
+  "tag"
+ ],
+ "description": "Mark 0 moves to the end: only the members of kind 0 follow.",
+ "edits": [
+  {
+   "from": 0,
+   "op": "move",
+   "table": "tp.marks",
+   "to": 2
+  }
+ ],
+ "name": "tag_mark_move",
+ "outcome": {
+  "file": "tag_mark_move.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

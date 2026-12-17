@@ -7,7 +7,7 @@ use rigpack_spec::Error;
 
 use crate::check::codes;
 use crate::edit_api::*;
-use crate::testkit::{demo_image, DEMO};
+use crate::testkit::{demo_image, mini, DEMO};
 use crate::{ExportMode, ExportOptions, Kit, Parsed};
 
 static KIT: Kit = Kit::new(&[&DEMO]);
@@ -544,4 +544,330 @@ fn the_requested_id_of_an_add_or_a_duplicate_keeps_to_the_declared_range() {
     assert!(r.outcome.applied, "{:?}", r.outcome.findings);
     assert_eq!(r.slot, Some(2));
     assert_eq!(ids_of(&kit, &r.outcome)[2], (2, 10));
+}
+
+// ------------------------------------------------------------------------------------------- tagged references
+
+/// The mini pack with a tagged reference: `rows.*.freq` names a row, by its place when `mode` is a, by its place
+/// plus one when `mode` is b; `mode` c names nothing.
+fn tagged() -> (Kit, Parsed) {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([{"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position",
+        "evidence": "E", "source": ["capture"]}]);
+    let reference = |key: &str, value: i64, base: i64| {
+        json!({"key": key, "field": "mini.row.freq", "path": "rows.*.freq", "table": "t.rows", "base": base,
+            "none": [60000], "on_delete": "refuse", "tag": {"field": "mini.row.mode", "value": value}, "evidence": "E", "source": ["capture"]})
+    };
+    f["references"] = json!([reference("r.a", 0, 0), reference("r.b", 1, 1)]);
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let bytes = mini::image(
+        "M1",
+        [(0, 0, b'p'), (1, 1, b'q'), (2, 0, b'r'), (3, 2, b's')],
+        [0x5A; 4],
+    );
+    let parsed = kit.parse(&bytes).expect("parses");
+    (kit, parsed)
+}
+
+#[test]
+fn a_tag_and_its_target_are_checked_against_the_table_of_the_new_tag() {
+    let (kit, p) = tagged();
+    let set = |values: Value| {
+        channels_set(&kit, &p, "t.rows", 0, &values)
+            .unwrap()
+            .outcome
+    };
+    // 4 is a row for mode b only, 0 for mode a only
+    assert!(set(json!({"mode": "b", "freq": 4})).applied);
+    let refused = set(json!({"mode": "b", "freq": 0}));
+    assert_eq!(refused.findings[0].code, codes::DANGLING_REFERENCE);
+    assert_eq!(refused.findings[0].rule, "r.b");
+    // the same number, and a none value, and a tag that names nothing
+    assert!(set(json!({"mode": "b", "freq": 60000})).applied);
+    assert!(set(json!({"mode": "c", "freq": 999})).applied);
+    // only the target: the stored tag
+    assert!(set(json!({"freq": 3})).applied);
+    assert!(!set(json!({"freq": 4})).applied);
+    // the tag with its stored value is no change
+    assert!(set(json!({"mode": "a"})).applied);
+}
+
+#[test]
+fn a_change_of_the_tag_without_its_target_is_a_request_error() {
+    let (kit, p) = tagged();
+    for (slot, mode) in [(0, "b"), (0, "c"), (3, "a")] {
+        let e = request_error(channels_set(
+            &kit,
+            &p,
+            "t.rows",
+            slot,
+            &json!({"mode": mode}),
+        ));
+        assert!(e.contains("mode") && e.contains("freq"), "{e}");
+        let items = [(slot, json!({"mode": mode}))];
+        let e = request_error(channels_set_many(&kit, &p, "t.rows", &items));
+        assert!(e.contains("mode") && e.contains("freq"), "{e}");
+    }
+}
+
+#[test]
+fn a_new_entry_is_checked_against_the_table_of_its_tag() {
+    let (kit, p) = tagged();
+    // the pack holds four rows: the edit itself cannot add, but the check of the target comes first
+    let add = |mode: &str| {
+        let values = json!({"mode": mode, "freq": 4, "tag": "n"});
+        channels_add(&kit, &p, "t.rows", &values, None)
+    };
+    let found = add("a").unwrap().outcome.findings;
+    assert_eq!(found[0].code, codes::DANGLING_REFERENCE);
+    let copy = channels_duplicate(&kit, &p, "t.rows", 1, None);
+    assert!(
+        !matches!(copy, Ok(c) if c.outcome.findings.iter().any(|f| f.code == codes::DANGLING_REFERENCE))
+    );
+}
+
+#[test]
+fn a_named_value_takes_the_name_of_the_table_of_its_new_tag() {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([{"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position",
+        "evidence": "E", "source": ["capture"]}]);
+    let reference = |key: &str, value: i64, base: i64| {
+        json!({"key": key, "field": "mini.row.freq", "path": "rows.*.freq", "table": "t.rows",
+            "base": base, "none": [60000], "on_delete": "refuse", "name_field": "mini.row.tag",
+            "tag": {"field": "mini.row.mode", "value": value}, "evidence": "E", "source": ["capture"]})
+    };
+    f["references"] = json!([reference("r.a", 0, 0), reference("r.b", 1, 1)]);
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let rows = [(0, 0, b'p'), (1, 1, b'q'), (2, 0, b'r'), (3, 2, b's')];
+    let p = kit
+        .parse(&mini::image("M1", rows, [0x5A; 4]))
+        .expect("parses");
+    // row 3 has a tag that names nothing: a bare integer becomes a named value
+    for slot in [0, 3] {
+        let values = json!({"mode": "b", "freq": {"index": 2}});
+        let done = channels_set(&kit, &p, "t.rows", slot, &values).unwrap();
+        let doc = done.outcome.document.expect("applied");
+        assert_eq!(
+            doc["rows"][slot as usize]["freq"],
+            json!({"index": 2, "name": "q"})
+        );
+    }
+}
+
+/// A member record that refuses a delete: the finding lies where the member list is.
+#[test]
+fn a_dangling_member_record_is_found_at_its_member_list() {
+    let mut files = mini::files();
+    // the conversion rules name the field that the member list replaces
+    files.retain(|(name, _)| *name != "conversion.json");
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    let marked = |mut v: Value| {
+        v["evidence"] = json!("E");
+        v["source"] = json!(["capture"]);
+        v
+    };
+    let records = f["records"].as_array_mut().unwrap();
+    records.push(marked(json!({"key": "mini.ref", "name": "R", "size": 1})));
+    let fields = f["fields"].as_array_mut().unwrap();
+    fields.retain(|x| x["key"] != "mini.row.freq");
+    for v in [
+        json!({"key": "mini.row.refs", "record": "mini.row", "offset": 0, "size": 2, "count": 2,
+            "type": "record", "element": "mini.ref", "doc_key": "refs"}),
+        json!({"key": "mini.ref.kind", "record": "mini.ref", "offset": 0, "size": 1, "type": "bits",
+            "mask": "0xC0", "doc_key": "kind"}),
+        json!({"key": "mini.ref.to", "record": "mini.ref", "offset": 0, "size": 1, "type": "bits",
+            "mask": "0x3F", "doc_key": "to"}),
+    ] {
+        let mut v = marked(v);
+        v["kind"] = json!("decoded");
+        fields.push(v);
+    }
+    f["tables"] = json!([marked(
+        json!({"key": "t.rows", "path": "rows", "record": "mini.row",
+        "identity": "position"})
+    )]);
+    f["references"] = json!([marked(json!({"key": "r.a", "field": "mini.ref.to",
+        "path": "rows.*.refs.*.to", "table": "t.rows", "on_delete": "refuse",
+        "tag": {"field": "mini.ref.kind", "value": 1}}))]);
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    // row 1 holds a member of kind 1 that names row 2
+    let mut bytes = mini::image("M1", [(0, 0, b'p'); 4], [0x5A; 4]);
+    bytes[14] = 0x42;
+    let p = kit.parse(&bytes).expect("parses");
+    let out = channels_delete(&kit, &p, "t.rows", &[2]);
+    let found = match out {
+        Ok(d) => d.outcome.findings,
+        Err(e) => panic!("{e}"),
+    };
+    assert_eq!(found[0].code, codes::DANGLING_REFERENCE);
+    assert_eq!(found[0].offset, Some(14));
+    assert_eq!(found[0].region, "mini_image.rows");
+    assert_eq!(found[0].path.as_deref(), Some("rows.1.refs.0.to"));
+}
+
+/// A declared side effect of a set of `field`: when the new value is `when`, `target` takes `set`.
+fn effect(record: &str, field: &str, effects: [(&str, Value, &str); 2]) -> Value {
+    let effects = effects.map(|(target, set, when)| {
+        json!({"target": format!("{record}.{target}"), "set": set, "when": {"op": "eq", "value": when}})
+    });
+    json!([{"key": "mini.r_effect", "record": record, "field": format!("{record}.{field}"),
+        "effects": effects, "evidence": "E", "source": ["capture"]}])
+}
+
+/// The rows of `tagged`, with the files changed by `change`.
+fn tagged_with(change: impl FnOnce(&mut Value)) -> (Kit, Parsed) {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([{"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position",
+        "evidence": "E", "source": ["capture"]}]);
+    change(f);
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let rows = [(0, 0, b'p'), (1, 1, b'q'), (2, 0, b'r'), (3, 2, b's')];
+    let parsed = kit
+        .parse(&mini::image("M1", rows, [0x5A; 4]))
+        .expect("parses");
+    (kit, parsed)
+}
+
+/// `tagged_with`, with the first section as the settings: `mini.settings` takes the place of `mini.header`.
+fn tagged_settings(change: impl FnOnce(&mut Value)) -> (Kit, Parsed) {
+    let mut files = mini::files();
+    // the conversion rules name the header
+    files.retain(|(name, _)| *name != "conversion.json");
+    let fields = files[0]
+        .1
+        .to_string()
+        .replace("mini.header", "mini.settings");
+    files[0].1 = serde_json::from_str(&fields).unwrap();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([{"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position",
+        "evidence": "E", "source": ["capture"]}]);
+    change(f);
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let rows = [(0, 0, b'p'), (1, 1, b'q'), (2, 0, b'r'), (3, 2, b's')];
+    let parsed = kit
+        .parse(&mini::image("M1", rows, [0x5A; 4]))
+        .expect("parses");
+    (kit, parsed)
+}
+
+/// Two references of `field` on `path`, tagged by `tag_field`: stored 0 names the rows, stored 1 the rows plus one.
+fn two_tags(field: &str, path: &str, tag_field: &str) -> Value {
+    let reference = |key: &str, value: i64| {
+        json!({"key": key, "field": field, "path": path, "table": "t.rows", "base": value,
+            "none": [9], "on_delete": "refuse", "tag": {"field": tag_field, "value": value},
+            "evidence": "E", "source": ["capture"]})
+    };
+    json!([reference("r.a", 0), reference("r.b", 1)])
+}
+
+#[test]
+fn a_setting_is_checked_against_the_table_of_the_stored_tag() {
+    let (kit, p) = tagged_settings(|f| {
+        f["references"] = two_tags(
+            "mini.settings.level",
+            "settings.level",
+            "mini.settings.mode",
+        );
+    });
+    // the stored tag is a: rows 0 to 3
+    assert!(
+        settings_set(&kit, &p, "level", &json!(3))
+            .unwrap()
+            .outcome
+            .applied
+    );
+    let refused = settings_set(&kit, &p, "level", &json!(4)).unwrap().outcome;
+    assert_eq!(refused.findings[0].code, codes::DANGLING_REFERENCE);
+    assert_eq!(refused.findings[0].rule, "r.a");
+    let e = request_error(settings_set(&kit, &p, "mode", &json!("b")));
+    assert!(e.contains("mode") && e.contains("level"), "{e}");
+}
+
+#[test]
+fn a_side_effect_of_a_setting_is_checked_like_a_given_value() {
+    let (kit, p) = tagged_settings(|f| {
+        f["references"] = two_tags(
+            "mini.settings.level",
+            "settings.level",
+            "mini.settings.mode",
+        );
+        f["dependencies"] = effect(
+            "mini.settings",
+            "name",
+            [("level", json!(7), "dd"), ("mode", json!("b"), "tt")],
+        );
+    });
+    let refused = settings_set(&kit, &p, "name", &json!("dd"))
+        .unwrap()
+        .outcome;
+    assert_eq!(refused.findings[0].code, codes::DANGLING_REFERENCE);
+    let e = request_error(settings_set(&kit, &p, "name", &json!("tt")));
+    assert!(e.contains("mode") && e.contains("level"), "{e}");
+}
+
+#[test]
+fn a_side_effect_of_an_entry_is_checked_like_a_given_value() {
+    let (kit, p) = tagged_with(|f| {
+        f["references"] = two_tags("mini.row.freq", "rows.*.freq", "mini.row.mode");
+        f["dependencies"] = effect(
+            "mini.row",
+            "tag",
+            [("freq", json!(3000), "d"), ("mode", json!("b"), "t")],
+        );
+    });
+    let set = |values: Value| channels_set(&kit, &p, "t.rows", 0, &values);
+    let refused = set(json!({"tag": "d"})).unwrap().outcome;
+    assert_eq!(refused.findings[0].code, codes::DANGLING_REFERENCE);
+    let e = request_error(set(json!({"tag": "t"})));
+    assert!(e.contains("mode") && e.contains("freq"), "{e}");
+    // the call gives the target: the tag of the side effect applies to it
+    assert!(set(json!({"tag": "t", "freq": 4})).unwrap().outcome.applied);
+}
+
+#[test]
+fn a_tag_with_a_dotted_document_key_is_read() {
+    let (kit, p) = tagged_with(|f| {
+        let fields = f["fields"].as_array_mut().unwrap();
+        let mode = fields.iter_mut().find(|x| x["key"] == "mini.row.mode");
+        mode.unwrap()["doc_key"] = json!("flags.mode");
+        f["references"] = two_tags("mini.row.freq", "rows.*.freq", "mini.row.mode");
+    });
+    let set = |freq: i64| {
+        channels_set(&kit, &p, "t.rows", 0, &json!({"freq": freq}))
+            .unwrap()
+            .outcome
+    };
+    assert!(set(3).applied);
+    let refused = set(4);
+    assert!(!refused.applied);
+    assert_eq!(refused.findings[0].rule, "r.a");
+}
+
+#[test]
+fn a_call_that_gives_a_dotted_tag_writes_it_nested_and_checks_its_table() {
+    let (kit, p) = tagged_with(|f| {
+        let fields = f["fields"].as_array_mut().unwrap();
+        let mode = fields.iter_mut().find(|x| x["key"] == "mini.row.mode");
+        mode.unwrap()["doc_key"] = json!("flags.mode");
+        f["references"] = two_tags("mini.row.freq", "rows.*.freq", "mini.row.mode");
+    });
+    let set = |values: Value| channels_set(&kit, &p, "t.rows", 0, &values);
+    // rows 1 to 4 are live in the table of b, rows 0 to 3 in the table of a
+    let done = set(json!({"flags.mode": "b", "freq": 4})).unwrap().outcome;
+    assert!(done.applied);
+    let row = &done.document.unwrap()["rows"][0];
+    assert_eq!(row["flags"]["mode"], json!("b"));
+    assert!(row.get("flags.mode").is_none());
+    let refused = set(json!({"flags.mode": "b", "freq": 0})).unwrap().outcome;
+    assert_eq!(refused.findings[0].rule, "r.b");
+    let e = request_error(set(json!({"flags.mode": "b"})));
+    assert!(e.contains("flags.mode") && e.contains("freq"), "{e}");
 }

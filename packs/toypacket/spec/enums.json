@@ -25,7 +25,10 @@
     {
      "value": 5,
      "name": "index"
-    }
+    },
+    {"value": 6, "name": "marks"},
+    {"value": 7, "name": "spots"},
+    {"value": 8, "name": "crews"}
    ],
    "evidence": "E",
    "source": [

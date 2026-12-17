@@ -77,6 +77,18 @@
      "index": {
       "record": "tp.index",
       "array": false
+     },
+     "marks": {
+      "record": "tp.mark",
+      "array": true
+     },
+     "spots": {
+      "record": "tp.spot",
+      "array": true
+     },
+     "crews": {
+      "record": "tp.crew",
+      "array": true
      }
     }
    },
@@ -614,6 +626,42 @@
    "key": "tp.masked_settings",
    "name": "Masked settings",
    "size": 21,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.mark",
+   "name": "Mark",
+   "size": 4,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.spot",
+   "name": "Spot",
+   "size": 4,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.crew",
+   "name": "Crew",
+   "size": 13,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.tag_member",
+   "name": "Crew member",
+   "size": 2,
    "evidence": "E",
    "source": [
     "capture"
@@ -1558,6 +1606,102 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp.crew.member_count",
+   "record": "tp.crew",
+   "offset": 0,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc": "Live members; written from the list on build.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.crew.crew",
+   "record": "tp.crew",
+   "offset": 1,
+   "size": 12,
+   "type": "record",
+   "kind": "decoded",
+   "doc_key": "crew",
+   "element": "tp.tag_member",
+   "count": 6,
+   "count_from": "tp.crew.member_count",
+   "min_members": {
+    "count": 1,
+    "below": "fallback",
+    "fallback": {
+     "target": 0,
+     "tag": 0
+    }
+   },
+   "doc": "Member records: a kind and the target that the kind chooses the table of.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.mark.name",
+   "record": "tp.mark",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "name",
+   "chars": 4,
+   "padding": "0x20",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.spot.name",
+   "record": "tp.spot",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "name",
+   "chars": 4,
+   "padding": "0x20",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.tag_member.kind",
+   "record": "tp.tag_member",
+   "offset": 0,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "kind",
+   "doc": "0 names a mark, 1 a spot; other values are kept.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.tag_member.target",
+   "record": "tp.tag_member",
+   "offset": 1,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "target",
+   "doc": "Position in the table that the kind chooses.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "tables": [
@@ -1610,6 +1754,39 @@
    "record": "tp.group",
    "identity": "position",
    "doc": "Groups, named by position.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.marks",
+   "path": "marks",
+   "record": "tp.mark",
+   "identity": "position",
+   "doc": "Marks, named by position.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.spots",
+   "path": "spots",
+   "record": "tp.spot",
+   "identity": "position",
+   "doc": "Spots, named by position.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.crews",
+   "path": "crews",
+   "record": "tp.crew",
+   "identity": "position",
+   "doc": "Crews, named by position.",
    "evidence": "E",
    "source": [
     "capture"
@@ -1721,6 +1898,36 @@
    "on_delete": "clear",
    "name_field": "tp.group.name",
    "doc": "0-based group position; exported as {index, name}, imported by index or by name.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.r_crew_mark",
+   "field": "tp.tag_member.target",
+   "path": "crews.*.crew.*.target",
+   "table": "tp.marks",
+   "tag": {
+    "field": "tp.tag_member.kind",
+    "value": 0
+   },
+   "on_delete": "drop",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.r_crew_spot",
+   "field": "tp.tag_member.target",
+   "path": "crews.*.crew.*.target",
+   "table": "tp.spots",
+   "tag": {
+    "field": "tp.tag_member.kind",
+    "value": 1
+   },
+   "on_delete": "drop",
    "evidence": "E",
    "source": [
     "capture"

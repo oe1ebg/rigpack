@@ -22,6 +22,7 @@ use crate::document::Document;
 use crate::dump::{resolve_all, View};
 use crate::edit_limits::Change;
 use crate::format::walker::stored_index;
+use crate::tag;
 
 /// One edit of a table.
 #[derive(Debug, Clone, PartialEq)]
@@ -256,6 +257,24 @@ fn int_list(a: Vec<i64>) -> Value {
     Value::Array(a.into_iter().map(Value::from).collect())
 }
 
+/// The place of a member record: the depth of its list, the path of the list and the index in it.
+type RecordPlace = (usize, Path, usize);
+
+/// The member record that holds the value at the concrete path `p` of `r`, the
+/// document key of the list with the bytes of one element.
+fn member_record(spec: &Spec, r: &RefDef, p: &[String]) -> Option<(RecordPlace, (String, usize))> {
+    let l = spec
+        .member_lists()
+        .into_iter()
+        .find(|l| l.reference.key == r.key && l.target.is_some())?;
+    let n = l.path.split('.').count();
+    let list = p.get(..n)?.to_vec();
+    let at = p.get(n)?.parse().ok()?;
+    let each = (l.field.size / l.field.count.unwrap_or(1).max(1)).max(1);
+    let doc_key = l.field.doc_key.clone().unwrap_or_default();
+    Some(((n, list, at), (doc_key, each)))
+}
+
 // ---------------------------------------------------------------------------------------------- the engine
 
 /// What happened to a key of a table.
@@ -450,6 +469,9 @@ impl<'a> Engine<'a> {
                 let Some(v) = get(&self.doc, &p) else {
                     continue;
                 };
+                if !tag::applies_at(self.spec, r, &self.doc, &p) {
+                    continue;
+                }
                 let hit = |n: i64| !r.none.contains(&n) && !r.keep.contains(&n) && n - base == key;
                 let named = match v {
                     Value::Array(a) => a.iter().filter_map(Value::as_i64).any(hit),
@@ -467,6 +489,9 @@ impl<'a> Engine<'a> {
     fn apply_event(&mut self, t: &TableDef, ev: Ev, len_after: i64) {
         let refs: Vec<&RefDef> = self.refs_to(t).collect();
         let spec: &'a Spec = self.spec;
+        // member records that `drop` removes, by list and place: removed after every renumbering, so that the paths
+        // stay valid meanwhile
+        let mut dropped: BTreeMap<(usize, Path, usize), (String, usize)> = BTreeMap::new();
         for r in refs {
             let Some(f) = spec.field(&r.field) else {
                 continue;
@@ -478,6 +503,9 @@ impl<'a> Engine<'a> {
                 let Some(node) = get(&self.doc, &p).cloned() else {
                     continue;
                 };
+                if !tag::applies_at(spec, r, &self.doc, &p) {
+                    continue;
+                }
                 let step = |v: i64| -> Remap {
                     if r.none.contains(&v) || r.keep.contains(&v) {
                         return Remap::Same;
@@ -527,7 +555,17 @@ impl<'a> Engine<'a> {
                     }
                     Value::Number(n) => {
                         if let Some(v) = n.as_i64() {
-                            let new = match step(v) {
+                            let step = step(v);
+                            if matches!(step, Remap::Gone)
+                                && r.on_delete == OnDelete::Drop
+                                && f.count.is_none()
+                            {
+                                if let Some((key, list)) = member_record(spec, r, &p) {
+                                    dropped.insert(key, list);
+                                }
+                                continue;
+                            }
+                            let new = match step {
                                 Remap::Same => v,
                                 Remap::To(n) => n,
                                 Remap::Gone => gone(ev).unwrap_or(v),
@@ -536,6 +574,15 @@ impl<'a> Engine<'a> {
                         }
                     }
                     _ => {}
+                }
+            }
+        }
+        // the deepest lists first, and each list from its back
+        for ((_, list, at), (doc_key, bytes)) in dropped.into_iter().rev() {
+            if let Some(Value::Array(a)) = get_mut(&mut self.doc, &list) {
+                if at < a.len() {
+                    a.remove(at);
+                    self.grow_tail(&list, &doc_key, bytes);
                 }
             }
         }
@@ -806,10 +853,17 @@ impl<'a> Engine<'a> {
         let f = self.spec.field(&r.field);
         let rec = f.map(|f| f.record.as_str()).unwrap_or_default();
         let el = p.iter().find_map(|s| s.parse::<usize>().ok()).unwrap_or(0);
-        let at = self
-            .loc
-            .field(rec, el, f.map_or(0, |f| f.offset))
-            .unwrap_or((0, String::new()));
+        // a value of a member record lies where its member list is
+        let list = self
+            .spec
+            .member_lists()
+            .into_iter()
+            .find(|l| l.reference.key == r.key && l.target.is_some());
+        let at = match list {
+            Some(l) => self.loc.field(l.place.0, el, l.place.1),
+            None => self.loc.field(rec, el, f.map_or(0, |f| f.offset)),
+        }
+        .unwrap_or((0, String::new()));
         let mut fi = self.finding(
             code,
             &r.key,
@@ -945,6 +999,7 @@ impl<'a> Engine<'a> {
                 };
                 let named = expand(&self.doc, &r.path)
                     .iter()
+                    .filter(|p| tag::applies_at(self.spec, r, &self.doc, p))
                     .any(|p| match get(&self.doc, p) {
                         Some(Value::Array(a)) => ints(&Value::Array(a.clone())).contains(&key),
                         Some(v) => v.as_i64() == Some(key),

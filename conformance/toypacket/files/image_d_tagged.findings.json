@@ -1,0 +1,9 @@
+{
+ "base": "image_d_tagged",
+ "case": "image_d_tagged",
+ "findings": [],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "1.0.0"
+}

@@ -1,0 +1,25 @@
+{
+ "base": "files/image_d_tagged.tpimg",
+ "covers": [
+  "add",
+  "position",
+  "tag"
+ ],
+ "description": "A mark added at the front renumbers only the members of kind 0.",
+ "edits": [
+  {
+   "at": 0,
+   "entry": {
+    "name": "New"
+   },
+   "op": "add",
+   "table": "tp.marks"
+  }
+ ],
+ "name": "tag_mark_add",
+ "outcome": {
+  "file": "tag_mark_add.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

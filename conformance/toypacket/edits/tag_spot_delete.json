@@ -1,0 +1,23 @@
+{
+ "base": "files/image_d_tagged.tpimg",
+ "covers": [
+  "delete",
+  "position",
+  "drop",
+  "tag"
+ ],
+ "description": "Deleting spot 0 drops the member record of kind 1 that names it.",
+ "edits": [
+  {
+   "index": 0,
+   "op": "delete",
+   "table": "tp.spots"
+  }
+ ],
+ "name": "tag_spot_delete",
+ "outcome": {
+  "file": "tag_spot_delete.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

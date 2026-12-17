@@ -41,6 +41,7 @@ pub mod normalise;
 pub mod notes;
 pub mod pack;
 pub mod secrets;
+mod tag;
 pub mod template;
 pub mod volatile;
 pub mod yaml;

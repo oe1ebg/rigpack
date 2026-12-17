@@ -1,0 +1,102 @@
+{
+ "crews": [
+  {
+   "crew": [
+    {
+     "kind": 0,
+     "target": 0
+    },
+    {
+     "kind": 1,
+     "target": 0
+    },
+    {
+     "kind": 0,
+     "target": 1
+    },
+    {
+     "kind": 1,
+     "target": 1
+    },
+    {
+     "kind": 9,
+     "target": 1
+    }
+   ],
+   "index": 0
+  }
+ ],
+ "directory": [
+  {
+   "flags": 0,
+   "record_size": 4,
+   "table": "marks"
+  },
+  {
+   "flags": 0,
+   "record_size": 4,
+   "table": "spots"
+  },
+  {
+   "flags": 0,
+   "record_size": 13,
+   "table": "crews"
+  },
+  {
+   "flags": 0,
+   "record_size": 12,
+   "table": "settings"
+  }
+ ],
+ "header": {
+  "firmware": "1.01",
+  "magic": "TPKT",
+  "model_code": "TP1A"
+ },
+ "layout": "main",
+ "marks": [
+  {
+   "index": 0,
+   "name": "Ma0"
+  },
+  {
+   "index": 1,
+   "name": "Ma1"
+  },
+  {
+   "index": 2,
+   "name": "Ma2"
+  }
+ ],
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "settings": {
+  "label": "Edit",
+  "language": "en",
+  "pin": {
+   "redacted": true
+  },
+  "volume": 6
+ },
+ "source": {
+  "file": {
+   "sha256": "73f988633dc1254a1f9993ff2aebd33fb19bce8f5985e50e224aea409086b4a2",
+   "size": 113
+  },
+  "format": "tp_image"
+ },
+ "spots": [
+  {
+   "index": 0,
+   "name": "Sp0"
+  },
+  {
+   "index": 1,
+   "name": "Sp1"
+  },
+  {
+   "index": 2,
+   "name": "Sp2"
+  }
+ ]
+}

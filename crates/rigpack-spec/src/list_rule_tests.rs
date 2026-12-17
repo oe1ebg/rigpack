@@ -1,4 +1,4 @@
-//! The loader checks of `capacity` and `min_members` (ADR 0046).
+//! The loader checks of `capacity`, `min_members` and the tag of a reference (ADR 0046).
 
 use serde_json::{json, Value};
 
@@ -166,10 +166,6 @@ fn a_minimum_that_cannot_work_is_refused() {
             minimum(fallback(7))(f);
         },
         &[at, "none or keep"],
-    );
-    refused(
-        minimum(json!({"count": 1, "below": "fallback", "fallback": {"target": 1, "tag": 0}})),
-        &[at, "not support"],
     );
 }
 
@@ -340,5 +336,254 @@ fn a_member_record_list_belongs_to_the_record_of_its_path() {
             ("lists.*.members", "demo.list.members"),
             ("outers.*.in.members", "demo.wide.members"),
         ]
+    );
+}
+
+// ------------------------------------------------------------------------------------------- tagged references
+
+/// The list of [`with_list`] with a tag field `kind` beside it and a second table: tag 0 names `demo.items`, tag 1
+/// names `demo.others`.
+fn tagged(f: &mut Value) {
+    let list = f["records"].as_array_mut().unwrap().last_mut().unwrap();
+    list["size"] = json!(4);
+    f["fields"].as_array_mut().unwrap().push(marks(
+        json!({"key": "demo.list.kind", "record": "demo.list", "offset": 2, "size": 1,
+            "type": "u8", "kind": "decoded", "doc_key": "kind"}),
+    ));
+    let mut table = f["tables"][0].clone();
+    table["key"] = json!("demo.others");
+    table["path"] = json!("others");
+    f["tables"].as_array_mut().unwrap().push(table);
+    let mut other = f["references"][1].clone();
+    other["key"] = json!("demo.r_others");
+    other["table"] = json!("demo.others");
+    other["tag"] = json!({"field": "demo.list.kind", "value": 1});
+    f["references"][1]["tag"] = json!({"field": "demo.list.kind", "value": 0});
+    f["references"].as_array_mut().unwrap().push(other);
+}
+
+/// [`tagged`], then `edit`, is refused with an error that holds every word.
+fn refused_tag(edit: impl FnOnce(&mut Value), words: &[&str]) {
+    refused(
+        |f| {
+            tagged(f);
+            edit(f);
+        },
+        words,
+    );
+}
+
+/// The last field of the dictionary: the tag field that [`tagged`] adds.
+fn kind_field(f: &mut Value) -> &mut Value {
+    f["fields"].as_array_mut().unwrap().last_mut().unwrap()
+}
+
+fn tagged_fallback(target: i64, tag: i64) -> Value {
+    json!({"count": 1, "below": "fallback", "fallback": {"target": target, "tag": tag}})
+}
+
+#[test]
+fn two_tagged_references_and_a_tagged_fallback_load() {
+    let s = loaded(|f| {
+        tagged(f);
+        minimum(tagged_fallback(1, 1))(f);
+    });
+    let tag = s.reference("demo.r_others").unwrap().tag.clone().unwrap();
+    assert_eq!((tag.field.as_str(), tag.value), ("demo.list.kind", 1));
+    // two tag values may name one table
+    loaded(|f| {
+        tagged(f);
+        f["references"][2]["table"] = json!("demo.items");
+    });
+}
+
+#[test]
+fn a_tag_field_that_does_not_exist_is_refused() {
+    refused_tag(
+        |f| f["references"][1]["tag"]["field"] = json!("demo.list.nope"),
+        &["demo.r_members", "unknown tag field"],
+    );
+}
+
+#[test]
+fn a_tag_field_of_another_record_is_refused() {
+    refused_tag(
+        |f| f["references"][1]["tag"]["field"] = json!("demo.head.count"),
+        &["demo.r_members", "not in the record"],
+    );
+}
+
+#[test]
+fn a_tag_field_that_is_no_number_is_refused() {
+    for ty in ["ascii", "bcd"] {
+        refused_tag(
+            |f| kind_field(f)["type"] = json!(ty),
+            &["demo.r_members", "not an integer, bits or flag"],
+        );
+    }
+}
+
+#[test]
+fn a_tag_field_with_a_count_is_refused() {
+    refused_tag(
+        |f| {
+            kind_field(f)["count"] = json!(2);
+            kind_field(f)["size"] = json!(2);
+        },
+        &["demo.r_members", "takes no count"],
+    );
+}
+
+#[test]
+fn a_tag_field_without_a_document_key_is_refused() {
+    refused_tag(
+        |f| {
+            kind_field(f).as_object_mut().unwrap().remove("doc_key");
+        },
+        &["demo.r_members", "no doc_key"],
+    );
+}
+
+#[test]
+fn a_tag_value_that_does_not_fit_the_tag_field_is_refused() {
+    refused_tag(
+        |f| f["references"][1]["tag"]["value"] = json!(256),
+        &["demo.r_members", "does not fit"],
+    );
+    refused_tag(
+        |f| {
+            kind_field(f)["type"] = json!("flag");
+            kind_field(f)["mask"] = json!("0x01");
+            f["references"][1]["tag"]["value"] = json!(2);
+        },
+        &["demo.r_members", "does not fit"],
+    );
+}
+
+#[test]
+fn two_references_with_one_tag_value_on_a_path_are_refused() {
+    refused_tag(
+        |f| f["references"][2]["tag"]["value"] = json!(0),
+        &["demo.r_others", "same tag value"],
+    );
+}
+
+#[test]
+fn a_tagged_and_an_untagged_reference_on_one_path_are_refused_in_either_order() {
+    for i in [1, 2] {
+        refused_tag(
+            |f| {
+                f["references"][i].as_object_mut().unwrap().remove("tag");
+            },
+            &["demo.r_others", "tagged and an untagged"],
+        );
+    }
+}
+
+#[test]
+fn two_tag_fields_for_one_target_are_refused() {
+    refused_tag(
+        |f| {
+            let mut second = kind_field(f).clone();
+            second["key"] = json!("demo.list.kind2");
+            second["doc_key"] = json!("kind2");
+            second["offset"] = json!(3);
+            f["fields"].as_array_mut().unwrap().push(second);
+            f["references"][2]["tag"]["field"] = json!("demo.list.kind2");
+        },
+        &["demo.r_others", "another tag field"],
+    );
+}
+
+#[test]
+fn a_fallback_without_a_tag_on_a_tagged_list_is_refused() {
+    refused_tag(
+        |f| minimum(fallback(1))(f),
+        &["demo.list.members", "needs a tag"],
+    );
+}
+
+#[test]
+fn a_fallback_tag_on_an_untagged_list_is_refused() {
+    refused(
+        minimum(tagged_fallback(1, 0)),
+        &["demo.list.members", "have no tag"],
+    );
+}
+
+#[test]
+fn a_fallback_tag_that_no_reference_names_is_refused() {
+    refused_tag(
+        |f| minimum(tagged_fallback(1, 7))(f),
+        &["demo.list.members", "names the fallback tag"],
+    );
+}
+
+#[test]
+fn the_fallback_target_is_checked_against_the_reference_of_its_tag_only() {
+    // 9 is a none value for tag 0 and a plain target for tag 1
+    let edit = |tag: i64| {
+        move |f: &mut Value| {
+            tagged(f);
+            f["references"][1]["none"] = json!([255, 9]);
+            minimum(tagged_fallback(9, tag))(f);
+        }
+    };
+    loaded(edit(1));
+    refused(edit(0), &["demo.list.members", "none or keep"]);
+}
+
+/// The list of [`with_list`] as two member records of a tag `t` and a target `v`, stored with a count.
+fn member_records(f: &mut Value) {
+    f["records"]
+        .as_array_mut()
+        .unwrap()
+        .push(marks(json!({"key": "demo.m", "name": "M", "size": 2})));
+    for (key, offset) in [("t", 0), ("v", 1)] {
+        f["fields"].as_array_mut().unwrap().push(marks(
+            json!({"key": format!("demo.m.{key}"), "record": "demo.m", "offset": offset, "size": 1,
+                "type": "u8", "kind": "decoded", "doc_key": key}),
+        ));
+    }
+    f["fields"].as_array_mut().unwrap().push(marks(
+        json!({"key": "demo.list.count", "record": "demo.list", "offset": 4, "size": 1,
+            "type": "u8", "kind": "decoded"}),
+    ));
+    f["fields"][5]["type"] = json!("record");
+    f["fields"][5]["element"] = json!("demo.m");
+    f["fields"][5]["size"] = json!(4);
+    f["fields"][5]["count_from"] = json!("demo.list.count");
+    let at = f["records"].as_array().unwrap().len() - 2;
+    f["records"][at]["size"] = json!(5);
+    f["references"][1]["field"] = json!("demo.m.v");
+    f["references"][1]["path"] = json!("lists.*.members.*.v");
+    f["references"][1]["on_delete"] = json!("drop");
+}
+
+#[test]
+fn drop_of_a_member_record_needs_a_counted_list() {
+    loaded(member_records);
+    loaded(|f| {
+        member_records(f);
+        f["references"][1]["tag"] = json!({"field": "demo.m.t", "value": 1});
+    });
+    refused(
+        |f| {
+            member_records(f);
+            f["fields"][5].as_object_mut().unwrap().remove("count_from");
+        },
+        &["demo.r_members", "drop needs a counted list"],
+    );
+}
+
+#[test]
+fn drop_of_a_single_value_is_refused() {
+    refused(
+        |f| {
+            f["references"][1]["field"] = json!("demo.head.count");
+            f["references"][1]["path"] = json!("head.count");
+            f["references"][1]["on_delete"] = json!("drop");
+        },
+        &["demo.r_members", "drop needs a counted list"],
     );
 }

@@ -1,0 +1,25 @@
+{
+ "base": "files/image_d_tagged.tpimg",
+ "covers": [
+  "add",
+  "position",
+  "tag"
+ ],
+ "description": "A spot added at position 1 renumbers only the members of kind 1.",
+ "edits": [
+  {
+   "at": 1,
+   "entry": {
+    "name": "New"
+   },
+   "op": "add",
+   "table": "tp.spots"
+  }
+ ],
+ "name": "tag_spot_add",
+ "outcome": {
+  "file": "tag_spot_add.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

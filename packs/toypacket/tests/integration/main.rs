@@ -389,6 +389,7 @@ fn the_edit_cases_replay_through_kit_edit() {
         "members-over-count",
         "fallback-member",
         "min-members",
+        "tag",
     ] {
         assert!(
             s.covers.get(kind).copied().unwrap_or(0) > 0,
@@ -423,6 +424,7 @@ fn the_api_edit_cases_replay_through_the_edit_api() {
         "members-over-count",
         "fallback-member",
         "min-members",
+        "tag",
     ] {
         assert!(
             s.covers.get(kind).copied().unwrap_or(0) > 0,
@@ -655,7 +657,7 @@ fn unknown_ambiguous_and_contradicting_references_name_the_record_field_and_path
 fn the_edit_api_works_on_the_named_file() {
     use rigpack_codec::edit_api::{channel_lists, channels_get};
     let lists = channel_lists(&KIT, "toypacket").unwrap();
-    assert_eq!(lists.len(), 3);
+    assert_eq!(lists.len(), 6);
     assert!(lists.iter().any(|l| l.list == "tp.groups"));
     let (bytes, _) = named("named_a");
     let parsed = KIT.parse(&bytes).unwrap();
@@ -736,4 +738,22 @@ fn the_masked_fixtures_are_counted_by_the_shared_run_and_re_masked_with_a_fresh_
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// ADR 0046 D4: the schema of a tagged field lists all its references; an untagged field keeps `x-reference`.
+#[test]
+fn the_schema_of_a_tagged_field_lists_every_reference() {
+    let schema = KIT
+        .document_schema(Some("toypacket"), "tp_image", false, None)
+        .unwrap();
+    let target = &schema["properties"]["crews"]["items"]["properties"]["crew"]["items"]
+        ["properties"]["target"];
+    assert!(target.get("x-reference").is_none(), "{target}");
+    assert_eq!(
+        target["x-references"],
+        serde_json::json!([
+            {"key": "tp.r_crew_mark", "table": "tp.marks", "base": 0, "tag": {"field": "kind", "value": 0}},
+            {"key": "tp.r_crew_spot", "table": "tp.spots", "base": 0, "tag": {"field": "kind", "value": 1}},
+        ])
+    );
 }
