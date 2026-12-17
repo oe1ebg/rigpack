@@ -252,3 +252,57 @@ fn a_record_that_a_listed_record_holds_once_has_the_count_of_the_list() {
         Some(2)
     );
 }
+
+#[test]
+fn a_member_record_list_belongs_to_the_record_of_its_path() {
+    let s = loaded(|f| {
+        let records = f["records"].as_array_mut().unwrap();
+        for (key, size) in [("demo.m", 1), ("demo.wide", 4), ("demo.outer", 4)] {
+            records.push(marks(json!({"key": key, "name": "R", "size": size})));
+        }
+        let list = records.iter_mut().find(|r| r["key"] == "demo.list");
+        list.unwrap()["size"] = json!(2);
+        let holder = |key: &str, record: &str, count: usize| {
+            marks(
+                json!({"key": key, "record": record, "offset": 0, "size": count, "count": count,
+                "type": "record", "element": "demo.m", "kind": "decoded", "doc_key": "members"}),
+            )
+        };
+        let fields = f["fields"].as_array_mut().unwrap();
+        fields[5] = holder("demo.list.members", "demo.list", 2);
+        fields.push(holder("demo.wide.members", "demo.wide", 4));
+        fields.push(marks(
+            json!({"key": "demo.outer.in", "record": "demo.outer", "offset": 0, "size": 4,
+            "type": "record", "element": "demo.wide", "kind": "decoded", "doc_key": "in"}),
+        ));
+        fields.push(marks(
+            json!({"key": "demo.m.t", "record": "demo.m", "offset": 0, "size": 1,
+            "type": "u8", "kind": "decoded", "doc_key": "t"}),
+        ));
+        let tables = f["tables"].as_array_mut().unwrap();
+        for (path, record) in [("lists", "demo.list"), ("outers", "demo.outer")] {
+            tables.push(marks(
+                json!({"key": path, "path": path, "record": record, "identity": "position"}),
+            ));
+        }
+        let mut deep = f["references"][1].clone();
+        f["references"][1]["field"] = json!("demo.m.t");
+        f["references"][1]["path"] = json!("lists.*.members.*.t");
+        deep["key"] = json!("demo.r_deep");
+        deep["field"] = json!("demo.m.t");
+        deep["path"] = json!("outers.*.in.members.*.t");
+        f["references"].as_array_mut().unwrap().push(deep);
+    });
+    let lists: Vec<(&str, &str)> = s
+        .member_lists()
+        .iter()
+        .map(|l| (l.path, l.field.key.as_str()))
+        .collect();
+    assert_eq!(
+        lists,
+        [
+            ("lists.*.members", "demo.list.members"),
+            ("outers.*.in.members", "demo.wide.members"),
+        ]
+    );
+}

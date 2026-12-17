@@ -492,8 +492,16 @@ impl Spec {
             let Some((list, _)) = r.path.rsplit_once(".*.") else {
                 continue;
             };
+            let container = list.rsplit_once('.').map_or("", |(c, _)| c);
+            let at = self.record_at(container);
             for holder in &self.fields {
-                if holder.count.is_some()
+                // A prefix below no table names no record: then the holder is in none of the table records.
+                let in_prefix = match at {
+                    Some(record) => holder.record == record,
+                    None => self.tables.iter().all(|t| t.record != holder.record),
+                };
+                if in_prefix
+                    && holder.count.is_some()
                     && holder.element.as_deref() == Some(f.record.as_str())
                     && holder.doc_key.as_deref() == Some(last_segment(list))
                 {
@@ -507,6 +515,28 @@ impl Spec {
             }
         }
         out
+    }
+
+    /// The record at the document path `path`, when the path starts at the list of a table.
+    fn record_at(&self, path: &str) -> Option<&str> {
+        let segments: Vec<&str> = path.split('.').collect();
+        let (table, rest) = self
+            .tables
+            .iter()
+            .filter_map(|t| {
+                let head: Vec<&str> = t.path.split('.').collect();
+                let rest = segments.strip_prefix(head.as_slice())?;
+                Some((t, rest.strip_prefix(&["*"])?))
+            })
+            .min_by_key(|(_, rest)| rest.len())?;
+        rest.iter()
+            .filter(|s| **s != "*")
+            .try_fold(table.record.as_str(), |record, s| {
+                self.fields_of(record)
+                    .find(|f| f.doc_key.as_deref() == Some(*s) && f.element.is_some())?
+                    .element
+                    .as_deref()
+            })
     }
 
     /// Whether any layout stores the list of `record` with a count, in a region or in a counted record field.
