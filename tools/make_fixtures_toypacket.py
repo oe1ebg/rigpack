@@ -438,6 +438,13 @@ def fixture_images():
 # channel 1, 255 is a kept sentinel), the id of a home list (cleared), the frequency class bitmaps of the channels
 # and the number of channels. `zones.first_channel` is a 0-based channel position that refuses a delete.
 
+# The made-up list rules (ADR 0046): the channel table holds 8 channels in a TP1A file and 3 in a TP1B file (nothing
+# is declared for TP1C), the list table 6 lists. A member list of a list keeps one member: an edit that would empty it
+# sets channel 1 (position value 1) instead. The fixed slots keep one member: emptying them is refused.
+CHANNEL_CAPACITY = {'TP1A': 8, 'TP1B': 3}
+LIST_CAPACITY = 6
+MEMBER_FALLBACK = 1
+
 BANDS = (('low', 0, 200000), ('mid', 200001, 440000), ('high', 440001, 999999))
 
 
@@ -500,7 +507,11 @@ def edit_images():
                            total=9)
     d_stale = d_image('TP1A', [chan(446006, 'Home', 1, 2, 30), chan(145500, 'Rel', 0, 1, 0)], [], stale_lists,
                       stale_index, derive=False)
-    return {'image_d_lists': d_lists, 'image_d_min': d_min, 'image_d_stale': d_stale}
+    # a TP1A file with as many channels as it can hold; one list has one member and one fixed slot is used
+    full = [chan(446000 + i, 'C%d' % i, 0, 1, 0) for i in range(CHANNEL_CAPACITY['TP1A'])]
+    d_full = d_image('TP1A', full, [], [py_item(id=4, name='Solo', members=[1])],
+                     py_index(slots=[3, 0, 0, 0, 0, 0, 0, 0], home=1))
+    return {'image_d_lists': d_lists, 'image_d_min': d_min, 'image_d_stale': d_stale, 'image_d_full': d_full}
 
 
 def clone(im):
@@ -545,6 +556,9 @@ def py_channel_event(im, ev, chans_after):
             n = py_remap(v, 1, ev, none=(0,))
             if n is not GONE:
                 out.append(n)
+        if it['members'] and not out and ev[0] == 'delete':
+            assert ev[1] != MEMBER_FALLBACK - 1   # a deleted fallback target refuses the edit
+            out = [MEMBER_FALLBACK - 1 if ev[1] < MEMBER_FALLBACK - 1 else MEMBER_FALLBACK]
         it['members'] = out
         n = py_remap(it['priority'], 1, ev, none=(0,))
         it['priority'] = 0 if n is GONE else n
@@ -610,7 +624,9 @@ def edit_cases(images):
     case('pos_add_end', 'A channel added at the end renumbers nothing.', ['add', 'position'],
          [{'op': 'add', 'table': 'tp.channels', 'entry': cdoc(6, new)}], chan_add(base, 6, new))
     case('pos_delete_policies', 'Deleting the last channel drops it from the list members (drop), clears the '
-         'priority (clear) and leaves a gap in the fixed slots (gap).', ['delete', 'position', 'drop', 'clear', 'gap'],
+         'priority (clear) and leaves a gap in the fixed slots (gap). The list that loses its only member gets the '
+         'fallback member, channel position value 1 (min_members).',
+         ['delete', 'position', 'drop', 'clear', 'gap', 'fallback-member'],
          [{'op': 'delete', 'table': 'tp.channels', 'index': 5}], chan_delete(base, 5))
     case('pos_delete_fallback', 'Deleting the home channel sets the home channel to its fallback, position 1; '
          'later positions move down.', ['delete', 'position', 'fallback', 'drop', 'clear'],
@@ -646,6 +662,37 @@ def edit_cases(images):
          ['delete', 'min_live'], [{'op': 'delete', 'table': 'tp.channels', 'index': 0}], None, base_name='image_d_min',
          findings=[{'code': 'min-live', 'severity': 'error', 'offset': table_at(mini, 'channels'),
                     'region': 'tp_image.channels'}])
+    # capacity and member minimum (ADR 0046)
+    full = images['image_d_full']
+    wide = images['image_b_wide']
+    full_at = lambda im: [{'code': 'table-full', 'severity': 'error', 'offset': table_at(im, 'channels'),
+                           'region': 'tp_image.channels'}]
+    for cname, im, bname, text in (('pos_add_full_a', full, 'image_d_full', 'A TP1A file with 8 channels is full.'),
+                                   ('pos_add_full_b', wide, 'image_b_wide', 'A TP1B file with 3 channels is full.')):
+        case(cname, text + ' An add is refused.', ['add', 'capacity', 'table-full'],
+             [{'op': 'add', 'table': 'tp.channels', 'entry': cdoc(len(tables_of(im)['channels'][1]), new)}], None,
+             base_name=bname, findings=full_at(im))
+    case('pos_add_several', 'Three adds to a TP1A file with 6 channels: the third would exceed the capacity of 8 and '
+         'refuses the whole call.', ['add', 'capacity', 'table-full'],
+         [{'op': 'add', 'table': 'tp.channels', 'entry': cdoc(6 + i, new)} for i in range(3)], None,
+         findings=full_at(base))
+    over = py_item(name='Aaa', members=[1, 2, 3, 4, 5, 6, 1], priority=2)
+    case('id_add_members_over', 'A new list with 7 members, more than the count of the field, is refused.',
+         ['add', 'id', 'members-over-count', 'table-full'],
+         [{'op': 'add', 'table': 'tp.lists', 'entry': {k: v for k, v in doc_item('lists', 0, over, 21).items()
+                                                          if k != 'id'}}], None,
+         findings=[{'code': 'table-full', 'severity': 'error', 'offset': table_at(base, 'lists') + 10,
+                    'region': 'tp_image.lists'}])
+    case('pos_delete_fallback_refused', 'The only member of a list is deleted and it is the fallback target: the '
+         'delete is refused.', ['delete', 'min-members', 'fallback-member'],
+         [{'op': 'delete', 'table': 'tp.channels', 'index': 0}], None, base_name='image_d_full',
+         findings=[{'code': 'min-members', 'severity': 'error', 'offset': table_at(full, 'lists') + 10,
+                    'region': 'tp_image.lists'}])
+    case('pos_delete_min_members', 'Deleting the channel of the only used fixed slot would leave the slots without a '
+         'member: refused.', ['delete', 'min-members'], [{'op': 'delete', 'table': 'tp.channels', 'index': 2}], None,
+         base_name='image_d_full',
+         findings=[{'code': 'min-members', 'severity': 'error', 'offset': table_at(full, 'index'),
+                    'region': 'tp_image.index'}])
     # derived values are recomputed only by an edit
     stale = images['image_d_stale']
     after = clone(stale)
@@ -725,8 +772,9 @@ def api_edit_cases(images):
     for at in (5, 4):
         del chans[at]
         py_channel_event(im, ('delete', at), chans)
-    case('delete_two', 'Deleting channels 4 and 5 drops them from the lists, clears the priority and leaves gaps.',
-         ['delete', 'position'], {'fn': 'channels_delete', 'list': 'tp.channels', 'slots': [4, 5]}, py_derive(im))
+    case('delete_two', 'Deleting channels 4 and 5 drops them from the lists, clears the priority and leaves gaps. '
+         'The list that loses its only member gets the fallback member (min_members).',
+         ['delete', 'position', 'fallback-member'], {'fn': 'channels_delete', 'list': 'tp.channels', 'slots': [4, 5]}, py_derive(im))
     far = table_at(base, 'zones') + 20 + 17
     case('delete_refused', 'Channel 3 is the first channel of a zone: the delete is refused.',
          ['delete', 'dangling-reference'], {'fn': 'channels_delete', 'list': 'tp.channels', 'slots': [3]}, None,
@@ -736,6 +784,40 @@ def api_edit_cases(images):
          {'fn': 'channels_set', 'list': 'tp.lists', 'slot': 7, 'values': {'members': [1, 3, 9]}}, None,
          findings=[{'code': 'dangling-reference', 'severity': 'error', 'offset': table_at(base, 'lists') + 10,
                     'region': 'tp_image.lists'}])
+    # capacity and member minimum (ADR 0046)
+    nv_full = {'freq_khz': 433125, 'name': 'New', 'mode': 'NFM', 'power': 2, 'dwell_ms': 400}
+    for cname, bname, text in (('add_full_a', 'image_d_full', 'A TP1A file with 8 channels is full.'),
+                               ('add_full_b', 'image_b_wide', 'A TP1B file with 3 channels is full.')):
+        case(cname, text + ' An add is refused.', ['add', 'capacity', 'table-full'],
+             {'fn': 'channels_add', 'list': 'tp.channels', 'values': nv_full}, None, base_name=bname,
+             findings=[{'code': 'table-full', 'severity': 'error', 'offset': table_at(images[bname], 'channels'),
+                        'region': 'tp_image.channels'}])
+    case('set_members_over', 'The list with id 7 gets 7 members, more than the count of the field: refused.',
+         ['set-in-place', 'members-over-count', 'table-full'],
+         {'fn': 'channels_set', 'list': 'tp.lists', 'slot': 7, 'values': {'members': [1, 2, 3, 4, 5, 6, 1]}}, None,
+         findings=[{'code': 'table-full', 'severity': 'error', 'offset': table_at(base, 'lists') + 10,
+                    'region': 'tp_image.lists'}])
+    im = clone(base)
+    tables_of(im)['lists'][1][2]['members'] = [1]
+    case('set_members_fallback', 'The members of the list with id 5 are cleared: the list gets the fallback member.',
+         ['set-in-place', 'fallback-member'],
+         {'fn': 'channels_set', 'list': 'tp.lists', 'slot': 5, 'values': {'members': []}}, py_derive(im))
+    im = clone(base)
+    chans = tables_of(im)['channels'][1]
+    del chans[5]
+    py_channel_event(im, ('delete', 5), chans)
+    case('delete_fallback', 'Deleting the only member of the list with id 5 sets the fallback member.',
+         ['delete', 'fallback-member'], {'fn': 'channels_delete', 'list': 'tp.channels', 'slots': [5]}, py_derive(im))
+    full = images['image_d_full']
+    case('delete_fallback_refused', 'The only member of a list is deleted and it is the fallback target: refused.',
+         ['delete', 'min-members', 'fallback-member'],
+         {'fn': 'channels_delete', 'list': 'tp.channels', 'slots': [0]}, None, base_name='image_d_full',
+         findings=[{'code': 'min-members', 'severity': 'error', 'offset': table_at(full, 'lists') + 10,
+                    'region': 'tp_image.lists'}])
+    case('delete_min_members', 'Deleting the channel of the only used fixed slot: refused.', ['delete', 'min-members'],
+         {'fn': 'channels_delete', 'list': 'tp.channels', 'slots': [2]}, None, base_name='image_d_full',
+         findings=[{'code': 'min-members', 'severity': 'error', 'offset': table_at(full, 'index'),
+                    'region': 'tp_image.index'}])
     # settings
     im = clone(base)
     tables_of(im)['settings'][1][0]['lang'] = LANGS.index('fr')

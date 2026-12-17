@@ -10,9 +10,10 @@
  },
  "covers": [
   "delete",
-  "position"
+  "position",
+  "fallback-member"
  ],
- "description": "Deleting channels 4 and 5 drops them from the lists, clears the priority and leaves gaps.",
+ "description": "Deleting channels 4 and 5 drops them from the lists, clears the priority and leaves gaps. The list that loses its only member gets the fallback member (min_members).",
  "name": "delete_two",
  "outcome": {
   "file": "delete_two.tpimg",

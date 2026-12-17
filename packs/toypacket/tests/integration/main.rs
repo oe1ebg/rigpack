@@ -384,6 +384,11 @@ fn the_edit_cases_replay_through_kit_edit() {
         "derived-class_bitmap",
         "derived-referenced",
         "derived-stale",
+        "capacity",
+        "table-full",
+        "members-over-count",
+        "fallback-member",
+        "min-members",
     ] {
         assert!(
             s.covers.get(kind).copied().unwrap_or(0) > 0,
@@ -413,6 +418,11 @@ fn the_api_edit_cases_replay_through_the_edit_api() {
         "dependency-refused",
         "dependency-applied",
         "dependency-effects",
+        "capacity",
+        "table-full",
+        "members-over-count",
+        "fallback-member",
+        "min-members",
     ] {
         assert!(
             s.covers.get(kind).copied().unwrap_or(0) > 0,

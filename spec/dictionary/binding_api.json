@@ -64,6 +64,14 @@
     }
   ],
   "shapes": {
+    "ListLimits": {
+      "doc": "The declared limits of a list or a member list (`list_limits` of `cli_results` 1.2.0): the most (`capacity`) and the fewest (`minimum`) entries or members. A limit that is not known is absent.",
+      "keys": {},
+      "optional_keys": {
+        "capacity": "int",
+        "minimum": "int"
+      }
+    },
     "ChannelList": {
       "doc": "One editable list of a document: a table of the pack's dictionary. `address` says what names an entry: its `slot`, its `position` or its `id`. `fixed_size` is the entry count of a slot table, null when it is known only at run time.",
       "keys": {
@@ -73,6 +81,9 @@
         "fixed_size": "int?",
         "create": "bool",
         "delete": "bool"
+      },
+      "optional_keys": {
+        "limits": "$ListLimits"
       }
     },
     "ChannelListsResult": {
@@ -150,10 +161,13 @@
         "columns": "$FieldInfo[]",
         "entries": "object[]",
         "locked": "$LockedField[]"
+      },
+      "optional_keys": {
+        "limits": "$ListLimits"
       }
     },
     "ChannelsSetResult": {
-      "doc": "What changed and the edited document (the input is not changed). `applied` is false when the dictionary's rules refuse the edit: then `findings` says why and `document` is null. A field whose condition does not hold is refused with the finding `field-not-editable`; the side effects of the changed fields that the edit applied are listed in `effects`.",
+      "doc": "What changed and the edited document (the input is not changed). `applied` is false when the dictionary's rules refuse the edit: then `findings` says why and `document` is null. A field whose condition does not hold is refused with the finding `field-not-editable`; the side effects of the changed fields that the edit applied are listed in `effects`. An add at the capacity of a list or a member list over its field count is refused with `table-full`; a member list below its minimum with `min-members`, unless its fallback member is set.",
       "keys": {
         "document": "document?",
         "list": "string",
@@ -166,7 +180,7 @@
       }
     },
     "ChannelsDeleteResult": {
-      "doc": "How many entries were removed, and the edited document. `applied` is false when the dictionary's rules refuse the delete: then `findings` says why and `document` is null.",
+      "doc": "How many entries were removed, and the edited document. `applied` is false when the dictionary's rules refuse the delete: then `findings` says why and `document` is null. A delete that would leave a member list below its minimum is refused with `min-members`, unless its fallback member is set.",
       "keys": {
         "document": "document?",
         "list": "string",
@@ -185,7 +199,7 @@
       }
     },
     "SettingsSetResult": {
-      "doc": "The old and the new value, and the edited document. `applied` is false when the dictionary's rules refuse the value: then `findings` says why and `document` is null. A setting whose condition does not hold is refused with the finding `field-not-editable`; the side effects that the edit applied are listed in `effects`.",
+      "doc": "The old and the new value, and the edited document. `applied` is false when the dictionary's rules refuse the value: then `findings` says why and `document` is null. A setting whose condition does not hold is refused with the finding `field-not-editable`; the side effects that the edit applied are listed in `effects`. A member list over its field count is refused with `table-full`, one below its minimum with `min-members` unless its fallback member is set; `new` of a member list is the value the returned document holds.",
       "keys": {
         "document": "document?",
         "setting": "string",
@@ -254,7 +268,8 @@
         "display_unit": "string",
         "display_format": "$DisplayFormat",
         "group": "string",
-        "order": "int"
+        "order": "int",
+        "limits": "$ListLimits"
       }
     },
     "SettingInfo": {
@@ -277,7 +292,8 @@
         "display_unit": "string",
         "display_format": "$DisplayFormat",
         "group": "string",
-        "order": "int"
+        "order": "int",
+        "limits": "$ListLimits"
       }
     },
     "RadioModel": {
@@ -369,7 +385,7 @@
       }
     },
     "ChannelsAddResult": {
-      "doc": "The entry that was added and the edited document (the input is not changed). `slot` names the new entry as `channels_get` names it and `changed` lists its keys; both are null/empty when the rules refuse the add (a full table, a reference that is not live, a field whose condition does not hold): then `applied` is false, `findings` says why and `document` is null.",
+      "doc": "The entry that was added and the edited document (the input is not changed). `slot` names the new entry as `channels_get` names it and `changed` lists its keys; both are null/empty when the rules refuse the add (a full table, a reference that is not live, a field whose condition does not hold): then `applied` is false, `findings` says why and `document` is null. An add at the capacity of the list, or with a member list over its field count, is refused with `table-full`; a member list below its minimum with `min-members`, unless its fallback member is set.",
       "keys": {
         "document": "document?",
         "list": "string",
@@ -381,7 +397,7 @@
       }
     },
     "ChannelsDuplicateResult": {
-      "doc": "The source entry (`from`, as named in the call), its copy (`slot`) and the edited document. `slot` is null and `document` null when the rules refuse the copy.",
+      "doc": "The source entry (`from`, as named in the call), its copy (`slot`) and the edited document. `slot` is null and `document` null when the rules refuse the copy. An add at the capacity of the list is refused with `table-full`; a member list below its minimum with `min-members`, unless its fallback member is set.",
       "keys": {
         "document": "document?",
         "list": "string",
@@ -403,7 +419,7 @@
       }
     },
     "ChannelsSetManyResult": {
-      "doc": "What changed in each item (one element per item, in the order of the call; empty when refused) and the edited document. `applied` is false when the rules refuse at least one item: then no item is applied, `findings` holds the findings of every refused item and `document` is null.",
+      "doc": "What changed in each item (one element per item, in the order of the call; empty when refused) and the edited document. `applied` is false when the rules refuse at least one item: then no item is applied, `findings` holds the findings of every refused item and `document` is null. A member list over its field count is refused with `table-full`, one below its minimum with `min-members` unless its fallback member is set.",
       "keys": {
         "document": "document?",
         "list": "string",

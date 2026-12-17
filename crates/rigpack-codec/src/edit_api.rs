@@ -29,9 +29,12 @@ use crate::check::{codes, Finding, Severity};
 use crate::dependencies::{self, AppliedEffect, ConditionInfo, EffectInfo};
 use crate::document::{Document, ExportOptions, ImportOptions, Parsed};
 use crate::edit::{Edit, EditOutcome, Engine, Locator};
+use crate::edit_limits::{file_capacity, Change};
 use crate::format::walker::get_path;
 use crate::pack::{Kit, Pack};
 use crate::secrets::SecretsSource;
+
+pub use crate::edit_limits::ListLimits;
 
 /// A list (a table of the dictionary).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -48,6 +51,9 @@ pub struct ChannelList {
     pub create: bool,
     /// Whether `channels_delete` can remove an entry.
     pub delete: bool,
+    /// The limits that hold for every file of the pack (ADR 0046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limits: Option<ListLimits>,
 }
 
 /// The dictionary data of one field: what a grid column or a form control needs.
@@ -82,6 +88,9 @@ pub struct FieldInfo {
     pub group: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order: Option<i64>,
+    /// The limits of a member list (ADR 0046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limits: Option<ListLimits>,
 }
 
 /// An entry field that its condition locks.
@@ -111,6 +120,9 @@ pub struct ChannelsGet {
     pub entries: Vec<Value>,
     /// The fields of the live entries that their condition locks.
     pub locked: Vec<Locked>,
+    /// The limits of the list in this file (ADR 0046).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limits: Option<ListLimits>,
 }
 
 /// The result of [`settings_get`].
@@ -362,7 +374,14 @@ fn field_info(spec: &Spec, f: &Field, derived: &BTreeSet<&str>) -> FieldInfo {
         display_format: f.display_format.clone(),
         group: f.group.clone(),
         order: f.order,
+        limits: is_member_list(spec, f)
+            .then(|| ListLimits::new(f.count, f.min_members.as_ref().map(|m| m.count)))
+            .flatten(),
     }
+}
+
+fn is_member_list(spec: &Spec, f: &Field) -> bool {
+    spec.member_lists().iter().any(|l| l.field.key == f.key)
 }
 
 /// The fields of a record that the document names, once per document key, in dictionary order.
@@ -613,7 +632,15 @@ fn rebuild(kit: &Kit, parsed: &Parsed, doc: &Document, what: &str) -> Result<Vec
 /// Recompute the derived values of an edited document and build it.
 fn finish(kit: &Kit, parsed: &Parsed, spec: &Spec, doc: Document, what: &str) -> Result<Outcome> {
     let loc = kit.locator(parsed)?;
+    let before = stored(spec, &parsed.export(ExportOptions::default())?)?;
     let mut engine = Engine::new(spec, crate::names::stripped(spec, &doc)?, &loc);
+    engine.member_rules(&Change::Since {
+        before: &before,
+        deleted: None,
+    });
+    if !engine.findings.is_empty() {
+        return Ok(Outcome::refused(engine.findings));
+    }
     engine.recompute()?;
     crate::names::annotate(spec, &mut engine.doc)?;
     // the edit re-masks with a fresh seed: the document an applied edit returns has no stored seed
@@ -657,6 +684,7 @@ fn attribute_info(a: &AttributeDef) -> FieldInfo {
         display_format: None,
         group: None,
         order: None,
+        limits: None,
     }
 }
 
@@ -759,9 +787,25 @@ pub fn channel_lists(kit: &Kit, pack_id: &str) -> Result<Vec<ChannelList>> {
                 fixed_size,
                 create: true,
                 delete: t.min_live.is_none_or(|m| fixed_size.is_none_or(|n| m < n)),
+                limits: ListLimits::new(pack_capacity(spec, t), t.min_live),
             }
         })
         .collect())
+}
+
+/// The capacity of a list that holds in every file of the pack.
+fn pack_capacity(spec: &Spec, t: &TableDef) -> Option<usize> {
+    match &t.capacity {
+        None => spec.common_stored_count(&t.record),
+        Some(c) => {
+            let models = &spec.info.models;
+            let first = c.for_model(models.first().map(|m| m.code.as_str()))?;
+            models
+                .iter()
+                .all(|m| c.for_model(Some(&m.code)) == Some(first))
+                .then_some(first)
+        }
+    }
 }
 
 /// The live entries of a list with their document values, and the columns of the list.
@@ -806,7 +850,13 @@ pub fn channels_get(kit: &Kit, parsed: &Parsed, list: &str) -> Result<ChannelsGe
             }
         }
     }
+    let capacity = if t.identity == Identity::Slot {
+        Some(all.len()).filter(|&n| n > 0)
+    } else {
+        file_capacity(kit, parsed, spec, t)?
+    };
     Ok(ChannelsGet {
+        limits: ListLimits::new(capacity, t.min_live),
         pack: pack.id().into(),
         list: list.into(),
         count: out.len(),
@@ -1707,10 +1757,18 @@ pub fn settings_set(
             }
         }
     }
-    Ok(result(
-        effects,
-        finish(kit, parsed, spec, next, "settings")?,
-    ))
+    let outcome = finish(kit, parsed, spec, next, "settings")?;
+    let held = outcome
+        .document
+        .as_ref()
+        .filter(|_| is_member_list(spec, f))
+        .and_then(|d| d.get("settings")?.get(setting))
+        .cloned();
+    let mut done = result(effects, outcome);
+    if let Some(v) = held {
+        done.new = v;
+    }
+    Ok(done)
 }
 
 fn dotted_mut<'a>(doc: &'a mut Value, path: &str) -> Option<&'a mut Value> {

@@ -1,0 +1,36 @@
+{
+ "base": "files/image_d_full.tpimg",
+ "covers": [
+  "add",
+  "capacity",
+  "table-full"
+ ],
+ "description": "A TP1A file with 8 channels is full. An add is refused.",
+ "edits": [
+  {
+   "entry": {
+    "dwell_ms": 400,
+    "freq_khz": 433125,
+    "index": 8,
+    "mode": "NFM",
+    "name": "New",
+    "power": 2
+   },
+   "op": "add",
+   "table": "tp.channels"
+  }
+ ],
+ "name": "pos_add_full_a",
+ "outcome": {
+  "findings": [
+   {
+    "code": "table-full",
+    "offset": 72,
+    "region": "tp_image.channels",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

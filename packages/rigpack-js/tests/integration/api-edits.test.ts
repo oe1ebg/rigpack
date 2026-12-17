@@ -228,3 +228,22 @@ describe('a place number never wraps (wasm32)', () => {
     expect(hex(base)).toBe(before);
   });
 });
+
+describe('the limits of the lists (ADR 0046)', () => {
+  const read = (name: string) => readBytes('toypacket', 'files', name);
+  const get = (name: string, list: string) => {
+    const data = read(name);
+    return rigpack.channelsGet(rigpack.exportDocument(data, { lossless: true }), list, { template: data });
+  };
+
+  it('gives the limits of the lists, of a list in a file and of a member column', () => {
+    const lists = rigpack.channelLists('toypacket').lists;
+    expect(lists[0]?.limits).toEqual({ minimum: 1 });
+    expect(lists[1]?.limits).toEqual({ capacity: 6 });
+    expect(get('image_a_basic.tpimg', 'tp.channels').limits).toEqual({ capacity: 8, minimum: 1 });
+    expect(get('image_b_wide.tpimg', 'tp.channels').limits).toEqual({ capacity: 3, minimum: 1 });
+    expect(get('image_c_narrow.tpimg', 'tp.channels').limits).toEqual({ minimum: 1 });
+    const members = get('image_d_lists.tpimg', 'tp.lists').columns.find((c) => c.key === 'members');
+    expect(members?.limits).toEqual({ capacity: 6, minimum: 1 });
+  });
+});

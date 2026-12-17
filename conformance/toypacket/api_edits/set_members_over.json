@@ -1,0 +1,38 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.lists",
+  "slot": 7,
+  "values": {
+   "members": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    1
+   ]
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "members-over-count",
+  "table-full"
+ ],
+ "description": "The list with id 7 gets 7 members, more than the count of the field: refused.",
+ "name": "set_members_over",
+ "outcome": {
+  "findings": [
+   {
+    "code": "table-full",
+    "offset": 230,
+    "region": "tp_image.lists",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

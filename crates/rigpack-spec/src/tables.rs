@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::error::{Error, Result};
 use crate::schema::check_property_version;
-use crate::spec::{mask_of, Spec};
+use crate::spec::{mask_of, Field, Spec};
 
 /// How a reference names an entry of a table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -69,6 +69,77 @@ pub struct TableDef {
     pub sort: Option<SortDef>,
     #[serde(default)]
     pub min_live: Option<usize>,
+    /// The most entries a position or id list can hold (schema 1.2.0, ADR 0046).
+    #[serde(default)]
+    pub capacity: Option<Capacity>,
+}
+
+/// The declared capacity of a table: one number for every file, or one per model.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum Capacity {
+    All(usize),
+    PerModel(Vec<ModelCapacity>),
+}
+
+/// The capacity of a list in the files of some models.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ModelCapacity {
+    pub models: Vec<String>,
+    pub capacity: usize,
+}
+
+impl Capacity {
+    /// The capacity of a file that reports `model`; `None` when nothing is declared for it.
+    pub fn for_model(&self, model: Option<&str>) -> Option<usize> {
+        match self {
+            Capacity::All(n) => Some(*n),
+            Capacity::PerModel(list) => {
+                let model = model?;
+                list.iter()
+                    .find(|e| e.models.iter().any(|m| m == model))
+                    .map(|e| e.capacity)
+            }
+        }
+    }
+}
+
+/// What an edit does when a member list would hold fewer members than its minimum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Below {
+    Refuse,
+    Fallback,
+}
+
+/// The member that `below: fallback` sets.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FallbackMember {
+    /// The stored reference value.
+    pub target: i64,
+    #[serde(default)]
+    pub tag: Option<i64>,
+}
+
+/// The minimum of a member list (schema 1.2.0, ADR 0046).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MinMembers {
+    pub count: usize,
+    pub below: Below,
+    #[serde(default)]
+    pub fallback: Option<FallbackMember>,
+}
+
+/// A member list: a counted field whose elements a reference names.
+#[derive(Debug, Clone, Copy)]
+pub struct MemberList<'a> {
+    /// The counted field.
+    pub field: &'a Field,
+    pub reference: &'a RefDef,
+    /// Member records: the field of the element record that holds the reference. `None`: a list of plain values.
+    pub target: Option<&'a Field>,
+    /// Document path pattern of the list.
+    pub path: &'a str,
 }
 
 /// A value of the document that names an entry of a table.
@@ -163,19 +234,19 @@ pub struct DerivedDef {
     pub reference: Option<String>,
 }
 
-/// The list rules of fields schema 1.2.0 (ADR 0046) that the kit does not build yet: the list of `fields.json` whose
-/// entries have the property, and the property. A step that builds a rule removes its line.
-const UNBUILT_LIST_RULES: [(&str, &str); 4] = [
-    ("tables", "capacity"),
-    ("fields", "min_members"),
-    ("references", "tag"),
-    ("references", "eligible"),
+/// The list rules of fields schema 1.2.0 (ADR 0046): the list of `fields.json` whose entries have the property, the
+/// property, and whether the kit builds the rule. A step that builds a rule sets its flag.
+const LIST_RULES: [(&str, &str, bool); 4] = [
+    ("tables", "capacity", true),
+    ("fields", "min_members", true),
+    ("references", "tag", false),
+    ("references", "eligible", false),
 ];
 
-/// Refuse the list rules that are not built, so that no pack loads with a rule that has no effect. `fields` is the
-/// `fields.json` that passed its schema and `declared` its `schema_version`.
+/// Check the version of the list rules and refuse those that are not built, so that no pack loads with a rule that has
+/// no effect. `fields` is the `fields.json` that passed its schema and `declared` its `schema_version`.
 pub(crate) fn refuse_unbuilt_list_rules(fields: &Value, declared: &str) -> Result<()> {
-    for (list, property) in UNBUILT_LIST_RULES {
+    for (list, property, built) in LIST_RULES {
         let used_at = fields[list]
             .as_array()
             .into_iter()
@@ -183,11 +254,22 @@ pub(crate) fn refuse_unbuilt_list_rules(fields: &Value, declared: &str) -> Resul
             .find(|x| x.get(property).is_some())
             .and_then(|x| x["key"].as_str());
         check_property_version("fields.json", declared, (1, 2, 0), property, used_at)?;
-        if let Some(key) = used_at {
+        if let Some(key) = used_at.filter(|_| !built) {
             return Err(Error::Spec(format!(
                 "fields.json: {key} uses {property}, which this kit does not support yet"
             )));
         }
+    }
+    let tagged = fields["fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|x| x["min_members"]["fallback"].get("tag").is_some())
+        .and_then(|x| x["key"].as_str());
+    if let Some(key) = tagged {
+        return Err(Error::Spec(format!(
+            "fields.json: {key} uses a fallback tag, which this kit does not support yet"
+        )));
     }
     Ok(())
 }
@@ -247,6 +329,11 @@ impl Spec {
         for r in &self.references {
             self.check_reference(r)?;
         }
+        for f in &self.fields {
+            if let Some(m) = &f.min_members {
+                self.check_min_members(f, m)?;
+            }
+        }
         for d in &self.derived {
             self.check_derived(d)?;
         }
@@ -290,7 +377,188 @@ impl Spec {
                 return bad("sort direction is asc or desc");
             }
         }
+        if let Some(c) = &t.capacity {
+            if t.identity == Identity::Slot {
+                return bad("a slot table takes no capacity: its number of slots is the capacity");
+            }
+            if self.has_stored_count(&t.record) {
+                return bad("a list that is stored with a count takes no capacity");
+            }
+            if let Capacity::PerModel(list) = c {
+                let mut seen = HashSet::new();
+                for m in list.iter().flat_map(|e| &e.models) {
+                    if !self.info.models.iter().any(|x| &x.code == m) {
+                        return bad(&format!(
+                            "capacity names model {m}, which version.json does not list"
+                        ));
+                    }
+                    if !seen.insert(m) {
+                        return bad(&format!("capacity names model {m} twice"));
+                    }
+                }
+            }
+        }
         Ok(())
+    }
+
+    fn check_min_members(&self, f: &Field, m: &MinMembers) -> Result<()> {
+        let bad = |msg: &str| Err(Error::Spec(format!("field {}: min_members: {msg}", f.key)));
+        if f.ty == "bitmap" {
+            return bad("a bitmap has no minimum");
+        }
+        let lists: Vec<MemberList> = self
+            .member_lists()
+            .into_iter()
+            .filter(|l| l.field.key == f.key)
+            .collect();
+        if lists.is_empty() {
+            return bad("no reference names the field or its member records");
+        }
+        if f.count.is_none_or(|c| m.count > c) {
+            return bad("the count is above the count of the field");
+        }
+        if lists
+            .iter()
+            .any(|l| l.target.map(|t| &t.key) != lists[0].target.map(|t| &t.key))
+        {
+            return bad("member records with more than one reference field are not supported");
+        }
+        if m.below != Below::Fallback {
+            return Ok(());
+        }
+        let Some(fb) = &m.fallback else {
+            return bad("fallback needs a fallback member");
+        };
+        for l in &lists {
+            let r = l.reference;
+            let (lo, hi) = stored_range(self, &r.field)?;
+            if i128::from(fb.target) < lo || i128::from(fb.target) > hi {
+                return bad("the fallback target does not fit the reference field");
+            }
+            if r.none.contains(&fb.target) || r.keep.contains(&fb.target) {
+                return bad("the fallback target is a none or keep value of the reference");
+            }
+            let Some(target) = l.target else { continue };
+            for other in self.fields_of(&target.record) {
+                if other.key == target.key
+                    || other.doc_key.is_none()
+                    || other.derived
+                    || other.default.is_some()
+                    || self.derived.iter().any(|d| d.field == other.key)
+                {
+                    continue;
+                }
+                return bad(&format!(
+                    "the member record field {} needs a default",
+                    other.key
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The member lists of the dictionary: each counted field whose elements a reference names, once per reference.
+    pub fn member_lists(&self) -> Vec<MemberList<'_>> {
+        let mut out = Vec::new();
+        for r in &self.references {
+            let Some(f) = self.field(&r.field) else {
+                continue;
+            };
+            if f.ty == "bitmap" {
+                continue;
+            }
+            if f.count.is_some() {
+                out.push(MemberList {
+                    field: f,
+                    reference: r,
+                    target: None,
+                    path: &r.path,
+                });
+                continue;
+            }
+            // member records: the path is `<list>.*.<target>`
+            let Some((list, _)) = r.path.rsplit_once(".*.") else {
+                continue;
+            };
+            for holder in &self.fields {
+                if holder.count.is_some()
+                    && holder.element.as_deref() == Some(f.record.as_str())
+                    && holder.doc_key.as_deref() == Some(last_segment(list))
+                {
+                    out.push(MemberList {
+                        field: holder,
+                        reference: r,
+                        target: Some(f),
+                        path: list,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether any layout stores the list of `record` with a count, in a region or in a counted record field.
+    fn has_stored_count(&self, record: &str) -> bool {
+        self.regions
+            .iter()
+            .any(|r| r.record.as_deref() == Some(record) && r.count.is_some())
+            || self
+                .fields
+                .iter()
+                .any(|f| f.element.as_deref() == Some(record) && f.count.is_some())
+    }
+
+    /// The places of the list of `record` in one layout, with the count of each (`None`: stored without a count).
+    fn places(&self, format: &str, layout: &str, record: &str) -> Vec<Option<usize>> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut todo = Vec::new();
+        for r in &self.regions {
+            if r.format != format || !r.layouts.iter().any(|l| l == layout) {
+                continue;
+            }
+            let Some(rec) = r.record.as_deref() else {
+                continue;
+            };
+            if rec == record {
+                out.push(r.count);
+            }
+            todo.push(rec);
+        }
+        while let Some(rec) = todo.pop() {
+            if !seen.insert(rec) {
+                continue;
+            }
+            for f in self.fields_of(rec) {
+                if let Some(el) = f.element.as_deref() {
+                    if el == record {
+                        out.push(f.count);
+                    }
+                    todo.push(el);
+                }
+            }
+        }
+        out
+    }
+
+    /// The count that `layout` of `format` stores the list of `record` with, from the dictionary's regions.
+    pub fn stored_count(&self, format: &str, layout: &str, record: &str) -> Option<usize> {
+        self.places(format, layout, record)
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    /// The count of the list of `record` when every layout that places it stores it with the same count.
+    pub fn common_stored_count(&self, record: &str) -> Option<usize> {
+        let mut all = Vec::new();
+        for f in &self.formats {
+            for l in &f.layouts {
+                all.extend(self.places(&f.key, &l.name, record));
+            }
+        }
+        let first = *all.first()?;
+        first.filter(|n| all.iter().all(|c| *c == Some(*n)))
     }
 
     fn check_reference(&self, r: &RefDef) -> Result<()> {

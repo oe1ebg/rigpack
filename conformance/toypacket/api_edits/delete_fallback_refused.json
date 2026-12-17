@@ -1,0 +1,29 @@
+{
+ "base": "files/image_d_full.tpimg",
+ "call": {
+  "fn": "channels_delete",
+  "list": "tp.channels",
+  "slots": [
+   0
+  ]
+ },
+ "covers": [
+  "delete",
+  "min-members",
+  "fallback-member"
+ ],
+ "description": "The only member of a list is deleted and it is the fallback target: refused.",
+ "name": "delete_fallback_refused",
+ "outcome": {
+  "findings": [
+   {
+    "code": "min-members",
+    "offset": 222,
+    "region": "tp_image.lists",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

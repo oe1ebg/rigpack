@@ -2707,7 +2707,7 @@ fn a_selector_in_another_record_must_be_placed_once() {
     assert!(e.contains("exactly once"), "{e}");
 }
 
-// ----------------------------------------------------------------------- list rules of schema 1.2.0, not built yet
+// ------------------------------------------------------------------------------------- list rules of schema 1.2.0
 
 /// [`with_rules`] at `version`, with a counted field `members` that a second reference reads.
 fn with_list(version: &'static str) -> Vec<(&'static str, Value)> {
@@ -2771,9 +2771,12 @@ fn list_rules_below_1_2_0_name_the_version_they_need() {
 }
 
 #[test]
-fn list_rules_are_refused_until_the_kit_builds_them() {
+fn the_tag_and_the_target_condition_are_refused_until_the_kit_builds_them() {
     for version in ["1.2.0", "1.2.7"] {
-        for (key, property, edit) in list_rules() {
+        for (key, property, edit) in list_rules()
+            .into_iter()
+            .filter(|r| matches!(r.1, "tag" | "eligible"))
+        {
             let e = list_err(version, edit);
             let want =
                 format!("fields.json: {key} uses {property}, which this kit does not support yet");
@@ -2790,11 +2793,11 @@ fn an_unbuilt_list_rule_is_refused_before_the_semantic_checks() {
         second["key"] = json!("demo.slots");
         second["identity"] = json!("slot");
         second["record"] = json!("demo.nope");
-        second["capacity"] = json!(6);
         f["tables"].as_array_mut().unwrap().push(second);
+        f["references"][1]["tag"] = json!({"field": "demo.head.count", "value": 1});
     });
     assert!(
-        e.ends_with("fields.json: demo.slots uses capacity, which this kit does not support yet"),
+        e.ends_with("fields.json: demo.r_members uses tag, which this kit does not support yet"),
         "{e}"
     );
     // the schema check still comes first
@@ -2842,3 +2845,6 @@ fn a_dictionary_without_the_list_rules_loads_as_before() {
         .expect("a union loads");
     }
 }
+
+#[path = "list_rule_tests.rs"]
+mod list_rule_tests;

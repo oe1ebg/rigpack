@@ -363,7 +363,7 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
             );
         }
     }
-    assert_eq!(n, 46, "every case ran");
+    assert_eq!(n, 53, "every case ran");
 }
 
 #[test]
@@ -453,6 +453,32 @@ fn the_get_actions_of_both_packs_follow_their_schemas() {
         ]));
         assert_eq!(one["settings"], json!([all["settings"][0]]));
     }
+}
+
+#[test]
+fn the_list_and_get_actions_give_the_limits_of_toypacket() {
+    let lists = value(&cli(&["--json", "channels", "list", "--pack", "toypacket"]));
+    assert_eq!(lists["lists"][0]["limits"], json!({"minimum": 1}));
+    assert_eq!(lists["lists"][1]["limits"], json!({"capacity": 6}));
+    let get = |name: &str, list: &str| {
+        let file = s(&root("toypacket").join("files").join(name));
+        value(&cli(&["--json", "channels", "get", &file, "--list", list]))
+    };
+    for (name, limits) in [
+        ("image_a_basic.tpimg", json!({"capacity": 8, "minimum": 1})),
+        ("image_b_wide.tpimg", json!({"capacity": 3, "minimum": 1})),
+        ("image_c_narrow.tpimg", json!({"minimum": 1})),
+    ] {
+        assert_eq!(get(name, "tp.channels")["limits"], limits, "{name}");
+    }
+    let got = get("image_d_lists.tpimg", "tp.lists");
+    let members = got["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["key"] == "members")
+        .unwrap();
+    assert_eq!(members["limits"], json!({"capacity": 6, "minimum": 1}));
 }
 
 // ---- what the MCP tests compare with ---------------------------------------------------------------------------------

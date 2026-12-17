@@ -592,6 +592,9 @@ pub struct Field {
     /// Counted fields: key of the integer field of the same record that holds the number of live elements.
     #[serde(default)]
     pub count_from: Option<String>,
+    /// Member lists: the fewest members an edit may leave (schema 1.2.0, ADR 0046).
+    #[serde(default)]
+    pub min_members: Option<crate::tables::MinMembers>,
     /// Free-form parameters of a pack-registered type.
     #[serde(default)]
     pub params: Value,

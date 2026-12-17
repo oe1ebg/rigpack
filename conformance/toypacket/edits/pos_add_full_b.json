@@ -1,0 +1,36 @@
+{
+ "base": "files/image_b_wide.tpimg",
+ "covers": [
+  "add",
+  "capacity",
+  "table-full"
+ ],
+ "description": "A TP1B file with 3 channels is full. An add is refused.",
+ "edits": [
+  {
+   "entry": {
+    "dwell_ms": 400,
+    "freq_khz": 433125,
+    "index": 3,
+    "mode": "NFM",
+    "name": "New",
+    "power": 2
+   },
+   "op": "add",
+   "table": "tp.channels"
+  }
+ ],
+ "name": "pos_add_full_b",
+ "outcome": {
+  "findings": [
+   {
+    "code": "table-full",
+    "offset": 68,
+    "region": "tp_image.channels",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

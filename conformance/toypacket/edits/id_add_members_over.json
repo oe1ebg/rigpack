@@ -1,0 +1,48 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "covers": [
+  "add",
+  "id",
+  "members-over-count",
+  "table-full"
+ ],
+ "description": "A new list with 7 members, more than the count of the field, is refused.",
+ "edits": [
+  {
+   "entry": {
+    "first_member": 0,
+    "in_use": false,
+    "index": 0,
+    "members": [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     1
+    ],
+    "name": "Aaa",
+    "priority": 2,
+    "priority_is_first": false,
+    "size": 0,
+    "size_copy": 0
+   },
+   "op": "add",
+   "table": "tp.lists"
+  }
+ ],
+ "name": "id_add_members_over",
+ "outcome": {
+  "findings": [
+   {
+    "code": "table-full",
+    "offset": 230,
+    "region": "tp_image.lists",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

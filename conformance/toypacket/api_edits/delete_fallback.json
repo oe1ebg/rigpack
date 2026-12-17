@@ -1,0 +1,21 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_delete",
+  "list": "tp.channels",
+  "slots": [
+   5
+  ]
+ },
+ "covers": [
+  "delete",
+  "fallback-member"
+ ],
+ "description": "Deleting the only member of the list with id 5 sets the fallback member.",
+ "name": "delete_fallback",
+ "outcome": {
+  "file": "delete_fallback.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}
