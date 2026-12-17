@@ -41,6 +41,9 @@ Run: `pnpm -r build`, then `just browser-tier` (once), then `pnpm --filter rigpa
 runs it when Chromium is installed and skips it otherwise. The vitest projects never collect this folder, and its files are
 not part of the coverage numbers.
 
+`references.spec.ts` covers the membership, order and reference editors for both synthetic packs: a run without a mouse, the
+focus outline on every Tab stop in the second theme, and no cut-off or overlapping control at a text size of 200 percent.
+
 `settings.spec.ts` covers the advanced shell: the toyclone case `channel_and_setting` from the Findings section to the saved
 files, a keyboard-only search, edit and undo of a setting, a text size of 200 percent, the setting link of the toypacket check
 fixture `range_out_of_bounds`, and wide views at a viewport of 1280 pixels in both densities.

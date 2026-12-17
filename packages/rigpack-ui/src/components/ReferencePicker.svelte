@@ -79,6 +79,8 @@
     flex-direction: column;
     gap: var(--rp-space-1);
     min-width: 0;
+    /* grows with the text: the controls inherit it */
+    line-height: 1.4;
   }
   .error-text {
     color: var(--rp-color-error);

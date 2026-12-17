@@ -41,4 +41,19 @@ describe('MembershipEditor', () => {
     expect(screen.getByText('locked by x')).toBeTruthy();
     expect(screen.getByText('0: One')).toBeTruthy();
   });
+
+  it('puts the focus on the previous member after the last one is removed, else on the add control', async () => {
+    const first = props([0, 1]);
+    const view = render(MembershipEditor, { props: first });
+    // the owner of the value renders the collection again with what was stored
+    first.commit.mockImplementation(() => {
+      const left = first.commit.mock.calls.length === 1 ? [0] : [];
+      void view.rerender({ ...first, value: left, members: membersOf(first.resolved, left) });
+      return null;
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /^Remove 1: .*, place 2/ }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Remove 0: One/ })));
+    await fireEvent.click(screen.getByRole('button', { name: /^Remove 0: One/ }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Add to Members' })));
+  });
 });

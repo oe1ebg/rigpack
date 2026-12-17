@@ -108,6 +108,10 @@
     gap: var(--rp-space-1);
     min-width: 0;
   }
+  /* a line height that grows with the text: the controls inherit it, and a fixed one cuts their text at a large text size */
+  .membership {
+    line-height: 1.4;
+  }
   ol {
     margin: 0;
     padding-left: var(--rp-space-4);

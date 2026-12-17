@@ -1,7 +1,7 @@
 // End-to-end tests of the membership, order and reference editors in Chromium (SPEC R15, R21), both synthetic packs, by
 // keyboard. The test works only through the UI.
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { corpusOf } from './support/corpus.js';
 import type { Pack } from './support/corpus.js';
 
@@ -23,6 +23,80 @@ async function press(page: Page, name: string | RegExp, key = 'Enter'): Promise<
   await page.keyboard.press(key);
 }
 
+/** Choose an option of a closed select by typing the start of its text, as a keyboard user does. */
+async function choose(page: Page, name: string, value: string): Promise<void> {
+  const select = page.getByRole('combobox', { name, exact: true });
+  const text = await select.locator(`option[value="${value}"]`).innerText();
+  await select.focus();
+  await page.keyboard.type(text);
+  await expect(select).toHaveValue(value);
+}
+
+/** Select an entry of the grid by keyboard. */
+async function openEntry(page: Page, row: number): Promise<void> {
+  // Tab from where the focus is to the grid, then the row keys
+  const grid = page.getByRole('grid');
+  for (let i = 0; i < 100 && !(await grid.evaluate((el) => el.contains(document.activeElement))); i += 1) await page.keyboard.press('Tab');
+  await page.keyboard.press('Home');
+  for (let i = 0; i < row; i += 1) await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('row').nth(row + 1)).toHaveAttribute('aria-selected', 'true');
+}
+
+/**
+ * Tab from the top of the page until the focus leaves the last control of `scope`. Every stop must show the focus outline of
+ * the tokens; the stops inside `scope` are returned by their accessible description, to check that each control is reached.
+ */
+async function tabThrough(page: Page, scope: Locator): Promise<number> {
+  const controls = await scope.locator('button:not(:disabled), select:not(:disabled), input:not(:disabled)').count();
+  await scope.locator('button:not(:disabled), select:not(:disabled), input:not(:disabled)').first().focus();
+  await page.keyboard.press('Shift+Tab');
+  let inside = 0;
+  for (let i = 0; i < controls * 2 + 2 && inside < controls; i += 1) {
+    await page.keyboard.press('Tab');
+    const stop = await page.locator(':focus').evaluate((el) => {
+      const probe = document.createElement('div');
+      probe.style.outlineColor = 'var(--rp-focus-color)';
+      probe.style.outlineStyle = 'solid';
+      probe.style.outlineWidth = 'var(--rp-focus-width)';
+      (el.closest('.rp-shell') ?? document.body).append(probe);
+      const pick = (e: Element): string => {
+        const c = getComputedStyle(e);
+        return `${c.outlineStyle} ${c.outlineWidth} ${c.outlineColor}`;
+      };
+      const out = { name: el.getAttribute('aria-label') ?? el.tagName, seen: pick(el), wanted: pick(probe) };
+      probe.remove();
+      return out;
+    });
+    expect(`${stop.name}: ${stop.seen}`).toBe(`${stop.name}: ${stop.wanted}`);
+    if (await scope.evaluate((root) => root.contains(document.activeElement))) inside += 1;
+  }
+  return inside === controls ? inside : -1;
+}
+
+/** The controls of `scope` that are cut off or overlap another one; the text of a button must fit into it. */
+const badlyPlaced = (scope: Locator): Promise<string[]> =>
+  scope.evaluate((root) => {
+    const controls = [...root.querySelectorAll<HTMLElement>('button, select, input')];
+    const label = (el: HTMLElement): string => el.getAttribute('aria-label') ?? el.tagName;
+    const out: string[] = [];
+    for (const [i, el] of controls.entries()) {
+      el.scrollIntoView({ block: 'center', inline: 'nearest' });
+      const a = el.getBoundingClientRect();
+      if (el.tagName === 'BUTTON' && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) out.push(`${label(el)}: text cut off`);
+      for (let n = el.parentElement; n !== null && n !== document.documentElement; n = n.parentElement) {
+        const b = n.getBoundingClientRect();
+        if (getComputedStyle(n).overflowX !== 'visible' && (a.left < b.left - 1 || a.right > b.right + 1)) out.push(`${label(el)}: clipped by ${n.tagName}.${n.className}`);
+      }
+      if (a.left < -1 || a.right > document.documentElement.scrollWidth + 1) out.push(`${label(el)}: outside the page`);
+      for (const other of controls.slice(i + 1)) {
+        const c = el.getBoundingClientRect();
+        const b = other.getBoundingClientRect();
+        if (Math.min(c.right, b.right) - Math.max(c.left, b.left) > 1 && Math.min(c.bottom, b.bottom) - Math.max(c.top, b.top) > 1) out.push(`${label(el)} overlaps ${label(other)}`);
+      }
+    }
+    return out;
+  });
+
 async function save(page: Page): Promise<number> {
   await page.getByRole('button', { name: 'Save edited file', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.rigpackHarness.saves().length)).toBe(1);
@@ -36,33 +110,32 @@ async function askDelete(page: Page): Promise<void> {
   await page.keyboard.press('Enter');
 }
 
-test('toypacket: membership, order, a reference, the delete preview and save', async ({ page }) => {
+test('toypacket: membership, order, a reference, the delete preview and save, without a mouse', async ({ page }) => {
   await open(page, 'toypacket', 'image_d_teams.tpimg');
-  await section(page, 'tp.teams').click();
-  await firstCell(page, 0).click();
+  await section(page, 'tp.teams').press('Enter');
+  await openEntry(page, 0);
 
   // remove a member: the focus goes to the next one
   await press(page, /^Remove 1: Ma1, place 2, from members$/);
   await expect(page.getByRole('button', { name: /^Remove 3: Ma3, place 2, from members$/ })).toBeFocused();
 
   // add one by keyboard
-  const add = page.getByRole('combobox', { name: 'Add to members' });
-  await add.selectOption('2');
+  await choose(page, 'Add to members', '2');
   await press(page, 'Add to members');
   await expect(page.getByRole('button', { name: /^Remove 2: Ma2, place 2, from members$/ })).toBeVisible();
 
   // pick a reference
-  await page.getByRole('combobox', { name: 'lead', exact: true }).selectOption('3');
+  await choose(page, 'lead', '3');
 
   // the delete preview
-  await section(page, 'tp.marks').click();
-  await firstCell(page, 0).click();
+  await section(page, 'tp.marks').press('Enter');
+  await openEntry(page, 0);
   await askDelete(page);
   await expect(page.getByRole('dialog')).toContainText('removed from the collection');
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).press('Enter');
 
   // a refused delete leads to the field
-  await firstCell(page, 3).click();
+  await openEntry(page, 3);
   await askDelete(page);
   await press(page, /^Edit tp\.teams position 0, field lead$/);
   await expect(page.getByRole('combobox', { name: 'lead', exact: true })).toBeFocused();
@@ -84,12 +157,8 @@ test('toyclone: the scan list, its order, a delete preview and save, at 200 perc
   await section(page, 'Settings').click();
   await press(page, /^Move down .*, place 1 in scan_list$/i);
   const setting = page.getByRole('group', { name: 'scan_list' });
-  const cut = await setting.evaluate((root) =>
-    [...root.querySelectorAll<HTMLElement>('button, select, input')].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.tagName === 'BUTTON').length,
-  );
-  expect(cut).toBe(0);
-  const focused = page.locator(':focus');
-  expect(await focused.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid');
+  expect(await badlyPlaced(setting)).toEqual([]);
+  expect(await tabThrough(page, setting)).toBeGreaterThan(0);
   // remove a member, then see what the delete of a channel does to the list
   await press(page, /^Remove .*, place 1, from scan_list$/i);
   await section(page, 'tc.channels').click();
@@ -98,4 +167,18 @@ test('toyclone: the scan list, its order, a delete preview and save, at 200 perc
   await expect(page.getByRole('dialog')).toContainText(/scan_list|keeps? (its|their) target|No other value changes/);
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
   expect(await save(page)).toBeGreaterThan(0);
+});
+
+test('toypacket: every Tab stop of the editors shows the focus outline and no control is cut off or overlaps, at 200 percent text in the second theme', async ({ page }) => {
+  await open(page, 'toypacket', 'image_d_teams.tpimg', 'shell=advanced&theme=second');
+  await page.addStyleTag({ content: ':root { font-size: 200% !important; }' });
+  await section(page, 'tp.teams').press('Enter');
+  await openEntry(page, 0);
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  expect(await badlyPlaced(inspector)).toEqual([]);
+  expect(await tabThrough(page, inspector)).toBeGreaterThan(0);
+  // the controls of an editor name the field, those of a member also name the member
+  const members = inspector.getByRole('group', { name: 'members' });
+  for (const control of await members.locator('button, select, input').all()) await expect(control).toHaveAccessibleName(/members/);
+  for (const control of await members.getByRole('listitem').getByRole('button').all()) await expect(control).toHaveAccessibleName(/Ma\d/);
 });
