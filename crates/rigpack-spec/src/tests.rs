@@ -2770,36 +2770,102 @@ fn list_rules_below_1_2_0_name_the_version_they_need() {
     }
 }
 
+/// [`with_list`] at 1.2.0 whose member list takes only targets that meet `eligible`.
+fn eligible(eligible: Value) -> Vec<(&'static str, Value)> {
+    with(with_list("1.2.0"), "fields.json", |f| {
+        f["references"][1]["eligible"] = eligible
+    })
+}
+
 #[test]
-fn the_target_condition_is_refused_until_the_kit_builds_it() {
+fn every_operator_loads_on_an_untagged_and_a_tagged_reference() {
     for version in ["1.2.0", "1.2.7"] {
-        for (key, property, edit) in list_rules().into_iter().filter(|r| r.1 == "eligible") {
-            let e = list_err(version, edit);
-            let want =
-                format!("fields.json: {key} uses {property}, which this kit does not support yet");
-            assert!(e.ends_with(&want), "{e}");
+        for (op, key, value) in [
+            ("eq", "value", json!(1)),
+            ("ne", "value", json!(1)),
+            ("in", "values", json!([1, 2])),
+            ("not_in", "values", json!([1])),
+        ] {
+            let condition = json!([{"field": "demo.item.v", "op": op, key: value}]);
+            for tagged in [false, true] {
+                let spec = build(with(with_list(version), "fields.json", |f| {
+                    f["references"][1]["eligible"] = condition.clone();
+                    if tagged {
+                        f["references"][1]["tag"] = json!({"field": "demo.head.count", "value": 1});
+                    }
+                }));
+                // the tag field must sit beside the value; a refusal of the tag is not one of the condition
+                match spec {
+                    Ok(s) => {
+                        let c = &s.references[1].eligible[0];
+                        assert_eq!(
+                            (c.field.as_str(), c.comparison.op.as_str()),
+                            ("demo.item.v", op)
+                        );
+                    }
+                    Err(e) => assert!(tagged && !e.to_string().contains("eligible"), "{e}"),
+                }
+            }
         }
     }
 }
 
 #[test]
-fn an_unbuilt_list_rule_is_refused_before_the_semantic_checks() {
-    // a second table that is also a slot table without a live bitmap and has an unknown record
-    let e = list_err("1.2.0", |f| {
-        let mut second = f["tables"][0].clone();
-        second["key"] = json!("demo.slots");
-        second["identity"] = json!("slot");
-        second["record"] = json!("demo.nope");
-        f["tables"].as_array_mut().unwrap().push(second);
-        f["references"][1]["eligible"] = json!([{"field": "demo.item.v", "op": "eq", "value": 1}]);
-    });
-    assert!(
-        e.ends_with(
-            "fields.json: demo.r_members uses eligible, which this kit does not support yet"
+fn a_condition_that_no_target_can_be_judged_by_is_refused_with_both_keys() {
+    let eq = |field: &str, value: Value| json!([{"field": field, "op": "eq", "value": value}]);
+    for (condition, why) in [
+        (eq("demo.item.nope", json!(1)), "unknown field"),
+        (
+            eq("demo.head.count", json!(1)),
+            "not a field of the record of the target table",
         ),
-        "{e}"
-    );
-    // the schema check still comes first
+        (eq("demo.item.v", json!("x")), "not a number"),
+    ] {
+        let field = condition[0]["field"].as_str().unwrap().to_owned();
+        let e = err(build(eligible(condition)));
+        assert!(
+            e.contains(&format!(
+                "reference demo.r_members: eligible field {field}: "
+            )) && e.contains(why),
+            "{e}"
+        );
+    }
+    for (property, value, why) in [
+        ("secret", json!(true), "secret"),
+        ("doc_key", Value::Null, "no document key"),
+        ("count", json!(1), "count"),
+        ("doc_part", json!(1), "part of a value"),
+        (
+            "value_select",
+            json!({"selector": "demo.head.count", "cases": [{"value": 0, "offset": 0}]}),
+            "value_select",
+        ),
+    ] {
+        let docs = with(eligible(eq("demo.item.v", json!(1))), "fields.json", |f| {
+            let field = f["fields"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|x| x["key"] == "demo.item.v")
+                .unwrap();
+            if value.is_null() {
+                field.as_object_mut().unwrap().remove(property);
+                // the sort rule of the table would be refused first
+                f["tables"][0].as_object_mut().unwrap().remove("sort");
+            } else {
+                field[property] = value.clone();
+            }
+        });
+        let e = err(build(docs));
+        assert!(
+            e.contains("reference demo.r_members: eligible field demo.item.v: ") && e.contains(why),
+            "{e}"
+        );
+    }
+}
+
+#[test]
+fn the_schema_check_comes_before_the_list_rules() {
     let e = list_err("1.2.0", |f| f["tables"][0]["capacity"] = json!(0));
     assert!(e.contains("does not follow fields.schema.json"), "{e}");
 }

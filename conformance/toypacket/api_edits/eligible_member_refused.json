@@ -1,0 +1,32 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.lists",
+  "slot": 5,
+  "values": {
+   "members": [
+    6,
+    4
+   ]
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "ineligible-target"
+ ],
+ "description": "A member named Air is refused.",
+ "name": "eligible_member_refused",
+ "outcome": {
+  "findings": [
+   {
+    "code": "ineligible-target",
+    "offset": 272,
+    "region": "tp_image.lists",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

@@ -464,7 +464,7 @@ def test_every_toypacket_edit_case_is_listed_with_its_outcome():
             assert 'toypacket/edits/' + out['file'] in files
     assert {'add', 'delete', 'move', 'position', 'id', 'sort', 'refuse', 'clear', 'drop', 'gap', 'fallback', 'follow',
             'stay', 'min_live', 'derived-count', 'derived-copy', 'derived-member_at', 'derived-compare',
-            'derived-class_bitmap', 'derived-referenced', 'derived-stale'} <= covers
+            'derived-class_bitmap', 'derived-referenced', 'derived-stale', 'ineligible-target'} <= covers
     refused = cases['toypacket/edits/pos_delete_refused.json']['outcome']['findings']
     assert refused == [{'code': 'dangling-reference', 'severity': 'error', 'offset': 72 + 6 * 16 + 20 + 17,
                         'region': 'tp_image.zones'}]
@@ -488,7 +488,8 @@ def test_every_toypacket_api_edit_case_follows_the_schema_and_is_reproducible():
                      'channels_move', 'channels_set_many'}
     assert {'set-in-place', 'set-create', 'delete', 'setting-enum', 'setting-range', 'dangling-reference',
             'derived-class_bitmap', 'position', 'id', 'add', 'duplicate', 'move', 'set-many', 'out-of-range',
-            'atomic', 'capacity', 'table-full', 'members-over-count', 'fallback-member', 'min-members'} <= covers
+            'atomic', 'capacity', 'table-full', 'members-over-count', 'fallback-member', 'min-members',
+            'ineligible-target', 'referrer', 'stored-ineligible'} <= covers
     again = tp.api_edit_cases({**tp.fixture_images(), **tp.edit_images()})
     assert again == {p: files[p] for p in again}
     refused = cases['toypacket/api_edits/delete_refused.json']['outcome']['findings']

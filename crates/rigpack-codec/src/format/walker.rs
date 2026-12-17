@@ -755,6 +755,20 @@ impl Codec<'_> {
         }
     }
 
+    /// The document value `v` in the form in which field `f` gives it back after a build and a parse (a text loses
+    /// its trailing padding). `v` itself when the field cannot hold it. Only for a field that is not counted, secret
+    /// or selected; a mask does not change the value and is not applied.
+    pub(crate) fn as_built(&self, f: &Field, v: &Value) -> Value {
+        let mut rec = vec![0; f.offset + f.size];
+        let decoded = self
+            .encode_field(f, v, &mut rec, 0)
+            .and_then(|()| self.decode_field_inner(f, &rec, At::new(0, &f.key)));
+        match decoded {
+            Ok(FieldValue::Value(built)) => built,
+            _ => v.clone(),
+        }
+    }
+
     /// The number of live elements of a counted field whose count is stored in another field (`count_from`).
     /// `None` for a field without one. A stored count above the capacity is a parse error.
     fn live_count(&self, f: &Field, rec: &[u8], at: At) -> Result<Option<usize>> {

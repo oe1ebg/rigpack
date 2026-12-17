@@ -12,6 +12,7 @@ use rigpack_spec::{Below, Identity, MemberList, Result, Spec, TableDef};
 use crate::check::codes;
 use crate::document::Parsed;
 use crate::edit::{expand, get, get_mut, split, Engine, Path};
+use crate::eligible;
 use crate::format::walker::set_path;
 use crate::pack::Kit;
 use crate::tag;
@@ -157,7 +158,7 @@ impl<'a> Engine<'a> {
     }
 
     /// Whether the path lies in an entry of a slot table that is not live.
-    fn in_dead_slot(&self, path: &[String]) -> bool {
+    pub(crate) fn in_dead_slot(&self, path: &[String]) -> bool {
         self.spec
             .tables
             .iter()
@@ -270,6 +271,13 @@ impl<'a> Engine<'a> {
             }
         }
         if !self.names_live_entry(t, target - base) {
+            return false;
+        }
+        if !r.eligible.is_empty()
+            && self
+                .recomputed()
+                .is_ok_and(|doc| eligible::judge(spec, &doc, r, target) == Some(false))
+        {
             return false;
         }
         let member = match l.target {

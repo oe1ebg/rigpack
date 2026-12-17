@@ -1431,7 +1431,7 @@ fn the_lookup_tools_return_what_the_subcommands_print_and_open_nothing() {
 #[test]
 fn the_doc_tools_give_the_documents_that_the_cli_turns_into_the_expected_bytes() {
     let cases = crate::shells::doc_cases();
-    assert_eq!(cases.len(), 55);
+    assert_eq!(cases.len(), 64);
     let d = Dir::new("mcp-doc");
     let work = d.path("");
     let rig = Rig::none();
@@ -2264,6 +2264,38 @@ fn no_mcp_tool_has_a_secret_argument_but_the_write_plan_flag() {
                 }
             }
         }
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}
+
+#[test]
+fn the_doc_get_tools_give_the_references_of_a_column_and_a_setting() {
+    let rig = Rig::none();
+    let e = session(&rig, &[], |c| {
+        for (pack, name, list, key, want) in crate::shells::expected_references() {
+            let file = crate::common::s(&crate::common::root(pack).join("files").join(name));
+            let (tool, args, shape) = if list.is_empty() {
+                (
+                    "doc_settings_get",
+                    json!({"path": file, "setting": key}),
+                    "settings",
+                )
+            } else {
+                (
+                    "doc_channels_get",
+                    json!({"path": file, "list": list}),
+                    "columns",
+                )
+            };
+            let got = c.ok(tool, args);
+            assert_result(MCP_SCHEMA, Some(tool), &got, key);
+            assert_eq!(
+                crate::shells::named(&got, shape, key)["references"],
+                want,
+                "{key}"
+            );
+        }
+        c.opened()
     });
     assert_eq!(e.code, 0, "{}", e.err);
 }

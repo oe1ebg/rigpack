@@ -49,11 +49,11 @@ impl Comparison {
     }
 
     /// Every value the comparison names.
-    fn named(&self) -> impl Iterator<Item = &Value> {
+    pub(crate) fn named(&self) -> impl Iterator<Item = &Value> {
         self.value.iter().chain(self.values.iter().flatten())
     }
 
-    fn check_shape(&self) -> std::result::Result<(), String> {
+    pub(crate) fn check_shape(&self) -> std::result::Result<(), String> {
         match self.op.as_str() {
             "eq" | "ne" if self.value.is_some() && self.values.is_none() => Ok(()),
             "in" | "not_in" if self.values.is_some() && self.value.is_none() => Ok(()),
@@ -244,7 +244,7 @@ impl Spec {
 
     /// A value of a rule against the field it is compared with or set into: the kind of the field's document value,
     /// the choices of its enum and its range.
-    fn check_rule_value(&self, f: &Field, v: &Value) -> std::result::Result<(), String> {
+    pub(crate) fn check_rule_value(&self, f: &Field, v: &Value) -> std::result::Result<(), String> {
         if let Some(en) = f.enum_key.as_deref().and_then(|k| self.enumeration(k)) {
             return match v {
                 Value::String(s) if en.values.iter().any(|x| &x.name == s) => Ok(()),

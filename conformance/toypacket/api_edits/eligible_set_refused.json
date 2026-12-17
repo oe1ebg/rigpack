@@ -1,0 +1,29 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.lists",
+  "slot": 5,
+  "values": {
+   "priority": 3
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "ineligible-target"
+ ],
+ "description": "An AM channel as priority channel is refused.",
+ "name": "eligible_set_refused",
+ "outcome": {
+  "findings": [
+   {
+    "code": "ineligible-target",
+    "offset": 278,
+    "region": "tp_image.lists",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

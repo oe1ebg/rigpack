@@ -28,6 +28,24 @@ FieldEffect = TypedDict(
 # fewest (`minimum`) entries or members. A limit that is not known is absent, and so is `limits` without any; the key
 # `limits` is optional on those four shapes.
 ListLimits = TypedDict("ListLimits", {"capacity": int, "minimum": int}, total=False)
+# The `references` of a column of channels_get and of a setting of settings_get: one entry per reference of the field.
+# The key `references` is optional on both shapes: a field without a reference has none. `keep`, `target_key`, `tag`,
+# `name_key` and `eligible` are present only when they apply; `list`, `base` and `none` are always present.
+ReferenceTag = TypedDict("ReferenceTag", {"key": str, "value": Any})
+ColumnReference = TypedDict(
+    "ColumnReference",
+    {
+        "list": str,
+        "base": int,
+        "none": List[int],
+        "keep": List[int],
+        "target_key": str,
+        "tag": ReferenceTag,
+        "name_key": str,
+        "eligible": List[FieldCondition],
+    },
+    total=False,
+)
 FieldInfo = TypedDict(
     "FieldInfo",
     {

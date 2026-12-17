@@ -1809,6 +1809,7 @@
   },
   {
    "key": "tp.list_members",
+   "eligible": [{"field": "tp.channel.name", "op": "ne", "value": "Air"}],
    "field": "tp.list.members",
    "path": "lists.*.members",
    "table": "tp.channels",
@@ -1825,6 +1826,7 @@
   },
   {
    "key": "tp.list_priority",
+   "eligible": [{"field": "tp.channel.mode", "op": "ne", "value": "AM"}],
    "field": "tp.list.priority",
    "path": "lists.*.priority",
    "table": "tp.channels",
@@ -1857,6 +1859,7 @@
   },
   {
    "key": "tp.index_home",
+   "eligible": [{"field": "tp.channel.mode", "op": "ne", "value": "AM"}],
    "field": "tp.index.home",
    "path": "index.home",
    "table": "tp.channels",
@@ -1920,6 +1923,7 @@
   },
   {
    "key": "tp.r_crew_spot",
+   "eligible": [{"field": "tp.spot.name", "op": "ne", "value": "Sp1"}],
    "field": "tp.tag_member.target",
    "path": "crews.*.crew.*.target",
    "table": "tp.spots",

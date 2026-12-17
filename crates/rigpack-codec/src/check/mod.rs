@@ -41,6 +41,8 @@ pub mod codes {
     pub const UNKNOWN_MODEL: &str = "unknown-model";
     /// A table edit would leave a value that names an entry that is gone (default severity: error).
     pub const DANGLING_REFERENCE: &str = "dangling-reference";
+    /// An edit would leave a reference on a target that does not meet its `eligible` conditions.
+    pub const INELIGIBLE_TARGET: &str = "ineligible-target";
     /// A table edit needs a free slot and the table has none (default severity: error).
     pub const TABLE_FULL: &str = "table-full";
     /// A table edit would leave fewer live entries than the table's `min_live` (default severity: error).
@@ -61,6 +63,7 @@ pub mod codes {
         UNVERIFIED_MODEL,
         UNKNOWN_MODEL,
         DANGLING_REFERENCE,
+        INELIGIBLE_TARGET,
         TABLE_FULL,
         MIN_LIVE,
         MIN_MEMBERS,

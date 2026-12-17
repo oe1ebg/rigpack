@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::dependencies::Condition;
 use crate::error::{Error, Result};
 use crate::schema::check_property_version;
 use crate::spec::{mask_of, Field, Spec};
@@ -177,6 +178,10 @@ pub struct RefDef {
     /// value holds this stored integer. Absent: it always applies.
     #[serde(default)]
     pub tag: Option<RefTag>,
+    /// The conditions that a target entry must meet for an edit to name it (schema 1.2.0, ADR 0046). Empty: every
+    /// entry is eligible.
+    #[serde(default)]
+    pub eligible: Vec<Condition>,
 }
 
 /// A tag value that chooses the target table of a reference.
@@ -255,19 +260,19 @@ pub struct DerivedDef {
     pub reference: Option<String>,
 }
 
-/// The list rules of fields schema 1.2.0 (ADR 0046): the list of `fields.json` whose entries have the property, the
-/// property, and whether the kit builds the rule. A step that builds a rule sets its flag.
-const LIST_RULES: [(&str, &str, bool); 4] = [
-    ("tables", "capacity", true),
-    ("fields", "min_members", true),
-    ("references", "tag", true),
-    ("references", "eligible", false),
+/// The list rules of fields schema 1.2.0 (ADR 0046): the list of `fields.json` whose entries have the property, and the
+/// property.
+const LIST_RULES: [(&str, &str); 4] = [
+    ("tables", "capacity"),
+    ("fields", "min_members"),
+    ("references", "tag"),
+    ("references", "eligible"),
 ];
 
-/// Check the version of the list rules and refuse those that are not built, so that no pack loads with a rule that has
-/// no effect. `fields` is the `fields.json` that passed its schema and `declared` its `schema_version`.
-pub(crate) fn refuse_unbuilt_list_rules(fields: &Value, declared: &str) -> Result<()> {
-    for (list, property, built) in LIST_RULES {
+/// Check the version that the list rules need. `fields` is the `fields.json` that passed its schema and `declared` its
+/// `schema_version`.
+pub(crate) fn check_list_rule_versions(fields: &Value, declared: &str) -> Result<()> {
+    for (list, property) in LIST_RULES {
         let used_at = fields[list]
             .as_array()
             .into_iter()
@@ -275,11 +280,6 @@ pub(crate) fn refuse_unbuilt_list_rules(fields: &Value, declared: &str) -> Resul
             .find(|x| x.get(property).is_some())
             .and_then(|x| x["key"].as_str());
         check_property_version("fields.json", declared, (1, 2, 0), property, used_at)?;
-        if let Some(key) = used_at.filter(|_| !built) {
-            return Err(Error::Spec(format!(
-                "fields.json: {key} uses {property}, which this kit does not support yet"
-            )));
-        }
     }
     Ok(())
 }
@@ -350,6 +350,7 @@ impl Spec {
         }
         for r in &self.references {
             self.check_reference(r)?;
+            self.check_eligible(r)?;
         }
         self.check_tags()?;
         for f in &self.fields {
@@ -418,6 +419,56 @@ impl Spec {
                     if !seen.insert(m) {
                         return bad(&format!("capacity names model {m} twice"));
                     }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The conditions of `eligible`: each on a field that every entry of the target table has in a document, with a
+    /// value the field can hold.
+    fn check_eligible(&self, r: &RefDef) -> Result<()> {
+        if r.eligible.is_empty() {
+            return Ok(());
+        }
+        let Some(t) = self.table(&r.table) else {
+            return Ok(());
+        };
+        for c in &r.eligible {
+            let bad = |m: &str| {
+                Err(Error::Spec(format!(
+                    "reference {}: eligible field {}: {m}",
+                    r.key, c.field
+                )))
+            };
+            let Some(f) = self.field(&c.field) else {
+                return bad("unknown field");
+            };
+            if f.record != t.record {
+                return bad("not a field of the record of the target table");
+            }
+            if f.doc_key.is_none() {
+                return bad("the field has no document key");
+            }
+            if f.secret {
+                return bad("a secret field takes no condition");
+            }
+            // the document value of these is not one value of the field's type, so no condition could judge it
+            if f.count.is_some() {
+                return bad("a field with a count takes no condition");
+            }
+            if f.value_select.is_some() {
+                return bad("a field with a value_select takes no condition");
+            }
+            if f.doc_part.is_some() {
+                return bad("a part of a value takes no condition");
+            }
+            if let Err(m) = c.comparison.check_shape() {
+                return bad(&m);
+            }
+            for v in c.comparison.named() {
+                if let Err(m) = self.check_rule_value(f, v) {
+                    return bad(&m);
                 }
             }
         }

@@ -1,0 +1,36 @@
+{
+ "base": "files/image_d_eligible.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.channels",
+  "slot": 5,
+  "values": {
+   "mode": "AM"
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "ineligible-target",
+  "referrer"
+ ],
+ "description": "Channel 5, the priority channel of two lists, changes to AM: refused, with each list in the findings.",
+ "name": "eligible_made_ineligible",
+ "outcome": {
+  "findings": [
+   {
+    "code": "ineligible-target",
+    "offset": 236,
+    "region": "tp_image.lists",
+    "severity": "error"
+   },
+   {
+    "code": "ineligible-target",
+    "offset": 257,
+    "region": "tp_image.lists",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

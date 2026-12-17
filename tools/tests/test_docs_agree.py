@@ -65,14 +65,14 @@ def test_status_lives_in_the_spec_verdict_only():
 VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, P21, P22, P23, P24, P25, P26, P27, P28, P29, P30, P31, P32, P33, P34, P35, P36 and P37 covered; '
                  'no capability row of ADR 0032 stays planned, so the done criterion of ADR 0032 applies; '
                  'the ADR 0032 rows are covered by the 1.0 oracle check, and the 24 capability rows of ADR 0033 '
-                 '(F30-F38, P38-P52) covered; of the capability rows F39-F50 (from the functional survey of the UI workstream) F40, F42 and F50 are covered and the others are planned for 1.0; '
+                 '(F30-F38, P38-P52) covered; of the capability rows F39-F50 (from the functional survey of the UI workstream) F40, F42, F44 and F50 are covered and the others are planned for 1.0; '
                  'capability rows P53, P54, P55 and P56 (the Bluetooth transport, ADR 0037) covered; '
                  'ADR 0035 (in-use records in byte accounting) accepted; '
                  'ADR 0036 (the JS packages as git dependencies of a product) accepted; '
                  'ADR 0037 (the Bluetooth transport) accepted')
 NEXT_CLAIM = ('next: the milestone check after ADR 0033, the schema review before 1.0, the 1.0 schema freeze, '
               'the switchovers in jayt (owner), and 1.0')
-PLANNED_COUNT = 9
+PLANNED_COUNT = 8
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -721,7 +721,7 @@ def test_every_planned_row_is_in_the_adr_0033_rows_table_once():
         assert len([line for line in table if line.startswith('| %s |' % ident)]) == 1, ident
     caps = read('docs/CAPABILITIES.md').splitlines()
     planned = [line.split(' | ')[0][2:] for line in caps if line.endswith('| planned |')]
-    survey = ['F%d' % n for n in range(39, 51) if n not in (40, 42, 50)]
+    survey = ['F%d' % n for n in range(39, 51) if n not in (40, 42, 44, 50)]
     assert planned == survey + [i for i in NEW_ROWS if i not in COVERED_ROWS]
     approvals = {line.split(' | ')[0][2:] for line in table if ' | yes: approval (' in line}
     assert approvals == {'P38', 'P39', 'P43', 'P44', 'P45'}

@@ -1,0 +1,22 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.lists",
+  "slot": 5,
+  "values": {
+   "priority": 5
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "ineligible-target"
+ ],
+ "description": "An NFM channel becomes the priority channel.",
+ "name": "eligible_set",
+ "outcome": {
+  "file": "eligible_set.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

@@ -35,7 +35,7 @@ def run(call, document, base):
 def test_the_cases_listed_in_the_manifest_are_the_cases_of_the_directories_and_cover_every_kind():
     assert CASES == api_edit_cases_in_manifest() != []
     assert {p for p, _ in CASES} == set(PACKS)
-    assert len(CASES) == 55
+    assert len(CASES) == 64
     for pack in PACKS:
         own = [load(p, n) for p, n in CASES if p == pack]
         assert {c["call"]["fn"] for c in own} >= {
@@ -109,3 +109,50 @@ def test_the_list_and_get_functions_give_the_limits_of_toypacket():
     columns = get("image_d_lists.tpimg", "tp.lists")["columns"]
     members = next(c for c in columns if c["key"] == "members")
     assert members["limits"] == {"capacity": 6, "minimum": 1}
+
+
+def condition(field, value):
+    return {"field": field, "op": "ne", "value": value, "values": None}
+
+
+def test_the_columns_and_settings_that_name_entries_carry_their_references():
+    def lossless(pack, name):
+        base = (CORPUS / pack / "files" / name).read_bytes()
+        return base, rk.export(base, lossless=True)
+
+    def column(name, list_key, key):
+        base, document = lossless("toypacket", name)
+        got = rk.channels_get(document, list_key, template=base)
+        return next(c for c in got["columns"] if c["key"] == key)
+
+    crew = column("image_d_tagged.tpimg", "tp.crews", "crew")["references"]
+    member = {"base": 0, "none": [], "target_key": "target"}
+    assert crew == [
+        {**member, "list": "tp.marks", "tag": {"key": "kind", "value": 0}},
+        {**member, "list": "tp.spots", "tag": {"key": "kind", "value": 1},
+         "eligible": [condition("name", "Sp1")]},
+    ]
+    members = column("image_d_lists.tpimg", "tp.lists", "members")["references"]
+    assert members == [{"list": "tp.channels", "base": 1, "none": [0], "eligible": [condition("name", "Air")]}]
+    assert "references" not in column("image_d_lists.tpimg", "tp.lists", "name")
+    base, document = lossless("toyclone", "image_a_basic.tcimg")
+    got = rk.settings_get(document, "scan_list", template=base)["settings"][0]
+    assert got["references"] == [{"list": "tc.channels", "base": 0, "none": []}]
+
+
+def test_add_duplicate_and_bulk_set_refuse_an_ineligible_target():
+    base = (CORPUS / "toypacket" / "files" / "image_d_lists.tpimg").read_bytes()
+    document = rk.export(base, lossless=True)
+    values = {"name": "Aaa", "members": [1], "priority": 3}
+    results = [
+        rk.channels_add(document, "tp.lists", values, template=base),
+        # the list with id 7 holds an AM priority channel, which its copy would name anew
+        rk.channels_duplicate(document, "tp.lists", 7, template=base),
+        rk.channels_set(document, "tp.lists", 1, values, template=base),
+        rk.channels_set_many(
+            document, "tp.lists",
+            [{"slot": 2, "values": {"priority": 1}}, {"slot": 5, "values": {"priority": 3}}], template=base),
+    ]
+    for result in results:
+        assert result["applied"] is False and result["document"] is None
+        assert [f["code"] for f in result["findings"]] == ["ineligible-target"]
