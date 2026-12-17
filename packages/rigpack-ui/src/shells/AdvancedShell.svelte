@@ -318,7 +318,7 @@ import type { WriteState } from '../logic/write.js';
         {:else if got && !got.ok}
           <StatePanel kind="error" text={got.error} actions={[{ label: 'Try again', run: () => (tries += 1) }]} />
         {:else if list}
-          <EntryTable {session} {store} {list} {columns} {entries} {ui} />
+          <EntryTable {session} {store} {list} {columns} {entries} {ui} onresolve={openFinding} />
         {:else}
           <StatePanel kind="empty" text="This document has no editable lists." actions={[{ label: 'Open another file…', run: openFile }]} />
         {/if}

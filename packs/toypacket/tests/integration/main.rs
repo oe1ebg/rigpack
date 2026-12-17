@@ -657,7 +657,7 @@ fn unknown_ambiguous_and_contradicting_references_name_the_record_field_and_path
 fn the_edit_api_works_on_the_named_file() {
     use rigpack_codec::edit_api::{channel_lists, channels_get};
     let lists = channel_lists(&KIT, "toypacket").unwrap();
-    assert_eq!(lists.len(), 6);
+    assert_eq!(lists.len(), 7);
     assert!(lists.iter().any(|l| l.list == "tp.groups"));
     let (bytes, _) = named("named_a");
     let parsed = KIT.parse(&bytes).unwrap();
@@ -756,4 +756,34 @@ fn the_schema_of_a_tagged_field_lists_every_reference() {
             {"key": "tp.r_crew_spot", "table": "tp.spots", "base": 0, "tag": {"field": "kind", "value": 1}},
         ])
     );
+}
+
+/// The teams table: an unordered member collection (a bitmap) and a reference that refuses a delete.
+#[test]
+fn a_team_column_returns_the_references_of_its_members_and_its_lead() {
+    let base = std::fs::read(root().join("files/image_d_teams.tpimg")).unwrap();
+    let parsed = KIT.parse(&base).unwrap();
+    let got = serde_json::to_value(
+        rigpack_codec::edit_api::channels_get(&KIT, &parsed, "tp.teams").unwrap(),
+    )
+    .unwrap();
+    let column = |key: &str| {
+        got["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["key"] == key)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        column("members")["references"],
+        serde_json::json!([{"list": "tp.marks", "base": 0, "none": []}])
+    );
+    assert_eq!(
+        column("lead")["references"],
+        serde_json::json!([{"list": "tp.marks", "base": 0, "none": [255]}])
+    );
+    assert_eq!(column("members")["type"], "bitmap");
+    assert_eq!(got["entries"][0]["members"], serde_json::json!([0, 1, 3]));
 }

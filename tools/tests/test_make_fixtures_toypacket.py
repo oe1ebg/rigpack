@@ -1483,3 +1483,12 @@ def test_the_gate_corpus_holds_the_live_frames_on_their_paths(files):
     setting = decisions(tp.live_set_request('gain', 12))
     # TP1C (config write_target) is no target of the set rule
     assert (setting['read'], setting['write_narrow'], setting['write_target']) == ('refuse', 'admit', 'refuse')
+
+
+def test_the_team_image_holds_a_bitmap_of_members_and_the_lead():
+    item = {'name': 'Red', 'members': [0, 1, 3], 'lead': 1}
+    assert tp.tagged_record_bytes('teams', item) == b'Red \x0b\x01'
+    files = tp.team_api_cases()
+    assert files['toypacket/api_edits/team_mark_delete.tpimg'] == tp.image_bytes(
+        tp.team_image(['Ma1', 'Ma2', 'Ma3'], [('Red', (0, 2), 0), ('Blue', (1,), 255)]))
+    assert b'dangling-reference' in files['toypacket/api_edits/team_lead_refused.json']

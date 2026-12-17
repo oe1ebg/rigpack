@@ -1,0 +1,24 @@
+{
+ "base": "files/image_d_teams.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.teams",
+  "slot": 0,
+  "values": {
+   "members": [
+    0,
+    2
+   ]
+  }
+ },
+ "covers": [
+  "set-in-place"
+ ],
+ "description": "The members of a team, a bitmap of mark positions, are set.",
+ "name": "team_members_set",
+ "outcome": {
+  "file": "team_members_set.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

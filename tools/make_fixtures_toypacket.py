@@ -60,7 +60,7 @@ KEY = bytes.fromhex('5ac3179e2d')
 HEAD = 32
 ENTRY = 8
 TABLE_IDS = {'channels': 1, 'zones': 2, 'settings': 3, 'lists': 4, 'index': 5, 'marks': 6, 'spots': 7,
-             'crews': 8}
+             'crews': 8, 'teams': 9}
 SPEC_SIZE = {'channels': 16, 'zones': 20, 'settings': 12, 'lists': 21, 'index': 27}
 SINGLE = ('settings', 'index')   # tables of exactly one record: the document holds the record, not a list
 MODES = ['FM', 'NFM', 'AM']
@@ -192,11 +192,14 @@ def new_record_bytes(table, item):
 def tagged_record_bytes(table, item):
     if table == 'crews':
         return bytes([len(item['crew'])]) + b''.join(bytes(m) for m in item['crew']).ljust(12, b'\0')
+    if table == 'teams':
+        bits = sum(1 << m for m in item['members'])
+        return item['name'].ljust(4).encode('ascii') + bytes([bits, item['lead']])
     return item['name'].ljust(4).encode('ascii')
 
 
 def record_bytes(table, item, size):
-    if table in ('marks', 'spots', 'crews'):
+    if table in ('marks', 'spots', 'crews', 'teams'):
         return tagged_record_bytes(table, item)
     """The bytes of one record of `size` bytes: the fields that fit, then the kept tail."""
     if table in ('lists', 'index'):
@@ -244,6 +247,8 @@ def image_bytes(im):
 def doc_item(table, i, item, size):
     if table == 'crews':
         return {'index': i, 'crew': [{'kind': k, 'target': t} for k, t in item['crew']]}
+    if table == 'teams':
+        return {'index': i, 'name': item['name'], 'members': list(item['members']), 'lead': item['lead']}
     if table in ('marks', 'spots'):
         return {'index': i, 'name': item['name']}
     if table == 'lists':
@@ -271,7 +276,7 @@ def doc_item(table, i, item, size):
 
 def residual(table, item, size):
     """unknown_hex of a record: the bytes that no decoded field covers (the cut field's bytes, the extra bytes)."""
-    if table in ('lists', 'index', 'marks', 'spots', 'crews'):
+    if table in ('lists', 'index', 'marks', 'spots', 'crews', 'teams'):
         return None
     fits = SPEC_SIZE[table]
     cut = {'channels': 14, 'zones': 19, 'settings': 12}[table]
@@ -521,6 +526,54 @@ def tagged_api_cases():
     out['toypacket/api_edits/eligible_tag_other_table.tpimg'] = image_bytes(tagged_image(marks, spots, other))
     case('eligible_tag_other_table', 'A member of kind 0 names mark 1: the condition on the spots does not apply.',
          ['ineligible-target', 'tag'], other, {'kind': 'bytes', 'file': 'eligible_tag_other_table.tpimg'})
+    return out
+
+
+# The team image: marks and two teams (name, member marks as positions, lead). Mark 0 is a member and no lead,
+# mark 1 is the lead of the first team, the second team has no lead.
+TEAM_MARKS = ['Ma0', 'Ma1', 'Ma2', 'Ma3']
+TEAMS = [('Red', (0, 1, 3), 1), ('Blue', (2,), 255)]
+
+
+def team_image(marks, teams):
+    return {'model': 'TP1A', 'firmware': '1.01',
+            'tables': [('marks', 4, [{'name': n} for n in marks]),
+                       ('teams', 6, [{'name': n, 'members': list(m), 'lead': lead} for n, m, lead in teams]),
+                       ('settings', 12, [{'pin': 1357, 'volume': 6, 'lang': 0, 'label': 'Edit'}])]}
+
+
+def team_api_cases():
+    out = {}
+
+    def case(name, text, covers, call, outcome):
+        d = {'name': name, 'description': text, 'base': 'files/image_d_teams.tpimg', 'call': call,
+             'covers': covers, 'schema_version': SCHEMA_VERSION, 'outcome': outcome}
+        out['toypacket/api_edits/%s.json' % name] = (json.dumps(d, indent=1, sort_keys=True) + '\n').encode('utf-8')
+
+    def done(name, marks, teams):
+        out['toypacket/api_edits/%s.tpimg' % name] = image_bytes(team_image(marks, teams))
+        return {'kind': 'bytes', 'file': '%s.tpimg' % name}
+
+    def set_call(values):
+        return {'fn': 'channels_set', 'list': 'tp.teams', 'slot': 0, 'values': values}
+
+    def delete_call(mark):
+        return {'fn': 'channels_delete', 'list': 'tp.marks', 'slots': [mark]}
+
+    red, blue = TEAMS
+    case('team_members_set', 'The members of a team, a bitmap of mark positions, are set.', ['set-in-place'],
+         set_call({'members': [0, 2]}), done('team_members_set', TEAM_MARKS, [(red[0], (0, 2), red[2]), blue]))
+    case('team_lead_set', 'Another mark becomes the lead of a team.', ['set-in-place'],
+         set_call({'lead': 3}), done('team_lead_set', TEAM_MARKS, [(red[0], red[1], 3), blue]))
+    # mark 0 is a member and no lead: it leaves the bitmap, the later positions move down
+    case('team_mark_delete', 'A deleted mark leaves the members; the later marks are renumbered.',
+         ['delete', 'drop', 'position'], delete_call(0),
+         done('team_mark_delete', TEAM_MARKS[1:], [(red[0], (0, 2), 0), (blue[0], (1,), 255)]))
+    # the lead of the first team: header, three directory entries, four marks, the name and the bitmap
+    at = HEAD + 3 * ENTRY + 4 * 4 + 5
+    case('team_lead_refused', 'The mark that a lead names cannot be deleted.', ['dangling-reference', 'delete'],
+         delete_call(1), {'kind': 'refused', 'findings': [{'code': 'dangling-reference', 'severity': 'error',
+                                                           'offset': at, 'region': 'tp_image.teams'}]})
     return out
 
 
@@ -1259,8 +1312,8 @@ def build_fixtures():
     mutant('dir_outside', '.tpimg', 'tp_image', 'image_a_basic', edit(a, entry_at(2) + 2, struct.pack('<H', 0xF000)),
            'the settings table starts far behind the end of the image',
            [finding('tp-directory', 'tp_directory', entry_at(2) + 2, 'tp_image.directory', 'outside')])
-    mutant('dir_unknown_table', '.tpimg', 'tp_image', 'image_a_basic', edit(a, entry_at(0), bytes([9])),
-           'the first entry names the table id 9',
+    mutant('dir_unknown_table', '.tpimg', 'tp_image', 'image_a_basic', edit(a, entry_at(0), bytes([10])),
+           'the first entry names the table id 10',
            [finding('tp-directory', 'tp_directory', entry_at(0), 'tp_image.directory', 'unknown table')])
     ch_at = HEAD + 3 * ENTRY
     st_at = ch_at + 4 * 16 + 2 * 20
@@ -1311,6 +1364,11 @@ def build_fixtures():
                     findings_doc(name, 'tp_image', name, 'none', []))
     files.update(tagged_edit_cases())
     files.update(tagged_api_cases())
+    im = team_image(TEAM_MARKS, TEAMS)
+    blob = image_bytes(im)
+    put_fixture('image_d_teams', '.tpimg', blob, image_doc(im, blob, 'tp_image'), detect_doc(blob, 'tp_image', 'TP1A'),
+                findings_doc('image_d_teams', 'tp_image', 'image_d_teams', 'none', []))
+    files.update(team_api_cases())
     files.update(ui_e2e_cases(images))
     files.update(lookup_cases('toypacket', {
         'admitted': 'a5000850037a0000a000001a', 'denied': 'a5000e50017aeb0000000674702d70773198',

@@ -1,5 +1,8 @@
 <script lang="ts">
   import { Checkbox, Text } from '@svar-ui/svelte-core';
+  import CollectionEditor from '../components/CollectionEditor.svelte';
+  import ReferencePicker from '../components/ReferencePicker.svelte';
+  import { sessionRefs, shapeOf } from '../logic/refs.js';
   import { tick } from 'svelte';
   import { cellText, changedValues, lockedKeys, parseCell, shownRange, slotOf } from '../logic/channels.js';
   import type { Column } from '../logic/channels.js';
@@ -46,7 +49,7 @@
   // the selected entries, for a bulk set
   const picked = $derived(many && list ? ui.selection.map((p) => ({ position: p, entry: entries[p] })).filter((e): e is { position: number; entry: Rec } => e.entry !== undefined) : []);
   const bulkColumns = $derived(
-    columns.filter((c) => !c.readOnly && c.editable && c.kind !== 'redacted' && c.kind !== 'complex' && !picked.some((p) => isRedacted(p.entry[c.key]))),
+    columns.filter((c) => !c.readOnly && c.editable && c.kind !== 'redacted' && c.kind !== 'complex' && shapeOf(c, picked[0]?.entry[c.key]) !== 'collection' && !picked.some((p) => isRedacted(p.entry[c.key]))),
   );
   const differs = (c: Column): boolean => new Set(picked.map((p) => JSON.stringify(p.entry[c.key]))).size > 1;
   const sharedText = (c: Column): string => (differs(c) || !picked[0] ? '' : inputText(picked[0].entry, c));
@@ -70,7 +73,7 @@
     used = request;
     void tick().then(() => {
       const holder = root?.querySelector<HTMLElement>(`[data-field="${CSS.escape(request.field)}"]`);
-      (holder?.querySelector<HTMLElement>('input, select') ?? holder)?.focus();
+      (holder?.querySelector<HTMLElement>('[data-primary]:not(:disabled), [data-remove]') ?? holder?.querySelector<HTMLElement>('input, select') ?? holder)?.focus();
     });
   });
 
@@ -113,6 +116,26 @@
     }
   }
 
+  const refShape = (c: Column, e: Rec | undefined): 'collection' | 'single' | null => shapeOf(c, e?.[c.key]);
+  // read again after every change of the document
+  const refsOf = (c: Column): ReturnType<typeof sessionRefs> => (st.document ? sessionRefs(session, c.references) : []);
+
+  /** Store a reference or a collection of the selected entry; the text of a refusal, or null. */
+  function writeRef(values: Record<string, unknown>): string | null {
+    if (!list || slot === undefined) return 'no entry is selected';
+    refusal = '';
+    return session.setChannel(list.list, slot, values) ? null : takeRefusal();
+  }
+
+  function writeRefs(c: Column, value: unknown, tag: Record<string, unknown>): string | null {
+    if (!list) return 'no list is shown';
+    const items = picked
+      .map((p) => ({ slot: slotOf(list, p.entry, p.position), values: { [c.key]: value, ...tag } }))
+      .filter((i): i is { slot: number; values: Record<string, unknown> } => i.slot !== undefined);
+    refusal = '';
+    return session.setChannels(list.list, items) ? null : takeRefusal();
+  }
+
   function commitMany(c: Column, input: string | boolean): void {
     // the empty choice is "no change"; an emptied text field sets an empty text, an emptied number field is refused
     if (c.kind === 'choice' && input === '') return;
@@ -152,7 +175,20 @@
     {@render sideEffects()}
     {#each bulkColumns as c (c.key)}
       <div class="field" data-field={c.key} tabindex="-1">
-        {#if c.kind === 'boolean'}
+        {#if c.references}
+          <span class="label">{labelOf(c.key, c)}</span>
+          {#key `${list.list}:${ui.selection.join()}`}
+            <ReferencePicker
+              resolved={refsOf(c)}
+              name={labelOf(c.key, c)}
+              id={fieldId(c)}
+              value={differs(c) ? undefined : picked[0]?.entry[c.key]}
+              holder={picked[0]?.entry}
+              blank={differs(c) ? '(values differ)' : '(no change)'}
+              commit={(v, tag) => writeRefs(c, v, tag)}
+            />
+          {/key}
+        {:else if c.kind === 'boolean'}
           {#key reset}
             <Checkbox id={fieldId(c)} label={labelOf(c.key, c)} value={sharedText(c) === 'true'} onchange={(ev) => commitMany(c, ev.value)} />
           {/key}
@@ -185,7 +221,33 @@
         <legend>{g.group}</legend>
         {#each g.items as c (c.key)}
           <div class="field" data-field={c.key} tabindex="-1">
-            {#if c.kind === 'complex' || isSecret(c, entry)}
+            {#if refShape(c, entry) && !isSecret(c, entry)}
+              <span class="label">{labelOf(c.key, c)}</span>
+              {#key `${list.list}:${position}`}
+                {#if refShape(c, entry) === 'collection'}
+                  <CollectionEditor
+                    field={c}
+                    resolved={refsOf(c)}
+                    value={entry[c.key]}
+                    name={labelOf(c.key, c)}
+                    id={fieldId(c)}
+                    editable={!isLocked(c)}
+                    holder={entry}
+                    commit={(next, tag) => writeRef({ [c.key]: next, ...tag })}
+                  />
+                {:else}
+                  <ReferencePicker
+                    resolved={refsOf(c)}
+                    name={labelOf(c.key, c)}
+                    id={fieldId(c)}
+                    value={entry[c.key]}
+                    holder={entry}
+                    disabled={isLocked(c)}
+                    commit={(v, tag) => writeRef({ [c.key]: v, ...tag })}
+                  />
+                {/if}
+              {/key}
+            {:else if c.kind === 'complex' || isSecret(c, entry)}
               <span class="label">{labelOf(c.key, c)}</span>
               <code class="json">{isSecret(c, entry) ? REDACTED_TEXT : cellText(entry, c)}</code>
             {:else if c.kind === 'boolean'}

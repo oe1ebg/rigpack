@@ -1,0 +1,22 @@
+{
+ "base": "files/image_d_teams.tpimg",
+ "call": {
+  "fn": "channels_delete",
+  "list": "tp.marks",
+  "slots": [
+   0
+  ]
+ },
+ "covers": [
+  "delete",
+  "drop",
+  "position"
+ ],
+ "description": "A deleted mark leaves the members; the later marks are renumbered.",
+ "name": "team_mark_delete",
+ "outcome": {
+  "file": "team_mark_delete.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

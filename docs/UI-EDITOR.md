@@ -24,7 +24,7 @@ gaps of `docs/UI-AUDIT.md`.
 | Sort by keyboard | none | covered | the select Sort by and the select Sort direction beside the grid show the same state as the column header |
 | Open the field of a finding from the findings list | none | covered | the link of a finding with a document path selects the entry and puts the focus on the field |
 | Show the effect of a delete on values in other lists and in settings | G-E5 | covered | the list of changes of `previewDelete` |
-| Show and change a reference between lists | G-E5 | open | a reference is shown as the value of its field; there is no picker that lists the target entries |
+| Show and change a reference between lists | G-E5 | covered | the reference picker and the collection editors (section 6, with its open items) |
 | Label of a field | G-P1 | covered | `labelOf`, from the presentation data |
 | Group and order of the fields | G-P2, G-P6 | covered | `groupFields` |
 | Display unit and display format | G-P1 | covered | `toDisplay` and `fromDisplay`, in integer arithmetic |
@@ -114,3 +114,36 @@ for loading, empty, error and partial-failure states. `packages/rigpack-ui/READM
 help uses the field data of `settingsGet`; it does not show the dictionary's help text, because the get results do not carry it.
 The browser tests are in `packages/rigpack-ui/tests/e2e/settings.spec.ts`. Import as one undoable edit and the close guard stay
 open (ADR 0043 decision 9).
+
+## 6. Membership, order and reference editors (slice 2)
+
+A field or setting for which the core returns `references` has one of these editors. Everything they show comes from the column or
+setting data (`type`, `references`, `limits`) and from the entries of the target lists. The package names no list, field or limit.
+
+| Editor | Component | What it does | Uses in the synthetic packs | Survey needs |
+|---|---|---|---|---|
+| Membership | `MembershipEditor` | adds and removes members of a collection | toyclone `scan_list`; toypacket `tp.lists` `members`, `tp.crews` `crew`, `tp.teams` `members` | N1, N5, N7 |
+| Order | `OrderEditor` | moves a member of a collection with a stored order | toyclone `scan_list`; toypacket `tp.lists` `members`, `tp.crews` `crew` | N3 |
+| Reference picker | `ReferencePicker` | picks one target by name | toypacket `tp.lists` `priority`, `tp.teams` `lead` | N5, N6 (in part) |
+
+- A `bitmap` collection states that the order is not stored. Every other collection states that the order is stored and that the
+  dictionary does not declare its effect. A limit that the core does not give is shown as not declared.
+- One tag beside a whole list of plain values names the list of every member. Another list is offered only while the
+  collection of an entry is empty, and the edit then sends the tag with the members.
+- The name of a target is the column that the reference's `name_key` names. Without one it is the first text column of the target
+  list, and the editor says which column it uses. The address is always shown. A redacted column is never a name.
+- A target that is a member already is not offered again. Repeats that a file holds are shown and kept.
+- The delete confirmation lists each reference to a deleted entry and what it becomes, from the trial delete of the core.
+  References that only get another number are counted. A refused delete lists its referrers, with a button for each field that the
+  UI can edit.
+
+Open:
+
+- groups of fixed slots (N4, the capability row F48 is not built)
+- companion resets (the rest of N6, the capability row F41 is not built)
+- declared substitute names (N13)
+- collections in a bulk set
+- target names in the grid cells
+- a dictionary property for the name field of a list and for the meaning of a member order; both need a schema change
+- a change of the target list of a tagged setting: `settingsSet` takes one setting, so a tagged single reference and a setting
+  collection with one tag offer the list of the stored tag only, and nothing for a tag that no reference names

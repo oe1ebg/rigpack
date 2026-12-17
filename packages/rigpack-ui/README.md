@@ -100,3 +100,8 @@ Tests of these parts:
 - Integration (`tests/integration/settings.component.test.ts`): a setting edit of each synthetic pack through the advanced
   shell, over the real rigpack-js, with the saved file compared with its conformance case.
 - Chromium (`tests/e2e/settings.spec.ts`): see `tests/e2e/README.md`.
+
+## Membership, order and reference editors
+
+A column or setting with `references` is edited with a membership editor, an order editor or a reference picker, in the advanced
+shell and, for settings, in the `App`. `docs/UI-EDITOR.md` section 6 names what each one does and what stays open.

@@ -1,7 +1,7 @@
 // View model of the channel grid. Which lists exist, how an entry is addressed, and the columns, their types, enum choices and
 // read-only flags all come from the API object at run time (`channelLists`, `channelsGet`). Nothing here names a list, a column or an
 // enum of any radio.
-import type { ChannelList, ChannelsGetResult, FieldCondition, FieldEffect, FieldInfo, LockedField } from 'rigpack-js';
+import type { ChannelList, ChannelsGetResult, ColumnReference, ListLimits, FieldCondition, FieldEffect, FieldInfo, LockedField } from 'rigpack-js';
 import type { Rec } from './doc.js';
 import { displayRange, fromDisplay, toDisplay } from './display.js';
 import type { Presentation } from './display.js';
@@ -27,6 +27,9 @@ export interface Column extends Presentation {
   reason: string | null;
   /** The declared side effects of a change of the field, one text each (the hint next to its control). */
   effects: string[];
+  /** The references of the field and the limits of its member list, as the core returns them. */
+  references?: ColumnReference[];
+  limits?: ListLimits;
 }
 
 /** What the dependency rules add to a `FieldInfo`: the keys of schema 0.1.12, read as optional so an older result still works. */
@@ -116,6 +119,8 @@ export function columnOf(info: FieldInfo, sample?: unknown, secrets: ReadonlySet
   if (min !== undefined) column.min = min;
   if (max !== undefined) column.max = max;
   if (info.unit) column.unit = info.unit;
+  if (info.references) column.references = info.references;
+  if (info.limits) column.limits = info.limits;
   const shown: Presentation = info;
   if (shown.label !== undefined) column.label = shown.label;
   if (shown.display_unit !== undefined) column.display_unit = shown.display_unit;
