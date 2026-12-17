@@ -575,7 +575,7 @@ impl Codec<'_> {
 
     /// A stored number as document value: the enum name if the field has an enum and the table has the value, else
     /// the number times the field's `scale` plus its `bias`.
-    fn number_doc(&self, f: &Field, raw: i128, at: At) -> Result<Value> {
+    pub(crate) fn number_doc(&self, f: &Field, raw: i128, at: At) -> Result<Value> {
         self.number_doc_with(f, f.enum_key.as_deref(), raw, at)
     }
 

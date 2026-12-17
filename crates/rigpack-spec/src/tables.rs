@@ -173,6 +173,19 @@ pub struct RefDef {
     /// Key of the text field of the target table's record that names an entry (schema 0.1.11).
     #[serde(default)]
     pub name_field: Option<String>,
+    /// The tag that chooses this reference (schema 1.2.0, ADR 0046): it applies only where the tag field beside the
+    /// value holds this stored integer. Absent: it always applies.
+    #[serde(default)]
+    pub tag: Option<RefTag>,
+}
+
+/// A tag value that chooses the target table of a reference.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RefTag {
+    /// Key of the tag field, a field of the same record as the reference's field.
+    pub field: String,
+    /// The stored integer of the tag field (a flag: 0 or 1).
+    pub value: i64,
 }
 
 /// One class of a `class_bitmap`: the bitmap and the range of values it takes.
@@ -247,7 +260,7 @@ pub struct DerivedDef {
 const LIST_RULES: [(&str, &str, bool); 4] = [
     ("tables", "capacity", true),
     ("fields", "min_members", true),
-    ("references", "tag", false),
+    ("references", "tag", true),
     ("references", "eligible", false),
 ];
 
@@ -267,17 +280,6 @@ pub(crate) fn refuse_unbuilt_list_rules(fields: &Value, declared: &str) -> Resul
                 "fields.json: {key} uses {property}, which this kit does not support yet"
             )));
         }
-    }
-    let tagged = fields["fields"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|x| x["min_members"]["fallback"].get("tag").is_some())
-        .and_then(|x| x["key"].as_str());
-    if let Some(key) = tagged {
-        return Err(Error::Spec(format!(
-            "fields.json: {key} uses a fallback tag, which this kit does not support yet"
-        )));
     }
     Ok(())
 }
@@ -349,6 +351,7 @@ impl Spec {
         for r in &self.references {
             self.check_reference(r)?;
         }
+        self.check_tags()?;
         for f in &self.fields {
             if let Some(m) = &f.min_members {
                 self.check_min_members(f, m)?;
@@ -449,8 +452,25 @@ impl Spec {
         let Some(fb) = &m.fallback else {
             return bad("fallback needs a fallback member");
         };
+        let tagged = lists.iter().any(|l| l.reference.tag.is_some());
+        match (tagged, fb.tag) {
+            (true, None) => return bad("the fallback of a tagged list needs a tag"),
+            (false, Some(_)) => return bad("the references of the list have no tag"),
+            (true, Some(v))
+                if !lists
+                    .iter()
+                    .any(|l| l.reference.tag.as_ref().is_some_and(|t| t.value == v)) =>
+            {
+                return bad("no reference of the list names the fallback tag")
+            }
+            _ => {}
+        }
+        // only the reference that the fallback tag names says what the fallback target may be
         for l in &lists {
             let r = l.reference;
+            if r.tag.as_ref().map(|t| t.value) != fb.tag {
+                continue;
+            }
             let (lo, hi) = element_range(self, &r.field)?;
             if i128::from(fb.target) < lo || i128::from(fb.target) > hi {
                 return bad("the fallback target does not fit the reference field");
@@ -467,6 +487,7 @@ impl Spec {
                 .flat_map(|(r, _)| self.fields_of(r))
             {
                 if other.key == target.key
+                    || r.tag.as_ref().is_some_and(|t| t.field == other.key)
                     || other.doc_key.is_none()
                     || other.derived
                     || other.default.is_some()
@@ -741,8 +762,40 @@ impl Spec {
         if is_bitmap && !matches!(r.on_delete, OnDelete::Refuse | OnDelete::Drop) {
             return bad("a bitmap is refused or dropped on delete");
         }
+        if let Some(tag) = &r.tag {
+            match self.field(&tag.field) {
+                None => return bad(&format!("unknown tag field {}", tag.field)),
+                Some(t) if t.record != f.record => {
+                    return bad("the tag field is not in the record of the reference's field")
+                }
+                Some(t) if !(t.ty == "bits" || t.ty == "flag" || is_integer_type(&t.ty)) => {
+                    return bad("the tag field is not an integer, bits or flag field")
+                }
+                Some(t) if t.count.is_some() => return bad("the tag field takes no count"),
+                Some(t) if t.value_select.is_some() => {
+                    return bad("the tag field takes no value_select")
+                }
+                Some(t) if t.doc_key.is_none() => return bad("the tag field has no doc_key"),
+                Some(t) => {
+                    let (lo, hi) = if t.ty == "flag" {
+                        (0, 1)
+                    } else {
+                        range_of(t, t.size)?
+                    };
+                    if i128::from(tag.value) < lo || i128::from(tag.value) > hi {
+                        return bad(&format!(
+                            "the tag value {} does not fit the tag field",
+                            tag.value
+                        ));
+                    }
+                }
+            }
+        }
+        let drops_records = !is_bitmap && f.count.is_none() && self.drops_member_records(r);
         match r.on_delete {
-            OnDelete::Drop if !(is_bitmap || (is_list && f.count_from.is_some())) => {
+            OnDelete::Drop
+                if !(is_bitmap || (is_list && f.count_from.is_some()) || drops_records) =>
+            {
                 return bad("drop needs a counted list or a bitmap");
             }
             OnDelete::Gap if !(is_list && !r.none.is_empty()) => {
@@ -756,6 +809,54 @@ impl Spec {
         }
         if r.on_delete != OnDelete::Fallback && r.fallback.is_some() {
             return bad("fallback is only for on_delete fallback");
+        }
+        Ok(())
+    }
+
+    /// Whether the single value of `r` lies in a member record of counted lists only, so that `drop` removes the
+    /// record. The entries of a table are no member records.
+    fn drops_member_records(&self, r: &RefDef) -> bool {
+        let lists: Vec<MemberList> = self
+            .member_lists()
+            .into_iter()
+            .filter(|l| l.reference.key == r.key)
+            .collect();
+        !lists.is_empty()
+            && lists.iter().all(|l| {
+                l.field.count_from.is_some() && self.tables.iter().all(|t| t.path != l.path)
+            })
+    }
+
+    /// The rules between the references of one path: all of them tagged or none, one tag field per field and path,
+    /// one reference per tag value.
+    fn check_tags(&self) -> Result<()> {
+        for (i, r) in self.references.iter().enumerate() {
+            let bad = |m: &str| Err(Error::Spec(format!("reference {}: {m}", r.key)));
+            for o in self.references[..i].iter().filter(|o| o.path == r.path) {
+                match (&o.tag, &r.tag) {
+                    (None, None) => {}
+                    (Some(a), Some(b)) => {
+                        if o.field == r.field && a.field != b.field {
+                            return bad(&format!(
+                                "reference {} names another tag field for the same path",
+                                o.key
+                            ));
+                        }
+                        if a.value == b.value {
+                            return bad(&format!(
+                                "reference {} has the same tag value on the same path",
+                                o.key
+                            ));
+                        }
+                    }
+                    _ => {
+                        return bad(&format!(
+                            "a tagged and an untagged reference on one path (with {})",
+                            o.key
+                        ))
+                    }
+                }
+            }
         }
         Ok(())
     }

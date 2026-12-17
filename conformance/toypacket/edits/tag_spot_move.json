@@ -1,0 +1,23 @@
+{
+ "base": "files/image_d_tagged.tpimg",
+ "covers": [
+  "move",
+  "position",
+  "tag"
+ ],
+ "description": "Spot 2 moves to the front: only the members of kind 1 follow.",
+ "edits": [
+  {
+   "from": 2,
+   "op": "move",
+   "table": "tp.spots",
+   "to": 0
+  }
+ ],
+ "name": "tag_spot_move",
+ "outcome": {
+  "file": "tag_spot_move.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

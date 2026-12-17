@@ -145,8 +145,11 @@ describe('the read side of the edit functions', () => {
     const document = rigpack.exportDocument(base, { lossless: true });
     // the groups of toypacket live in the named file, not in its images
     const named = readBytes('toypacket', 'files', 'named_a.tpn');
+    // the marks, spots and crews live in the tagged images
+    const tagged = readBytes('toypacket', 'files', 'image_d_tagged.tpimg');
     for (const l of lists.lists) {
-      const [doc, file] = l.list === 'tp.groups' ? [rigpack.exportDocument(named, { lossless: true }), named] : [document, base];
+      const other = l.list === 'tp.groups' ? named : ['tp.marks', 'tp.spots', 'tp.crews'].includes(l.list) ? tagged : undefined;
+      const [doc, file] = other ? [rigpack.exportDocument(other, { lossless: true }), other] : [document, base];
       const got = rigpack.channelsGet(doc, l.list, { template: file });
       expect(got.count).toBe(got.entries.length);
       expect(got.columns.length).toBeGreaterThan(0);

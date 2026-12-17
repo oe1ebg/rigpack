@@ -2771,12 +2771,9 @@ fn list_rules_below_1_2_0_name_the_version_they_need() {
 }
 
 #[test]
-fn the_tag_and_the_target_condition_are_refused_until_the_kit_builds_them() {
+fn the_target_condition_is_refused_until_the_kit_builds_it() {
     for version in ["1.2.0", "1.2.7"] {
-        for (key, property, edit) in list_rules()
-            .into_iter()
-            .filter(|r| matches!(r.1, "tag" | "eligible"))
-        {
+        for (key, property, edit) in list_rules().into_iter().filter(|r| r.1 == "eligible") {
             let e = list_err(version, edit);
             let want =
                 format!("fields.json: {key} uses {property}, which this kit does not support yet");
@@ -2794,41 +2791,17 @@ fn an_unbuilt_list_rule_is_refused_before_the_semantic_checks() {
         second["identity"] = json!("slot");
         second["record"] = json!("demo.nope");
         f["tables"].as_array_mut().unwrap().push(second);
-        f["references"][1]["tag"] = json!({"field": "demo.head.count", "value": 1});
+        f["references"][1]["eligible"] = json!([{"field": "demo.item.v", "op": "eq", "value": 1}]);
     });
     assert!(
-        e.ends_with("fields.json: demo.r_members uses tag, which this kit does not support yet"),
+        e.ends_with(
+            "fields.json: demo.r_members uses eligible, which this kit does not support yet"
+        ),
         "{e}"
     );
     // the schema check still comes first
     let e = list_err("1.2.0", |f| f["tables"][0]["capacity"] = json!(0));
     assert!(e.contains("does not follow fields.schema.json"), "{e}");
-}
-
-#[test]
-fn two_tagged_references_on_one_field_are_refused() {
-    let edit = |f: &mut Value| {
-        let mut table = f["tables"][0].clone();
-        table["key"] = json!("demo.others");
-        table["path"] = json!("others");
-        f["tables"].as_array_mut().unwrap().push(table);
-        let mut other = f["references"][1].clone();
-        other["key"] = json!("demo.r_others");
-        other["table"] = json!("demo.others");
-        other["tag"] = json!({"field": "demo.head.count", "value": 2});
-        f["references"][1]["tag"] = json!({"field": "demo.head.count", "value": 1});
-        f["references"].as_array_mut().unwrap().push(other);
-    };
-    let e = list_err("1.2.0", edit);
-    assert!(
-        e.ends_with("demo.r_members uses tag, which this kit does not support yet"),
-        "{e}"
-    );
-    let e = list_err("1.1.0", edit);
-    assert!(
-        e.contains("demo.r_members uses tag, which needs schema_version 1.2.0"),
-        "{e}"
-    );
 }
 
 #[test]

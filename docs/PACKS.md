@@ -1358,11 +1358,45 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
 - **Limits in the results.** `channel_lists` gives `limits` (`capacity`, `minimum`) with what holds for every file of
   the pack, `channels_get` what holds for the opened file, and a member column or setting the field's `count` and
   `min_members`. An unknown limit is absent. Parse, import, build and check do not use these rules.
-- **Not supported yet: `tag` and `eligible` of a reference (ADR 0046).** `Spec::new` refuses each of them, and a
-  `tag` in a `fallback`, so no pack loads with a rule that has no effect. In a `fields.json` below schema 1.2.0 the
-  refusal names the version that the property needs. At 1.2.0 or later it says that this kit does not support the
-  property yet, until the kit builds the rule. Both refusals name the key and the property. The `tag` of a `union`
-  field is another property and works.
+- **Target table chosen by a tag (schema 1.2.0, ADR 0046 D4).** A reference may have
+  `"tag": {"field": "<key>", "value": 1}`. It applies only where that field holds this stored integer. Each target
+  table has its own reference on the same `field` and `path`, so `base`, `none`, `keep`, `on_delete`, `on_move`,
+  `fallback` and `name_field` stay per table. Two tag values may name one table. The tag field is a field of the same
+  record as the reference's field: an integer, `bits` or `flag` field (a flag holds 0 or 1) without a `count`. The tag
+  is compared as stored, also when the document shows an enum name, a flag or a scaled number.
+  - **Covered forms:** a member record with a tag and a target; two masked parts of one stored word as such a record;
+    one tag beside a single value; one tag for a whole list of plain values. A tag array parallel to the targets is
+    not supported.
+  - **The loader refuses** a tag field that does not exist, is in another record, has another type, a `count`, a
+    `value_select` or no `doc_key`; a tag value that does not fit the field; two references on one path with one tag
+    value; a tagged and an untagged reference on one path; and two tag fields for one field and path.
+  - **Edits of a table.** Add, delete and move change a value only where its tag names the table. `on_delete: refuse`
+    refuses a delete only for such a value. The derived kind `referenced` counts only values with the tag of its
+    reference. A stored tag that no reference names is kept, and its value is never renumbered, cleared or dropped.
+  - **`drop` of a member record.** In a member record of a counted list, `drop` removes the whole record, with or
+    without a tag; the loader refuses it for a fixed array, a member record of a fixed array and a single value. With
+    one tag for a whole list, `drop` removes the elements only when the tag of the list names the edited table.
+  - **New targets.** The edit API checks a new target, also inside a member record (with or without a tag), against
+    the table that the tag of the resulting entry names (`dangling-reference`). A call that gives only the target uses
+    the stored tag. A `none` or `keep` value and a value under an unknown tag are accepted.
+  - **Not supported yet: a change of the tag alone.** A call that changes the tag of an existing entry or setting, also
+    through a declared side effect, without giving its target (or target list) in the same call is a request error that
+    names both fields, and nothing changes. So a tag among the settings cannot be changed through the settings call yet.
+  - **Names.** With a `name_field`, export, import and edits use the table of the stored tag. A value under a tag that
+    names no reference with a `name_field` is a bare integer; an import accepts it as a bare integer or as an object
+    with the index and without a name text.
+  - **Member lists.** The count and the minimum run once per list, over all its tags. An element under an unknown tag
+    is not a member. A `fallback` of a tagged list needs a `tag` that one of its references names, and its `target` is
+    checked against that reference only. The fallback member record is set with its tag (in a fixed array at the first
+    element that is not a member, which may hold an unknown tag). With one tag for the whole list, the fallback is set
+    only when the list holds the fallback tag, else the edit is refused with `min-members`.
+  - **Document schema.** A tagged field has `x-references`: one `{key, table, base, tag: {field, value}}` per
+    reference, where `tag.field` is the document key of the tag field. It has no `x-reference`.
+  - **Example:** toypacket's crew member records over the tables `tp.marks` and `tp.spots`
+    (`conformance/toypacket/edits/tag_*.json`, `api_edits/tag_*.json`).
+- **Not supported yet: `eligible` of a reference (ADR 0046).** `Spec::new` refuses it, so no pack loads with a rule
+  that has no effect. In a `fields.json` below schema 1.2.0 the refusal names the version that the property needs. At
+  1.2.0 or later it says that this kit does not support the property yet. Both refusals name the key and the property.
 
 ## 13. Container fields: checksums, load length, value policy (schema 0.1.6, checksums and scales 0.1.9)
 

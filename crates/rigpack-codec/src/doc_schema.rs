@@ -391,7 +391,24 @@ fn field_notes(ctx: &SchemaCtx, f: &Field, schema: &mut Value) {
     if !deps.is_empty() {
         annotate(schema, "x-dependencies", Value::Array(deps));
     }
-    if let Some(r) = ctx.spec.references.iter().find(|r| r.field == f.key) {
+    let refs: Vec<_> = ctx
+        .spec
+        .references
+        .iter()
+        .filter(|r| r.field == f.key)
+        .collect();
+    if refs.iter().any(|r| r.tag.is_some()) {
+        let all = refs
+            .iter()
+            .filter_map(|r| {
+                let tag = r.tag.as_ref()?;
+                let key = ctx.spec.field(&tag.field)?.doc_key.as_ref()?;
+                Some(json!({"key": r.key, "table": r.table, "base": r.base,
+                    "tag": {"field": key, "value": tag.value}}))
+            })
+            .collect();
+        annotate(schema, "x-references", Value::Array(all));
+    } else if let Some(r) = refs.first() {
         annotate(
             schema,
             "x-reference",

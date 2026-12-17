@@ -1,0 +1,43 @@
+{
+ "base": "files/image_d_tagged.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.crews",
+  "slot": 0,
+  "values": {
+   "crew": [
+    {
+     "kind": 1,
+     "target": 2
+    },
+    {
+     "kind": 1,
+     "target": 0
+    },
+    {
+     "kind": 0,
+     "target": 1
+    },
+    {
+     "kind": 1,
+     "target": 1
+    },
+    {
+     "kind": 9,
+     "target": 1
+    }
+   ]
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "tag"
+ ],
+ "description": "A member gets another kind and its target in one call.",
+ "name": "tag_set_both",
+ "outcome": {
+  "file": "tag_set_both.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

@@ -1,0 +1,23 @@
+{
+ "base": "files/image_d_tagged_one.tpimg",
+ "covers": [
+  "delete",
+  "drop",
+  "fallback-member",
+  "tag"
+ ],
+ "description": "The only member is dropped: the crew gets the fallback member with its tag.",
+ "edits": [
+  {
+   "index": 1,
+   "op": "delete",
+   "table": "tp.spots"
+  }
+ ],
+ "name": "tag_fallback",
+ "outcome": {
+  "file": "tag_fallback.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

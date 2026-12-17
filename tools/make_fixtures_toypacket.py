@@ -59,7 +59,8 @@ SCHEMA_VERSION = '1.0.0'
 KEY = bytes.fromhex('5ac3179e2d')
 HEAD = 32
 ENTRY = 8
-TABLE_IDS = {'channels': 1, 'zones': 2, 'settings': 3, 'lists': 4, 'index': 5}
+TABLE_IDS = {'channels': 1, 'zones': 2, 'settings': 3, 'lists': 4, 'index': 5, 'marks': 6, 'spots': 7,
+             'crews': 8}
 SPEC_SIZE = {'channels': 16, 'zones': 20, 'settings': 12, 'lists': 21, 'index': 27}
 SINGLE = ('settings', 'index')   # tables of exactly one record: the document holds the record, not a list
 MODES = ['FM', 'NFM', 'AM']
@@ -188,7 +189,15 @@ def new_record_bytes(table, item):
             + bitmap4(item['high']) + bitmap4(item['any']) + bytes([item['total']]))
 
 
+def tagged_record_bytes(table, item):
+    if table == 'crews':
+        return bytes([len(item['crew'])]) + b''.join(bytes(m) for m in item['crew']).ljust(12, b'\0')
+    return item['name'].ljust(4).encode('ascii')
+
+
 def record_bytes(table, item, size):
+    if table in ('marks', 'spots', 'crews'):
+        return tagged_record_bytes(table, item)
     """The bytes of one record of `size` bytes: the fields that fit, then the kept tail."""
     if table in ('lists', 'index'):
         assert size == SPEC_SIZE[table]
@@ -233,6 +242,10 @@ def image_bytes(im):
 
 
 def doc_item(table, i, item, size):
+    if table == 'crews':
+        return {'index': i, 'crew': [{'kind': k, 'target': t} for k, t in item['crew']]}
+    if table in ('marks', 'spots'):
+        return {'index': i, 'name': item['name']}
     if table == 'lists':
         return {'index': i, 'id': item['id'], 'name': item['name'], 'members': list(item['members']),
                 'priority': item['priority'], 'size': item['size'], 'size_copy': item['size_copy'],
@@ -258,7 +271,7 @@ def doc_item(table, i, item, size):
 
 def residual(table, item, size):
     """unknown_hex of a record: the bytes that no decoded field covers (the cut field's bytes, the extra bytes)."""
-    if table in ('lists', 'index'):
+    if table in ('lists', 'index', 'marks', 'spots', 'crews'):
         return None
     fits = SPEC_SIZE[table]
     cut = {'channels': 14, 'zones': 19, 'settings': 12}[table]
@@ -396,6 +409,111 @@ def masked_docs(data, model, callsign, cseed, passcode, pseed, gain):
     lossless['settings']['callsign_seed'] = cseed.hex()
     lossless['settings']['passcode_seed'] = pseed.hex()
     return doc, lossless, {'radio': RADIO, 'source': doc['source'], 'secrets': {'settings.passcode': passcode}}
+
+
+# The tagged images (ADR 0046 D4): tables of marks and spots and one crew of member records (kind, target).
+# Kind 0 names a mark, kind 1 a spot, any other kind names no table.
+TAGGED_FIXTURES = {   # name -> (mark names, spot names, crew as (kind, target))
+    'image_d_tagged': (['Ma0', 'Ma1', 'Ma2'], ['Sp0', 'Sp1', 'Sp2'], [(0, 0), (1, 0), (0, 1), (1, 1), (9, 1)]),
+    'image_d_tagged_one': (['Ma0', 'Ma1'], ['Sp0', 'Sp1'], [(1, 1)]),
+}
+
+
+def tagged_image(marks, spots, crew):
+    return {'model': 'TP1A', 'firmware': '1.01',
+            'tables': [('marks', 4, [{'name': n} for n in marks]), ('spots', 4, [{'name': n} for n in spots]),
+                       ('crews', 13, [{'crew': crew}]),
+                       ('settings', 12, [{'pin': 1357, 'volume': 6, 'lang': 0, 'label': 'Edit'}])]}
+
+
+def py_tagged_event(state, kind, ev):
+    '''An add, delete or move in the table of `kind` (0 marks, 1 spots), applied to a tagged state.'''
+    marks, spots, crew = [list(x) for x in state]
+    table = (marks, spots)[kind]
+    op, at = ev[0], ev[1]
+    if op == 'add':
+        table.insert(at, ev[2])
+    elif op == 'delete':
+        del table[at]
+    else:
+        table.insert(ev[2], table.pop(at))
+    out = []
+    for k, t in crew:
+        if k == kind:
+            if op == 'add':
+                t += t >= at
+            elif op == 'delete':
+                if t == at:
+                    continue
+                t -= t > at
+            elif t == at:
+                t = ev[2]
+            elif at < t <= ev[2]:
+                t -= 1
+            elif ev[2] <= t < at:
+                t += 1
+        out.append((k, t))
+    # the fallback member: mark 0
+    return marks, spots, out or [(0, 0)]
+
+
+def tagged_edit_cases():
+    out = {}
+
+    def case(name, text, covers, base, kind, ev):
+        result = py_tagged_event(TAGGED_FIXTURES[base], kind, ev)
+        table = ('tp.marks', 'tp.spots')[kind]
+        if ev[0] == 'add':
+            edit = {'op': 'add', 'table': table, 'at': ev[1], 'entry': {'name': ev[2]}}
+        elif ev[0] == 'delete':
+            edit = {'op': 'delete', 'table': table, 'index': ev[1]}
+        else:
+            edit = {'op': 'move', 'table': table, 'from': ev[1], 'to': ev[2]}
+        out['toypacket/edits/%s.tpimg' % name] = image_bytes(tagged_image(*result))
+        d = {'name': name, 'description': text, 'base': 'files/%s.tpimg' % base, 'edits': [edit], 'covers': covers,
+             'schema_version': SCHEMA_VERSION, 'outcome': {'kind': 'bytes', 'file': '%s.tpimg' % name}}
+        out['toypacket/edits/%s.json' % name] = (json.dumps(d, indent=1, sort_keys=True) + '\n').encode('utf-8')
+
+    case('tag_mark_add', 'A mark added at the front renumbers only the members of kind 0.',
+         ['add', 'position', 'tag'], 'image_d_tagged', 0, ('add', 0, 'New'))
+    case('tag_mark_delete', 'Deleting mark 1 drops the member record of kind 0 that names it.',
+         ['delete', 'position', 'drop', 'tag'], 'image_d_tagged', 0, ('delete', 1))
+    case('tag_mark_move', 'Mark 0 moves to the end: only the members of kind 0 follow.',
+         ['move', 'position', 'tag'], 'image_d_tagged', 0, ('move', 0, 2))
+    case('tag_spot_add', 'A spot added at position 1 renumbers only the members of kind 1.',
+         ['add', 'position', 'tag'], 'image_d_tagged', 1, ('add', 1, 'New'))
+    case('tag_spot_delete', 'Deleting spot 0 drops the member record of kind 1 that names it.',
+         ['delete', 'position', 'drop', 'tag'], 'image_d_tagged', 1, ('delete', 0))
+    case('tag_spot_move', 'Spot 2 moves to the front: only the members of kind 1 follow.',
+         ['move', 'position', 'tag'], 'image_d_tagged', 1, ('move', 2, 0))
+    case('tag_fallback', 'The only member is dropped: the crew gets the fallback member with its tag.',
+         ['delete', 'drop', 'fallback-member', 'tag'], 'image_d_tagged_one', 1, ('delete', 1))
+    return out
+
+
+def tagged_api_cases():
+    out = {}
+    marks, spots, crew = TAGGED_FIXTURES['image_d_tagged']
+
+    def case(name, text, covers, value, outcome):
+        d = {'name': name, 'description': text, 'base': 'files/image_d_tagged.tpimg',
+             'call': {'fn': 'channels_set', 'list': 'tp.crews', 'slot': 0,
+                      'values': {'crew': [{'kind': k, 'target': t} for k, t in value]}},
+             'covers': covers, 'schema_version': SCHEMA_VERSION, 'outcome': outcome}
+        out['toypacket/api_edits/%s.json' % name] = (json.dumps(d, indent=1, sort_keys=True) + '\n').encode('utf-8')
+
+    # the first member becomes a spot and names spot 2
+    changed = [(1, 2)] + crew[1:]
+    out['toypacket/api_edits/tag_set_both.tpimg'] = image_bytes(tagged_image(marks, spots, changed))
+    case('tag_set_both', 'A member gets another kind and its target in one call.', ['set-in-place', 'tag'], changed,
+         {'kind': 'bytes', 'file': 'tag_set_both.tpimg'})
+    # the crew of crew 0: header, three directory entries, three marks, three spots, the member count
+    at = HEAD + 4 * ENTRY + 3 * 4 + 3 * 4 + 1
+    case('tag_set_dangling', 'A member of kind 1 names spot 3, which does not exist: refused.',
+         ['dangling-reference', 'tag'], [(1, 3)] + crew[1:],
+         {'kind': 'refused', 'findings': [{'code': 'dangling-reference', 'severity': 'error', 'offset': at,
+                                           'region': 'tp_image.crews'}]})
+    return out
 
 
 def fixture_images():
@@ -1126,6 +1244,13 @@ def build_fixtures():
            [finding('structure', 'tp_sealed', 7, 'tp_sealed.header', 'sum differs')])
     files.update(edit_cases(images))
     files.update(api_edit_cases(images))
+    for name, state in TAGGED_FIXTURES.items():
+        im = tagged_image(*state)
+        blob = image_bytes(im)
+        put_fixture(name, '.tpimg', blob, image_doc(im, blob, 'tp_image'), detect_doc(blob, 'tp_image', 'TP1A'),
+                    findings_doc(name, 'tp_image', name, 'none', []))
+    files.update(tagged_edit_cases())
+    files.update(tagged_api_cases())
     files.update(ui_e2e_cases(images))
     files.update(lookup_cases('toypacket', {
         'admitted': 'a5000850037a0000a000001a', 'denied': 'a5000e50017aeb0000000674702d70773198',

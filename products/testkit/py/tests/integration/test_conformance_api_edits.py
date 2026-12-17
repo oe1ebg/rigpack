@@ -35,7 +35,7 @@ def run(call, document, base):
 def test_the_cases_listed_in_the_manifest_are_the_cases_of_the_directories_and_cover_every_kind():
     assert CASES == api_edit_cases_in_manifest() != []
     assert {p for p, _ in CASES} == set(PACKS)
-    assert len(CASES) == 53
+    assert len(CASES) == 55
     for pack in PACKS:
         own = [load(p, n) for p, n in CASES if p == pack]
         assert {c["call"]["fn"] for c in own} >= {

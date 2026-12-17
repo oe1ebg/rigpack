@@ -363,7 +363,7 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
             );
         }
     }
-    assert_eq!(n, 53, "every case ran");
+    assert_eq!(n, 55, "every case ran");
 }
 
 #[test]
@@ -432,7 +432,13 @@ fn the_get_actions_of_both_packs_follow_their_schemas() {
             let list = l["list"].as_str().unwrap();
             // the groups of toypacket live in the named file, not in its images
             let named = s(&root(pack).join("files/named_a.tpn"));
-            let file = if list == "tp.groups" { &named } else { &base };
+            // the marks, spots and crews live in the tagged images
+            let tagged = s(&root(pack).join("files/image_d_tagged.tpimg"));
+            let file = match list {
+                "tp.groups" => &named,
+                "tp.marks" | "tp.spots" | "tp.crews" => &tagged,
+                _ => &base,
+            };
             let got = value(&cli(&["--json", "channels", "get", file, "--list", list]));
             assert_result(CLI_SCHEMA, Some("channels_get"), &got, pack);
             assert_eq!(

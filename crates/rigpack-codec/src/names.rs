@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use rigpack_spec::{Error, Identity, RefDef, Result, Spec, TableDef};
 
 use crate::format::walker::get_path;
+use crate::tag;
 
 /// A snapshot of the entries of a target table.
 struct Target<'a> {
@@ -80,16 +81,24 @@ fn targets<'a>(spec: &'a Spec, doc: &Value) -> Vec<Target<'a>> {
     out
 }
 
-/// Call `f` for every element at `segs` (`*` stands for any element of a list) with its document path.
+/// Whether the value in this object is one to call for (by the tag beside it).
+type Holds<'f> = dyn Fn(&Value) -> bool + 'f;
+
+/// Call `f` for every element at `segs` (`*` stands for any element of a list) with its document path, where `holds`
+/// accepts the object that has the last segment.
 fn walk(
     v: &mut Value,
     segs: &[&str],
     path: &str,
+    holds: &Holds,
     f: &mut dyn FnMut(&mut Value, &str) -> Result<()>,
 ) -> Result<()> {
     let Some((first, rest)) = segs.split_first() else {
         return f(v, path);
     };
+    if rest.is_empty() && !holds(v) {
+        return Ok(());
+    }
     let join = |k: &str| {
         if path.is_empty() {
             k.to_owned()
@@ -100,17 +109,17 @@ fn walk(
     match v {
         Value::Array(a) if *first == "*" => {
             for (i, e) in a.iter_mut().enumerate() {
-                walk(e, rest, &join(&i.to_string()), f)?;
+                walk(e, rest, &join(&i.to_string()), holds, f)?;
             }
         }
         Value::Array(a) => {
             if let Some(e) = first.parse::<usize>().ok().and_then(|i| a.get_mut(i)) {
-                walk(e, rest, &join(first), f)?;
+                walk(e, rest, &join(first), holds, f)?;
             }
         }
         Value::Object(m) => {
             if let Some(e) = m.get_mut(*first) {
-                walk(e, rest, &join(first), f)?;
+                walk(e, rest, &join(first), holds, f)?;
             }
         }
         _ => {}
@@ -133,7 +142,8 @@ pub fn annotate(spec: &Spec, doc: &mut Value) -> Result<()> {
     }
     for t in targets(spec, doc) {
         let segs: Vec<&str> = t.reference.path.split('.').collect();
-        walk(doc, &segs, "", &mut |v, _| {
+        let holds = |o: &Value| tag::applies(spec, t.reference, Some(o));
+        walk(doc, &segs, "", &holds, &mut |v, _| {
             if let Some(i) = v.as_i64() {
                 let name = t
                     .entry_of(i)
@@ -155,7 +165,8 @@ pub fn resolve(spec: &Spec, doc: &mut Value) -> Result<()> {
     for t in targets(spec, doc) {
         let segs: Vec<&str> = t.reference.path.split('.').collect();
         let r = t.reference;
-        walk(doc, &segs, "", &mut |v, path| {
+        let holds = |o: &Value| tag::applies(spec, r, Some(o));
+        walk(doc, &segs, "", &holds, &mut |v, path| {
             let (index, name): (Option<i64>, Option<Option<String>>) = match v {
                 Value::Number(n) => (n.as_i64(), None),
                 Value::Object(m) => (
@@ -207,6 +218,40 @@ pub fn resolve(spec: &Spec, doc: &mut Value) -> Result<()> {
             Ok(())
         })?;
     }
+    resolve_unnamed(spec, doc)
+}
+
+/// The values of a tagged path with a by-name reference where the tag names no such reference: they have no name, so
+/// only an index without a name text is accepted.
+fn resolve_unnamed(spec: &Spec, doc: &mut Value) -> Result<()> {
+    let tagged = |r: &&RefDef| r.tag.is_some() && r.name_field.is_some();
+    let mut done: Vec<&str> = Vec::new();
+    for r in spec.references.iter().filter(tagged) {
+        if done.contains(&r.path.as_str()) {
+            continue;
+        }
+        done.push(&r.path);
+        let segs: Vec<&str> = r.path.split('.').collect();
+        let holds = |o: &Value| {
+            !spec
+                .references
+                .iter()
+                .filter(|n| n.path == r.path && n.name_field.is_some())
+                .any(|n| tag::applies(spec, n, Some(o)))
+        };
+        walk(doc, &segs, "", &holds, &mut |v, path| {
+            if let Value::Object(m) = v {
+                if m.get("name").is_some_and(|n| !n.is_null()) {
+                    return Err(refused(spec, r, path, "unknown"));
+                }
+                let Some(i) = m.get("index").and_then(Value::as_i64) else {
+                    return Err(refused(spec, r, path, "unknown"));
+                };
+                *v = Value::Number(i.into());
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }
 
@@ -218,7 +263,7 @@ pub fn stripped(spec: &Spec, doc: &Value) -> Result<Value> {
     if spec.references.iter().any(|r| r.name_field.is_some()) {
         for r in spec.references.iter().filter(|r| r.name_field.is_some()) {
             let segs: Vec<&str> = r.path.split('.').collect();
-            walk(&mut d, &segs, "", &mut |v, _| {
+            walk(&mut d, &segs, "", &|_| true, &mut |v, _| {
                 if let Some(i) = v.get("index").and_then(Value::as_i64) {
                     *v = Value::Number(i.into());
                 }

@@ -374,7 +374,7 @@ fn the_lists_of_a_pack_are_its_tables() {
     assert!(c["lists"][0]["fixed_size"].as_u64().unwrap() > 0);
     let p = channel_lists("toypacket").unwrap();
     let lists = p["lists"].as_array().unwrap();
-    assert_eq!(lists.len(), 3);
+    assert_eq!(lists.len(), 6);
     assert!(lists.iter().all(|l| l["fixed_size"].is_null()));
     assert_eq!(channel_lists("nope").unwrap_err().kind, "request");
 }

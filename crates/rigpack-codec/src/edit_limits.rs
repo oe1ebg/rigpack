@@ -13,6 +13,7 @@ use crate::check::codes;
 use crate::document::Parsed;
 use crate::edit::{expand, get, get_mut, split, Engine, Path};
 use crate::pack::Kit;
+use crate::tag;
 
 /// The limits of a list or a member list (`list_limits` of `cli_results`). A limit that is not known is absent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -53,19 +54,59 @@ pub(crate) fn file_capacity(
         .min())
 }
 
-/// The elements of a member list that are members: not a `none` value of the reference.
-fn members(l: &MemberList, elements: &[Value]) -> usize {
-    elements.iter().filter(|e| is_member(l, e)).count()
+/// One member list with all its references: more than one when a tag chooses the table (ADR 0046).
+struct Group<'a> {
+    lists: Vec<MemberList<'a>>,
 }
 
-fn is_member(l: &MemberList, element: &Value) -> bool {
-    let value = match l.target.and_then(|t| t.doc_key.as_deref()) {
-        Some(k) => element.get(k),
-        None => Some(element),
+impl<'a> Group<'a> {
+    fn list(&self) -> &MemberList<'a> {
+        &self.lists[0]
+    }
+
+    /// The member lists of the dictionary, each once.
+    fn all(spec: &'a Spec) -> Vec<Group<'a>> {
+        let mut out: Vec<Group> = Vec::new();
+        for l in spec.member_lists() {
+            let same = |g: &&mut Group| {
+                let o = g.list();
+                o.field.key == l.field.key
+                    && o.path == l.path
+                    && o.target.map(|t| &t.key) == l.target.map(|t| &t.key)
+            };
+            match out.iter_mut().find(same) {
+                Some(g) => g.lists.push(l),
+                None => out.push(Group { lists: vec![l] }),
+            }
+        }
+        out
+    }
+}
+
+/// The elements of the list at `path` that are members.
+fn members(spec: &Spec, g: &Group, doc: &Value, path: &[String]) -> usize {
+    let holder = path.split_last().and_then(|(_, parent)| get(doc, parent));
+    get(doc, path).and_then(Value::as_array).map_or(0, |a| {
+        a.iter().filter(|e| is_member(spec, g, holder, e)).count()
+    })
+}
+
+/// A member is an element that a reference applies to and that is no `none` value of that reference. The tag is in the
+/// member record, or beside a list of plain values (`holder`).
+fn is_member(spec: &Spec, g: &Group, holder: Option<&Value>, element: &Value) -> bool {
+    let target = g.list().target.and_then(|t| t.doc_key.as_deref());
+    let (value, tags) = match target {
+        Some(k) => (element.get(k), Some(element)),
+        None => (Some(element), holder),
     };
-    value
-        .and_then(Value::as_i64)
-        .is_none_or(|n| !l.reference.none.contains(&n))
+    g.lists
+        .iter()
+        .find(|l| tag::applies(spec, l.reference, tags))
+        .is_some_and(|l| {
+            value
+                .and_then(Value::as_i64)
+                .is_none_or(|n| !l.reference.none.contains(&n))
+        })
 }
 
 /// Make the stale tail of a counted list (`<doc_key>_tail_hex`) fit a list of `len` elements: freed elements are zero
@@ -104,12 +145,12 @@ impl<'a> Engine<'a> {
     /// `table-full`, a list below its minimum with `min-members`, or the fallback member is set.
     pub(crate) fn member_rules(&mut self, change: &Change) {
         let spec: &'a Spec = self.spec;
-        for l in spec.member_lists() {
-            for path in expand(&self.doc, l.path) {
+        for g in Group::all(spec) {
+            for path in expand(&self.doc, g.list().path) {
                 if self.in_dead_slot(&path) {
                     continue;
                 }
-                self.member_list_rules(&l, &path, change);
+                self.member_list_rules(&g, &path, change);
             }
         }
     }
@@ -130,11 +171,13 @@ impl<'a> Engine<'a> {
             })
     }
 
-    fn member_list_rules(&mut self, l: &MemberList, path: &[String], change: &Change) {
+    fn member_list_rules(&mut self, g: &Group, path: &[String], change: &Change) {
+        let l = g.list();
+        let spec: &'a Spec = self.spec;
         let Some(elements) = get(&self.doc, path).and_then(Value::as_array) else {
             return;
         };
-        let (len, now) = (elements.len(), members(l, elements));
+        let (len, now) = (elements.len(), members(spec, g, &self.doc, path));
         let earlier = match change {
             Change::New(prefix) => {
                 if !path.starts_with(prefix) {
@@ -144,7 +187,7 @@ impl<'a> Engine<'a> {
             }
             Change::Since { before, .. } => get(before, path)
                 .and_then(Value::as_array)
-                .map(|a| (a.len(), members(l, a))),
+                .map(|a| (a.len(), members(spec, g, before, path))),
         };
         let field = l.field;
         let cap = field.count.unwrap_or(0);
@@ -167,7 +210,7 @@ impl<'a> Engine<'a> {
         if now >= min.count || !lowered {
             return;
         }
-        if min.below == Below::Fallback && self.set_fallback(l, path, change) {
+        if min.below == Below::Fallback && self.set_fallback(g, path, change) {
             return;
         }
         self.member_finding(
@@ -179,9 +222,9 @@ impl<'a> Engine<'a> {
     }
 
     /// Set the fallback member of a list without a member; `false` when that is not possible.
-    fn set_fallback(&mut self, l: &MemberList, path: &[String], change: &Change) -> bool {
+    fn set_fallback(&mut self, g: &Group, path: &[String], change: &Change) -> bool {
         let spec: &'a Spec = self.spec;
-        let r = l.reference;
+        let l = g.list();
         let Some(fb) = l
             .field
             .min_members
@@ -190,6 +233,22 @@ impl<'a> Engine<'a> {
         else {
             return false;
         };
+        let Some(r) = g
+            .lists
+            .iter()
+            .map(|l| l.reference)
+            .find(|r| r.tag.as_ref().map(|t| t.value) == fb.tag)
+        else {
+            return false;
+        };
+        // one tag for the whole list: it stays, so the fallback member needs the list to hold its tag already
+        let holder = path
+            .split_last()
+            .and_then(|(_, parent)| get(&self.doc, parent));
+        if l.target.is_none() && !tag::applies(spec, r, holder) {
+            return false;
+        }
+        let holder = holder.cloned();
         let Some(t) = spec.table(&r.table) else {
             return false;
         };
@@ -227,6 +286,14 @@ impl<'a> Engine<'a> {
                     }
                 }
                 m.insert(f.doc_key.clone().unwrap_or_default(), target.into());
+                if let Some(tag) = &r.tag {
+                    let key = spec.field(&tag.field).and_then(|f| f.doc_key.clone());
+                    let value = tag::document_value(spec, &tag.field, tag.value);
+                    let (Some(key), Some(value)) = (key, value) else {
+                        return false;
+                    };
+                    m.insert(key, value);
+                }
                 Value::Object(m)
             }
         };
@@ -237,7 +304,9 @@ impl<'a> Engine<'a> {
         // a counted list takes it at the end, a fixed array at the first element that is not a member
         let free = match l.field.count_from {
             Some(_) => None,
-            None => a.iter().position(|e| !is_member(l, e)),
+            None => a
+                .iter()
+                .position(|e| !is_member(spec, g, holder.as_ref(), e)),
         };
         match free {
             Some(i) => a[i] = member,

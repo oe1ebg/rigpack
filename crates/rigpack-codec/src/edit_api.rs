@@ -33,6 +33,7 @@ use crate::edit_limits::{file_capacity, Change};
 use crate::format::walker::get_path;
 use crate::pack::{Kit, Pack};
 use crate::secrets::SecretsSource;
+use crate::tag;
 
 pub use crate::edit_limits::ListLimits;
 
@@ -481,7 +482,14 @@ fn validate(
             return Err(request(format!("{k}: the key is read-only")));
         }
         if let Some(o) = old.and_then(|o| o.get(k)) {
-            if !o.is_null() && kind(o) != kind(v) {
+            // a tag may give or take the name of a reference: the value is then an object or a bare integer
+            let by_tag = spec
+                .references
+                .iter()
+                .any(|r| r.field == f.key && r.tag.is_some() && r.name_field.is_some())
+                && [kind(o), kind(v)].contains(&"object")
+                && (o.is_i64() || v.is_i64());
+            if !o.is_null() && kind(o) != kind(v) && !by_tag {
                 return Err(request(format!(
                     "{k}: expected a value of kind {}, got {}",
                     kind(o),
@@ -547,8 +555,40 @@ fn not_editable(
     out
 }
 
-/// The values that name no live entry of the table a reference points to. `element` is the index of the entry that
-/// holds the value in its record's region, `path` the document path of the entry (or of the settings section).
+/// The integers that a value of a reference holds: a number, `{index, name}`, or a list of them.
+fn named_by(v: &Value) -> Vec<i64> {
+    let one = |v: &Value| v.as_i64().or_else(|| v.get("index")?.as_i64());
+    match v {
+        Value::Array(a) => a.iter().filter_map(one).collect(),
+        other => one(other).into_iter().collect(),
+    }
+}
+
+/// Whether `n` is a value of `r` that names no live entry of its table.
+fn names_no_live_entry(spec: &Spec, doc: &Value, r: &RefDef, n: i64) -> Result<bool> {
+    if r.none.contains(&n) || r.keep.contains(&n) {
+        return Ok(false);
+    }
+    let target = table_of(spec, &r.table)?;
+    let key = n - base(target, r);
+    Ok(!live_entries(spec, target, doc)?
+        .iter()
+        .any(|(_, k)| *k == key))
+}
+
+/// Whether the concrete document path `path` is one of the pattern.
+fn matches_pattern(pattern: &str, path: &str) -> bool {
+    pattern.split('.').count() == path.split('.').count()
+        && pattern
+            .split('.')
+            .zip(path.split('.'))
+            .all(|(p, c)| p == "*" || p == c)
+}
+
+/// The values that name no live entry of the table a reference points to, the targets of member records included.
+/// `element` is the index of the entry that holds the value in its record's region, `path` the document path of the
+/// entry (or of the settings section), `resulting` the entry as the edit leaves it: its tags choose the tables.
+#[allow(clippy::too_many_arguments)]
 fn dangling(
     spec: &Spec,
     doc: &Value,
@@ -557,8 +597,10 @@ fn dangling(
     element: usize,
     path: &str,
     values: &Map<String, Value>,
+    resulting: &Map<String, Value>,
 ) -> Result<Vec<Finding>> {
     let mut out = Vec::new();
+    let holder = Value::Object(resulting.clone());
     for (k, v) in values {
         let Some(f) = spec
             .fields_of(record)
@@ -566,42 +608,99 @@ fn dangling(
         else {
             continue;
         };
-        for r in spec.references.iter().filter(|r| r.field == f.key) {
-            let target = table_of(spec, &r.table)?;
-            let live: Vec<i64> = live_entries(spec, target, doc)?
-                .into_iter()
-                .map(|(_, key)| key)
-                .collect();
-            let named: Vec<i64> = match v {
-                Value::Array(a) => a.iter().filter_map(Value::as_i64).collect(),
-                other => other.as_i64().into_iter().collect(),
+        let at = || {
+            loc.field(record, element, f.offset)
+                .unwrap_or((0, String::new()))
+        };
+        let here = format!("{path}.{k}");
+        let report = |r: &RefDef, out: &mut Vec<Finding>| {
+            let mut fi = finding(
+                spec,
+                codes::DANGLING_REFERENCE,
+                &r.key,
+                at(),
+                format!("{here} names an entry that is not live in list {}", r.table),
+            );
+            fi.path = Some(here.clone());
+            out.push(fi);
+        };
+        for r in spec
+            .references
+            .iter()
+            .filter(|r| r.field == f.key && (r.tag.is_none() || matches_pattern(&r.path, &here)))
+        {
+            if !tag::applies(spec, r, Some(&holder)) {
+                continue;
+            }
+            for n in named_by(v) {
+                if names_no_live_entry(spec, doc, r, n)? {
+                    report(r, &mut out);
+                    break;
+                }
+            }
+        }
+        // member records: each against the table of its own tag
+        let mut bad: Vec<&str> = Vec::new();
+        for l in spec.member_lists() {
+            let Some(target) = l.target.and_then(|t| t.doc_key.as_deref()) else {
+                continue;
             };
-            for n in named {
-                if r.none.contains(&n) || r.keep.contains(&n) {
+            if l.field.key != f.key || bad.contains(&l.reference.path.as_str()) {
+                continue;
+            }
+            for m in v.as_array().into_iter().flatten() {
+                if !tag::applies(spec, l.reference, Some(m)) {
                     continue;
                 }
-                if !live.contains(&(n - base(target, r))) {
-                    let at = loc
-                        .field(record, element, f.offset)
-                        .unwrap_or((0, String::new()));
-                    let mut fi = finding(
-                        spec,
-                        codes::DANGLING_REFERENCE,
-                        &r.key,
-                        at,
-                        format!(
-                            "{path}.{k} names an entry that is not live in list {}",
-                            target.key
-                        ),
-                    );
-                    fi.path = Some(format!("{path}.{k}"));
-                    out.push(fi);
+                let Some(n) = m.get(target).map(named_by).and_then(|n| n.first().copied()) else {
+                    continue;
+                };
+                if names_no_live_entry(spec, doc, l.reference, n)? {
+                    report(l.reference, &mut out);
+                    bad.push(&l.reference.path);
                     break;
                 }
             }
         }
     }
     Ok(out)
+}
+
+/// A call that changes the tag of an existing entry or setting, itself or by a side effect, gives the target (or the
+/// target list) too. A change of the tag alone is not built yet.
+fn tag_needs_target(
+    spec: &Spec,
+    path: &str,
+    old: &Map<String, Value>,
+    next: &Map<String, Value>,
+    given: &Map<String, Value>,
+    effects: &[AppliedEffect],
+) -> Result<()> {
+    let old = Value::Object(old.clone());
+    let new = Value::Object(next.clone());
+    for r in &spec.references {
+        let Some(t) = &r.tag else {
+            continue;
+        };
+        let (Some(tag_key), Some(target)) = (
+            spec.field(&t.field).and_then(|f| f.doc_key.as_deref()),
+            spec.field(&r.field).and_then(|f| f.doc_key.as_deref()),
+        ) else {
+            continue;
+        };
+        if !matches_pattern(&r.path, &format!("{path}.{target}"))
+            || tag::stored(spec, &t.field, Some(&old)) == tag::stored(spec, &t.field, Some(&new))
+        {
+            continue;
+        }
+        let set_by_effect = effects.iter().any(|e| e.target == target);
+        if !given.contains_key(target) && !set_by_effect {
+            return Err(request(format!(
+                "{tag_key}: changing it needs {target} in the same call"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn base(t: &TableDef, r: &RefDef) -> i64 {
@@ -905,7 +1004,40 @@ pub fn channels_set(
     if let Some(&(index, _)) = live.iter().find(|(_, key)| *key == slot) {
         validate(spec, &t.record, values, Some(&all[index]), &derived)?;
         let path = format!("{}.{index}", t.path);
-        let found = dangling(spec, &doc, &loc, &t.record, index, &path, values)?;
+        // the entry as the call leaves it, declared side effects included: its tags choose the target tables
+        let current = all[index].as_object().cloned().unwrap_or_default();
+        let mut resulting = current.clone();
+        let mut pairs = Vec::new();
+        for (k, v) in values {
+            if current.get(k) != Some(v) {
+                pairs.push((k.clone(), v.clone()));
+            }
+            resulting.insert(k.clone(), v.clone());
+        }
+        let applied = dependencies::side_effects(spec, &t.record, &pairs, values, &current);
+        for a in &applied {
+            resulting.insert(a.target.clone(), a.new.clone());
+        }
+        tag_needs_target(spec, &path, &current, &resulting, values, &applied)?;
+        // a target that a side effect sets is checked too
+        let mut checked = values.clone();
+        for a in &applied {
+            checked.insert(a.target.clone(), a.new.clone());
+        }
+        checked.retain(|k, _| {
+            values.contains_key(k)
+                || spec
+                    .fields_of(&t.record)
+                    .filter(|f| f.doc_key.as_deref() == Some(k.as_str()))
+                    .any(|f| {
+                        spec.references
+                            .iter()
+                            .any(|r| r.field == f.key && r.tag.is_some())
+                    })
+        });
+        let found = dangling(
+            spec, &doc, &loc, &t.record, index, &path, &checked, &resulting,
+        )?;
         if !found.is_empty() {
             return Ok(result(false, Vec::new(), Outcome::refused(found)));
         }
@@ -1008,7 +1140,7 @@ pub fn channels_set(
         }
     }
     let path = format!("{}.{element}", t.path);
-    let found = dangling(spec, &doc, &loc, &t.record, element, &path, &entry)?;
+    let found = dangling(spec, &doc, &loc, &t.record, element, &path, &entry, &entry)?;
     if !found.is_empty() {
         return Ok(result(true, Vec::new(), Outcome::refused(found)));
     }
@@ -1284,7 +1416,16 @@ fn add_core(
         }
     }
     let path = format!("{}.{}", t.path, place.element);
-    let found = dangling(spec, &doc, &loc, &t.record, place.element, &path, &entry)?;
+    let found = dangling(
+        spec,
+        &doc,
+        &loc,
+        &t.record,
+        place.element,
+        &path,
+        &entry,
+        &entry,
+    )?;
     if !found.is_empty() {
         return Ok((None, Vec::new(), Outcome::refused(found)));
     }
@@ -1727,7 +1868,38 @@ pub fn settings_set(
     let loc = kit.locator(parsed)?;
     let mut one = Map::new();
     one.insert(setting.to_owned(), value.clone());
-    let found = dangling(spec, &doc, &loc, &f.record, 0, "settings", &one)?;
+    let current = doc
+        .get("settings")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut resulting = current.clone();
+    resulting.insert(setting.to_owned(), value.clone());
+    let applied = if old != *value {
+        let pairs = [(setting.to_owned(), value.clone())];
+        dependencies::side_effects(spec, &f.record, &pairs, &one, &current)
+    } else {
+        Vec::new()
+    };
+    let mut checked = one.clone();
+    for a in &applied {
+        resulting.insert(a.target.clone(), a.new.clone());
+        let tagged = spec
+            .fields_of(&f.record)
+            .filter(|f| f.doc_key.as_deref() == Some(a.target.as_str()))
+            .any(|f| {
+                spec.references
+                    .iter()
+                    .any(|r| r.field == f.key && r.tag.is_some())
+            });
+        if tagged {
+            checked.insert(a.target.clone(), a.new.clone());
+        }
+    }
+    tag_needs_target(spec, "settings", &current, &resulting, &one, &applied)?;
+    let found = dangling(
+        spec, &doc, &loc, &f.record, 0, "settings", &checked, &resulting,
+    )?;
     if !found.is_empty() {
         return Ok(result(Vec::new(), Outcome::refused(found)));
     }
@@ -1774,6 +1946,46 @@ pub fn settings_set(
 fn dotted_mut<'a>(doc: &'a mut Value, path: &str) -> Option<&'a mut Value> {
     path.split('.')
         .try_fold(doc, |cur, seg| cur.as_object_mut()?.get_mut(seg))
+}
+
+#[cfg(test)]
+mod tag_call_tests {
+    use super::*;
+
+    /// A setting, and a tag that only a side effect changes.
+    #[test]
+    fn a_setting_or_a_side_effect_that_changes_only_the_tag_is_refused() {
+        let mut files = crate::testkit::mini::files();
+        let f = &mut files[0].1;
+        f["schema_version"] = serde_json::json!("1.2.0");
+        f["tables"] = serde_json::json!([{"key": "t.rows", "path": "rows", "record": "mini.row",
+            "identity": "position", "evidence": "E", "source": ["capture"]}]);
+        f["references"] = serde_json::json!([{"key": "r.a", "field": "mini.header.level", "path": "settings.level",
+            "table": "t.rows", "on_delete": "refuse", "tag": {"field": "mini.header.mode", "value": 0},
+            "evidence": "E", "source": ["capture"]}]);
+        let spec = crate::testkit::mini::spec(files).expect("loads");
+        let map = |v: Value| v.as_object().cloned().unwrap_or_default();
+        let old = map(serde_json::json!({"mode": "a", "level": 1}));
+        let next = map(serde_json::json!({"mode": "b", "level": 1}));
+        let check = |given: Value, effects: &[AppliedEffect]| {
+            tag_needs_target(spec, "settings", &old, &next, &map(given), effects)
+        };
+        let e = check(serde_json::json!({"mode": "b"}), &[])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("mode") && e.contains("level"), "{e}");
+        // a side effect of another call changes the tag alone
+        assert!(check(serde_json::json!({"name": "n"}), &[]).is_err());
+        assert!(check(serde_json::json!({"mode": "b", "level": 1}), &[]).is_ok());
+        let effect = AppliedEffect {
+            target: "level".into(),
+            action: "set".into(),
+            old: Value::from(1),
+            new: Value::from(2),
+            cause: "mode".into(),
+        };
+        assert!(check(serde_json::json!({"mode": "b"}), &[effect]).is_ok());
+    }
 }
 
 #[cfg(test)]
