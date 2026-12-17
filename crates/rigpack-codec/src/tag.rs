@@ -7,12 +7,12 @@ use rigpack_spec::{RefDef, Spec};
 
 use crate::edit::get;
 use crate::field_type::FieldTypes;
-use crate::format::walker::{At, Codec};
+use crate::format::walker::{get_path, At, Codec};
 
 /// The stored integer of the field `tag_field` of the object `holder`.
 pub(crate) fn stored(spec: &Spec, tag_field: &str, holder: Option<&Value>) -> Option<i64> {
     let f = spec.field(tag_field)?;
-    let v = holder?.get(f.doc_key.as_deref()?)?;
+    let v = get_path(holder?, f.doc_key.as_deref()?)?;
     let raw = Codec::new(spec, FieldTypes::NONE).to_raw(f, v).ok()?;
     i64::try_from(raw).ok()
 }

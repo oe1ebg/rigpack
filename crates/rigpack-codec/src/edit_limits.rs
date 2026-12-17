@@ -12,6 +12,7 @@ use rigpack_spec::{Below, Identity, MemberList, Result, Spec, TableDef};
 use crate::check::codes;
 use crate::document::Parsed;
 use crate::edit::{expand, get, get_mut, split, Engine, Path};
+use crate::format::walker::set_path;
 use crate::pack::Kit;
 use crate::tag;
 
@@ -282,7 +283,7 @@ impl<'a> Engine<'a> {
                     .flat_map(|(r, _)| spec.fields_of(r))
                 {
                     if let (Some(k), Some(d)) = (&other.doc_key, &other.default) {
-                        m.insert(k.clone(), d.clone());
+                        set_path(&mut m, k, d.clone());
                     }
                 }
                 m.insert(f.doc_key.clone().unwrap_or_default(), target.into());
@@ -292,7 +293,7 @@ impl<'a> Engine<'a> {
                     let (Some(key), Some(value)) = (key, value) else {
                         return false;
                     };
-                    m.insert(key, value);
+                    set_path(&mut m, &key, value);
                 }
                 Value::Object(m)
             }

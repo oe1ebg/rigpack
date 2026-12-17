@@ -709,3 +709,144 @@ fn a_dangling_member_record_is_found_at_its_member_list() {
     assert_eq!(found[0].region, "mini_image.rows");
     assert_eq!(found[0].path.as_deref(), Some("rows.1.refs.0.to"));
 }
+
+/// A declared side effect of a set of `field`: when the new value is `when`, `target` takes `set`.
+fn effect(record: &str, field: &str, effects: [(&str, Value, &str); 2]) -> Value {
+    let effects = effects.map(|(target, set, when)| {
+        json!({"target": format!("{record}.{target}"), "set": set, "when": {"op": "eq", "value": when}})
+    });
+    json!([{"key": "mini.r_effect", "record": record, "field": format!("{record}.{field}"),
+        "effects": effects, "evidence": "E", "source": ["capture"]}])
+}
+
+/// The rows of `tagged`, with the files changed by `change`.
+fn tagged_with(change: impl FnOnce(&mut Value)) -> (Kit, Parsed) {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([{"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position",
+        "evidence": "E", "source": ["capture"]}]);
+    change(f);
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let rows = [(0, 0, b'p'), (1, 1, b'q'), (2, 0, b'r'), (3, 2, b's')];
+    let parsed = kit
+        .parse(&mini::image("M1", rows, [0x5A; 4]))
+        .expect("parses");
+    (kit, parsed)
+}
+
+/// `tagged_with`, with the first section as the settings: `mini.settings` takes the place of `mini.header`.
+fn tagged_settings(change: impl FnOnce(&mut Value)) -> (Kit, Parsed) {
+    let mut files = mini::files();
+    // the conversion rules name the header
+    files.retain(|(name, _)| *name != "conversion.json");
+    let fields = files[0]
+        .1
+        .to_string()
+        .replace("mini.header", "mini.settings");
+    files[0].1 = serde_json::from_str(&fields).unwrap();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([{"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position",
+        "evidence": "E", "source": ["capture"]}]);
+    change(f);
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let rows = [(0, 0, b'p'), (1, 1, b'q'), (2, 0, b'r'), (3, 2, b's')];
+    let parsed = kit
+        .parse(&mini::image("M1", rows, [0x5A; 4]))
+        .expect("parses");
+    (kit, parsed)
+}
+
+/// Two references of `field` on `path`, tagged by `tag_field`: stored 0 names the rows, stored 1 the rows plus one.
+fn two_tags(field: &str, path: &str, tag_field: &str) -> Value {
+    let reference = |key: &str, value: i64| {
+        json!({"key": key, "field": field, "path": path, "table": "t.rows", "base": value,
+            "none": [9], "on_delete": "refuse", "tag": {"field": tag_field, "value": value},
+            "evidence": "E", "source": ["capture"]})
+    };
+    json!([reference("r.a", 0), reference("r.b", 1)])
+}
+
+#[test]
+fn a_setting_is_checked_against_the_table_of_the_stored_tag() {
+    let (kit, p) = tagged_settings(|f| {
+        f["references"] = two_tags(
+            "mini.settings.level",
+            "settings.level",
+            "mini.settings.mode",
+        );
+    });
+    // the stored tag is a: rows 0 to 3
+    assert!(
+        settings_set(&kit, &p, "level", &json!(3))
+            .unwrap()
+            .outcome
+            .applied
+    );
+    let refused = settings_set(&kit, &p, "level", &json!(4)).unwrap().outcome;
+    assert_eq!(refused.findings[0].code, codes::DANGLING_REFERENCE);
+    assert_eq!(refused.findings[0].rule, "r.a");
+    let e = request_error(settings_set(&kit, &p, "mode", &json!("b")));
+    assert!(e.contains("mode") && e.contains("level"), "{e}");
+}
+
+#[test]
+fn a_side_effect_of_a_setting_is_checked_like_a_given_value() {
+    let (kit, p) = tagged_settings(|f| {
+        f["references"] = two_tags(
+            "mini.settings.level",
+            "settings.level",
+            "mini.settings.mode",
+        );
+        f["dependencies"] = effect(
+            "mini.settings",
+            "name",
+            [("level", json!(7), "dd"), ("mode", json!("b"), "tt")],
+        );
+    });
+    let refused = settings_set(&kit, &p, "name", &json!("dd"))
+        .unwrap()
+        .outcome;
+    assert_eq!(refused.findings[0].code, codes::DANGLING_REFERENCE);
+    let e = request_error(settings_set(&kit, &p, "name", &json!("tt")));
+    assert!(e.contains("mode") && e.contains("level"), "{e}");
+}
+
+#[test]
+fn a_side_effect_of_an_entry_is_checked_like_a_given_value() {
+    let (kit, p) = tagged_with(|f| {
+        f["references"] = two_tags("mini.row.freq", "rows.*.freq", "mini.row.mode");
+        f["dependencies"] = effect(
+            "mini.row",
+            "tag",
+            [("freq", json!(3000), "d"), ("mode", json!("b"), "t")],
+        );
+    });
+    let set = |values: Value| channels_set(&kit, &p, "t.rows", 0, &values);
+    let refused = set(json!({"tag": "d"})).unwrap().outcome;
+    assert_eq!(refused.findings[0].code, codes::DANGLING_REFERENCE);
+    let e = request_error(set(json!({"tag": "t"})));
+    assert!(e.contains("mode") && e.contains("freq"), "{e}");
+    // the call gives the target: the tag of the side effect applies to it
+    assert!(set(json!({"tag": "t", "freq": 4})).unwrap().outcome.applied);
+}
+
+#[test]
+fn a_tag_with_a_dotted_document_key_is_read() {
+    let (kit, p) = tagged_with(|f| {
+        let fields = f["fields"].as_array_mut().unwrap();
+        let mode = fields.iter_mut().find(|x| x["key"] == "mini.row.mode");
+        mode.unwrap()["doc_key"] = json!("flags.mode");
+        f["references"] = two_tags("mini.row.freq", "rows.*.freq", "mini.row.mode");
+    });
+    let set = |freq: i64| {
+        channels_set(&kit, &p, "t.rows", 0, &json!({"freq": freq}))
+            .unwrap()
+            .outcome
+    };
+    assert!(set(3).applied);
+    let refused = set(4);
+    assert!(!refused.applied);
+    assert_eq!(refused.findings[0].rule, "r.a");
+}

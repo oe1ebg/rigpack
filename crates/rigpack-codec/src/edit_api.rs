@@ -645,7 +645,11 @@ fn dangling(
             let Some(target) = l.target.and_then(|t| t.doc_key.as_deref()) else {
                 continue;
             };
-            if l.field.key != f.key || bad.contains(&l.reference.path.as_str()) {
+            // two tables can share a record: only the list at this path is meant
+            if l.field.key != f.key
+                || !matches_pattern(l.path, &here)
+                || bad.contains(&l.reference.path.as_str())
+            {
                 continue;
             }
             for m in v.as_array().into_iter().flatten() {
@@ -674,7 +678,6 @@ fn tag_needs_target(
     old: &Map<String, Value>,
     next: &Map<String, Value>,
     given: &Map<String, Value>,
-    effects: &[AppliedEffect],
 ) -> Result<()> {
     let old = Value::Object(old.clone());
     let new = Value::Object(next.clone());
@@ -693,8 +696,7 @@ fn tag_needs_target(
         {
             continue;
         }
-        let set_by_effect = effects.iter().any(|e| e.target == target);
-        if !given.contains_key(target) && !set_by_effect {
+        if !given.contains_key(target) {
             return Err(request(format!(
                 "{tag_key}: changing it needs {target} in the same call"
             )));
@@ -1018,7 +1020,7 @@ pub fn channels_set(
         for a in &applied {
             resulting.insert(a.target.clone(), a.new.clone());
         }
-        tag_needs_target(spec, &path, &current, &resulting, values, &applied)?;
+        tag_needs_target(spec, &path, &current, &resulting, values)?;
         // a target that a side effect sets is checked too
         let mut checked = values.clone();
         for a in &applied {
@@ -1896,7 +1898,7 @@ pub fn settings_set(
             checked.insert(a.target.clone(), a.new.clone());
         }
     }
-    tag_needs_target(spec, "settings", &current, &resulting, &one, &applied)?;
+    tag_needs_target(spec, "settings", &current, &resulting, &one)?;
     let found = dangling(
         spec, &doc, &loc, &f.record, 0, "settings", &checked, &resulting,
     )?;
@@ -1967,24 +1969,84 @@ mod tag_call_tests {
         let map = |v: Value| v.as_object().cloned().unwrap_or_default();
         let old = map(serde_json::json!({"mode": "a", "level": 1}));
         let next = map(serde_json::json!({"mode": "b", "level": 1}));
-        let check = |given: Value, effects: &[AppliedEffect]| {
-            tag_needs_target(spec, "settings", &old, &next, &map(given), effects)
-        };
-        let e = check(serde_json::json!({"mode": "b"}), &[])
+        let check = |given: Value| tag_needs_target(spec, "settings", &old, &next, &map(given));
+        let e = check(serde_json::json!({"mode": "b"}))
             .unwrap_err()
             .to_string();
         assert!(e.contains("mode") && e.contains("level"), "{e}");
         // a side effect of another call changes the tag alone
-        assert!(check(serde_json::json!({"name": "n"}), &[]).is_err());
-        assert!(check(serde_json::json!({"mode": "b", "level": 1}), &[]).is_ok());
-        let effect = AppliedEffect {
-            target: "level".into(),
-            action: "set".into(),
-            old: Value::from(1),
-            new: Value::from(2),
-            cause: "mode".into(),
+        assert!(check(serde_json::json!({"name": "n"})).is_err());
+        assert!(check(serde_json::json!({"mode": "b", "level": 1})).is_ok());
+    }
+
+    /// Two tables share a record with a member list: each list is checked against its own table only.
+    #[test]
+    fn a_member_record_is_checked_against_the_table_of_its_own_list() {
+        let mut files = crate::testkit::mini::files();
+        let f = &mut files[0].1;
+        f["schema_version"] = serde_json::json!("1.2.0");
+        let marked = |mut v: Value| {
+            v["evidence"] = "E".into();
+            v["source"] = serde_json::json!(["capture"]);
+            v
         };
-        assert!(check(serde_json::json!({"mode": "b"}), &[effect]).is_ok());
+        let records = f["records"].as_array_mut().expect("records");
+        for (key, size) in [("mini.holder", 3), ("mini.ref", 1)] {
+            records.push(marked(
+                serde_json::json!({"key": key, "name": "R", "size": size}),
+            ));
+        }
+        let fields = f["fields"].as_array_mut().expect("fields");
+        for v in [
+            serde_json::json!({"key": "mini.holder.n", "record": "mini.holder", "offset": 2,
+                "size": 1, "type": "u8"}),
+            serde_json::json!({"key": "mini.holder.m", "record": "mini.holder", "offset": 0,
+                "size": 1, "count": 2, "count_from": "mini.holder.n", "type": "record",
+                "element": "mini.ref", "doc_key": "m"}),
+            serde_json::json!({"key": "mini.ref.v", "record": "mini.ref", "offset": 0, "size": 1,
+                "type": "u8", "doc_key": "v"}),
+        ] {
+            let mut v = marked(v);
+            v["kind"] = "decoded".into();
+            fields.push(v);
+        }
+        let table = |key: &str, path: &str, record: &str| {
+            marked(
+                serde_json::json!({"key": key, "path": path, "record": record,
+                "identity": "position"}),
+            )
+        };
+        f["tables"] = serde_json::json!([
+            table("t.a", "a", "mini.holder"),
+            table("t.b", "b", "mini.holder"),
+            table("t.x", "x", "mini.row"),
+            table("t.y", "y", "mini.row"),
+        ]);
+        let reference = |key: &str, path: &str, target: &str| {
+            marked(
+                serde_json::json!({"key": key, "field": "mini.ref.v", "path": path,
+                "table": target, "on_delete": "refuse"}),
+            )
+        };
+        f["references"] = serde_json::json!([
+            reference("r.a", "a.*.m.*.v", "t.x"),
+            reference("r.b", "b.*.m.*.v", "t.y"),
+        ]);
+        let spec = crate::testkit::mini::spec(files).expect("loads");
+        // two items and no other: 1 is live for the list of `a` only
+        let doc = serde_json::json!({"x": [{}, {}], "y": []});
+        let loc = crate::edit::Locator::new(spec, &[]);
+        let values = serde_json::json!({"m": [{"v": 1}]});
+        let values = values.as_object().expect("an object");
+        let found = |path: &str| {
+            dangling(spec, &doc, &loc, "mini.holder", 0, path, values, values)
+                .expect("checks")
+                .into_iter()
+                .map(|f| f.rule)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(found("a.0"), Vec::<String>::new());
+        assert_eq!(found("b.0"), ["r.b"]);
     }
 }
 
