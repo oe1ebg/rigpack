@@ -28,4 +28,20 @@ describe('CollectionEditor', () => {
     expect(screen.queryByRole('button', { name: /^Move/ })).toBeNull();
     expect(screen.getByText('The order is not stored.')).toBeTruthy();
   });
+
+  it('sends the tag of the chosen list with the first member, and keeps the list of a fixed or used tag', async () => {
+    const resolved = resolve(ref('aa', { tag: { key: 'kind', value: 1 } }), ref('bb', { tag: { key: 'kind', value: 2 } }));
+    const field = { key: 'm', type: 'u8' };
+    const commit = vi.fn(() => null);
+    const props = { field, resolved, name: 'Members', id: 'i', commit, holder: { kind: 1 } };
+    const view = render(CollectionEditor, { props: { ...props, value: [] } });
+    await fireEvent.change(screen.getByLabelText('Target list of Add to Members'), { target: { value: '1' } });
+    await fireEvent.change(screen.getByRole('combobox', { name: 'Add to Members' }), { target: { value: '5' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add to Members' }));
+    expect(commit).toHaveBeenCalledWith([5], { kind: 2 });
+    await view.rerender({ ...props, value: [0] });
+    expect(screen.queryByLabelText('Target list of Add to Members')).toBeNull();
+    await view.rerender({ ...props, value: [], fixedTag: true });
+    expect(screen.queryByLabelText('Target list of Add to Members')).toBeNull();
+  });
 });

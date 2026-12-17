@@ -6,7 +6,7 @@
   import StatePanel from './StatePanel.svelte';
   import CollectionEditor from './CollectionEditor.svelte';
   import ReferencePicker from './ReferencePicker.svelte';
-  import { sessionRefs, shapeOf } from '../logic/refs.js';
+  import { choosable, sessionRefs, shapeOf } from '../logic/refs.js';
   import type { SettingField } from '../logic/settingsForm.js';
   import type { Session, SessionState } from '../logic/session.js';
 
@@ -147,16 +147,21 @@
               name={labelOf(f.key, f)}
               id={`s-${f.key}`}
               editable={f.editable && !f.readOnly}
+              {holder}
+              fixedTag
               commit={(next) => writeRef(f, next)}
             />
           {:else if shape === 'single' && !f.readOnly}
+            <!-- one setting per call: the tag stays, so only its list is offered -->
+            {@const choices = choosable(refsOf(f), holder, true)}
             <ReferencePicker
-              resolved={refsOf(f)}
+              resolved={choices}
               name={labelOf(f.key, f)}
               id={`s-${f.key}`}
               value={f.value}
               {holder}
-              disabled={!f.editable}
+              disabled={!f.editable || choices.length === 0}
+              reason={choices.length === 0 ? 'The stored tag names no target list.' : null}
               commit={(v) => writeRef(f, v)}
             />
           {:else if f.readOnly || f.kind === 'complex'}

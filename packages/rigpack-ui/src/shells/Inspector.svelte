@@ -232,7 +232,8 @@
                     name={labelOf(c.key, c)}
                     id={fieldId(c)}
                     editable={!isLocked(c)}
-                    commit={(next) => writeRef({ [c.key]: next })}
+                    holder={entry}
+                    commit={(next, tag) => writeRef({ [c.key]: next, ...tag })}
                   />
                 {:else}
                   <ReferencePicker

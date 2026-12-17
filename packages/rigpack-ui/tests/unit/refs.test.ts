@@ -3,6 +3,7 @@ import {
   isEligible,
   isMember,
   matches,
+  choosable,
   membersOf,
   nameNotes,
   pointAt,
@@ -147,6 +148,15 @@ describe('collections', () => {
     expect(swapped([1, 2, 3], 0, 1)).toEqual([2, 1, 3]);
     expect(swapped([1], 0, 1)).toEqual([1]);
     expect(membersOf([r], undefined)).toEqual([]);
+  });
+
+  it('reads one tag for a whole list from the holder and offers only its list where the tag stays', () => {
+    const beside = resolve(ref('aa', { tag: { key: 'kind', value: 1 } }), ref('bb', { tag: { key: 'kind', value: 2 } }));
+    expect(membersOf(beside, [5, 7], { kind: 2 }).map((m) => pointedText(m.pointed))).toEqual(['5: Five', '7: Seven']);
+    expect(membersOf(beside, [5], { kind: 9 }).map((m) => pointedText(m.pointed))).toEqual(['5']);
+    expect(choosable(beside, { kind: 2 }, true).map((r) => r.ref.list)).toEqual(['bb']);
+    expect(choosable(beside, { kind: 9 }, true)).toEqual([]);
+    expect(choosable(beside, { kind: 9 }, false)).toHaveLength(2);
   });
 
   it('reads the references of a session', () => {

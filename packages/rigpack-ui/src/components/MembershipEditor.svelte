@@ -2,7 +2,7 @@
   // Add and remove members of a collection (SPEC R21). Each collection states its own semantics, from the core's data.
   import { tick } from 'svelte';
   import type { Snippet } from 'svelte';
-  import { isEligible, isMember, nameNotes, pointedText, semanticsOf, withMember, withoutMember } from '../logic/refs.js';
+  import { choosable, hasListTag, isEligible, isMember, nameNotes, pointedText, semanticsOf, withMember, withoutMember } from '../logic/refs.js';
   import type { Member, RefField, Resolved } from '../logic/refs.js';
   import TargetChoices from './TargetChoices.svelte';
 
@@ -15,12 +15,14 @@
     id: string;
     editable: boolean;
     reason?: string | null;
+    holder?: Record<string, unknown> | undefined;
+    fixedTag?: boolean;
     /** Store the new collection; the text of a refusal, or `null`. */
-    commit: (next: unknown[]) => string | null;
+    commit: (next: unknown[], tag?: Record<string, unknown>) => string | null;
     /** Further controls of a member row. */
     controls?: Snippet<[number, string]>;
   }
-  let { field, resolved, value, members, name, id, editable, reason = null, commit, controls }: Props = $props();
+  let { field, resolved, value, members, name, id, editable, reason = null, holder, fixedTag = false, commit, controls }: Props = $props();
 
   let chosen = $state(0);
   let selected = $state('');
@@ -28,7 +30,10 @@
   let root: HTMLElement | undefined = $state();
   const capacity = $derived(field.limits?.capacity);
   const full = $derived(capacity !== undefined && members.length >= capacity);
-  const current = $derived(resolved[chosen] ?? resolved[0]);
+  const listTag = $derived(hasListTag(resolved));
+  // the members of a list with one tag are all read by it, so another list is offered for an empty collection only
+  const choices = $derived(choosable(resolved, holder, listTag && (fixedTag || members.length > 0)));
+  const current = $derived(choices[chosen] ?? choices[0]);
 
   export function refused(text: string): void {
     refusal = text;
@@ -38,7 +43,9 @@
     const r = current;
     const target = r?.targets.find((t) => String(t.address) === selected);
     if (!r || !target || full || !isEligible(r, target) || isMember(members, r, target)) return;
-    refusal = commit(withMember(field, value, r, target)) ?? '';
+    const tag = listTag && !fixedTag && r.ref.tag ? { [r.ref.tag.key]: r.ref.tag.value } : undefined;
+    const next = withMember(field, value, r, target);
+    refusal = (tag ? commit(next, tag) : commit(next)) ?? '';
     if (refusal === '') selected = '';
     await tick();
     // the Add button is disabled now and loses the focus: it goes to the choices, or to the last member
@@ -76,10 +83,10 @@
   {#if editable}
     <div class="add">
       <TargetChoices
-        {resolved}
+        resolved={choices}
         name={`Add to ${name}`}
         {id}
-        disabled={full}
+        disabled={full || choices.length === 0}
         list={chosen}
         onlist={(i) => {
           chosen = i;
@@ -93,6 +100,7 @@
         onpick={(v) => (selected = v)}
       />
       <button type="button" aria-label={`Add to ${name}`} disabled={full || selected === ''} onclick={add}>Add</button>
+      {#if choices.length === 0 && resolved.length > 0}<span class="hint">No member can be added: the stored tag names no target list.</span>{/if}
       {#if full}<span class="hint">No member can be added: the capacity of {capacity} is reached.</span>{/if}
     </div>
   {/if}

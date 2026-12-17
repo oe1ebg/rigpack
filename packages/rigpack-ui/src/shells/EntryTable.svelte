@@ -492,7 +492,9 @@
                     value={refDraft[c.key] ?? []}
                     name={headerText(c.key, c)}
                     id={`rp-new-${c.key}`}
-                    commit={(next) => {
+                    holder={tagDraft[c.key]}
+                    commit={(next, tag) => {
+                      if (tag) tagDraft[c.key] = tag;
                       refDraft[c.key] = next;
                       return null;
                     }}

@@ -18,7 +18,7 @@ import type {
 import { byteMapOf } from './bytemap.js';
 import type { ByteMap } from './bytemap.js';
 import { looksLikeDocument, packOf } from './doc.js';
-import { columnsOf, slotOf } from './channels.js';
+import { lockedKeys, columnsOf, slotOf } from './channels.js';
 import { labelOf } from './display.js';
 import type { Rec } from './doc.js';
 import { findingTarget, settingTarget } from './findings.js';
@@ -582,7 +582,8 @@ export class Session implements Readable<SessionState> {
           const column = got.ok ? columnsOf(got.value).find((c) => c.key === target.field) : undefined;
           const meta = lists.find((l) => l.list === target.list);
           if (column && meta) {
-            const editable = column.editable && !column.readOnly && column.kind !== 'redacted' && column.references !== undefined;
+            const locked = got.ok && lockedKeys(got.value, target.slot).has(column.key);
+            const editable = column.editable && !locked && !column.readOnly && column.kind !== 'redacted' && column.references !== undefined;
             return { text: `${target.list} ${meta.address} ${target.slot}, field ${labelOf(column.key, column)}`, path, editable };
           }
         }

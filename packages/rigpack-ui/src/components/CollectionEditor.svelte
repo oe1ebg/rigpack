@@ -14,11 +14,16 @@
     id: string;
     editable?: boolean;
     reason?: string | null;
-    commit: (next: unknown[]) => string | null;
+    /** The entry or settings that hold the value: a tag for the whole list is read there. */
+    holder?: Record<string, unknown> | undefined;
+    /** The edit cannot send a tag, so the target list of the stored tag stays. */
+    fixedTag?: boolean;
+    /** `tag` is given when an added member needs the tag of its list in the same edit. */
+    commit: (next: unknown[], tag?: Record<string, unknown>) => string | null;
   }
-  let { field, resolved, value, name, id, editable = true, reason = null, commit }: Props = $props();
+  let { field, resolved, value, name, id, editable = true, reason = null, holder, fixedTag = false, commit }: Props = $props();
 
-  const members = $derived(membersOf(resolved, value));
+  const members = $derived(membersOf(resolved, value, holder));
   let announced = $state('');
   let editor: MembershipEditor | undefined = $state();
   let root: HTMLElement | undefined = $state();
@@ -40,7 +45,7 @@
 </script>
 
 <div bind:this={root}>
-  <MembershipEditor bind:this={editor} {field} {resolved} {value} {members} {name} {id} {editable} {reason} {commit}>
+  <MembershipEditor bind:this={editor} {field} {resolved} {value} {members} {name} {id} {editable} {reason} {holder} {fixedTag} {commit}>
     {#snippet controls(index, member)}
       {#if field.type !== 'bitmap'}<OrderEditor {index} count={members.length} {member} {name} onmove={move} />{/if}
     {/snippet}

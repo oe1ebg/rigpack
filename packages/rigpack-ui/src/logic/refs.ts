@@ -105,6 +105,19 @@ export function refFor(resolved: readonly Resolved[], holder: unknown): Resolved
   return resolved.find((r) => !r.ref.tag || (isRec(holder) && same(holder[r.ref.tag.key], r.ref.tag.value))) ?? null;
 }
 
+/** One tag beside a whole list of plain values: it names the target list of every member. */
+export const hasListTag = (resolved: readonly Resolved[]): boolean => resolved.some((r) => r.ref.tag !== undefined && r.ref.target_key === undefined);
+
+/**
+ * The references a choice can come from. With `keepTag` the edit cannot change the stored tag (of `holder`), so only the list
+ * of that tag is offered, and none for a tag that no reference names.
+ */
+export function choosable(resolved: readonly Resolved[], holder: unknown, keepTag: boolean): readonly Resolved[] {
+  if (!keepTag || !resolved.some((r) => r.ref.tag)) return resolved;
+  const r = refFor(resolved, holder ?? {});
+  return r ? [r] : [];
+}
+
 export type Pointed =
   | { kind: 'none' }
   | { kind: 'keep'; stored: number }
@@ -126,10 +139,12 @@ export interface Member {
   pointed: Pointed;
 }
 
-export function membersOf(resolved: readonly Resolved[], value: unknown): Member[] {
+/** The members of a collection. `holder` is the entry or settings that hold it: a tag for the whole list is read there. */
+export function membersOf(resolved: readonly Resolved[], value: unknown, holder?: unknown): Member[] {
+  const beside = hasListTag(resolved) ? refFor(resolved, holder ?? {}) : (resolved[0] ?? null);
   return (Array.isArray(value) ? value : []).map((raw): Member => {
     const record = isRec(raw) && resolved.some((r) => r.ref.target_key !== undefined);
-    const r = record ? refFor(resolved, raw) : (resolved[0] ?? null);
+    const r = record ? refFor(resolved, raw) : beside;
     const key = r?.ref.target_key;
     return { raw, pointed: pointAt(r, storedOf(record && key !== undefined ? (raw as Rec)[key] : raw), raw) };
   });
@@ -238,7 +253,7 @@ export function referenceEffect(
 ): ReferenceEffect {
   const collection = shapeOf(field, before.value) === 'collection';
   const list = (resolved: readonly Resolved[], v: unknown, holder: Rec): Member[] => {
-    if (collection) return membersOf(resolved, v);
+    if (collection) return membersOf(resolved, v, holder);
     const r = refFor(resolved, holder);
     return [{ raw: v, pointed: pointAt(r, storedOf(v), v) }];
   };
