@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import App from '../../src/App.svelte';
+import type { OpenedFile } from '../../src/logic/platform.js';
 import { createSession } from '../../src/logic/session.js';
 import { fakeApi, fakePlatform, file } from './support.js';
 
@@ -15,6 +16,16 @@ const open = async () => {
   await screen.findByRole('heading', { name: 'Findings' });
   return { api, platform };
 };
+
+const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+
+/** A platform whose open requests are answered by the test. */
+function slowPlatform() {
+  const asked: Array<{ resolve: (f: OpenedFile | null) => void; reject: (e: Error) => void }> = [];
+  const platform = fakePlatform();
+  platform.openFile = () => new Promise((resolve, reject) => void asked.push({ resolve, reject }));
+  return { platform, asked };
+}
 
 describe('App', () => {
   it('shows the findings table first, with every finding of the fake check by code, offset and region', async () => {
@@ -65,6 +76,67 @@ describe('App', () => {
     expect(session.state.document).toBe(before);
     await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('cancels an open that never settles, opens the next file and ignores the late one', async () => {
+    const api = fakeApi();
+    const session = createSession(api);
+    const { platform, asked } = slowPlatform();
+    render(App, { props: { api, platform, session } });
+    await fireEvent.click(button('Open…'));
+    expect(screen.getByRole('status').textContent).toBe('Waiting for a file to open…');
+    expect([button('Open…').disabled, button('Open a file…').disabled]).toEqual([true, true]);
+    await fireEvent.click(button('Cancel'));
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(session.state.pending).toEqual([]);
+    expect([button('Open…').disabled, button('Open a file…').disabled]).toEqual([false, false]);
+    await fireEvent.click(button('Open a file…'));
+    asked[1]!.resolve(file('second.bin'));
+    await screen.findByRole('heading', { name: 'Findings' });
+    expect(session.state.source?.name).toBe('second.bin');
+    asked[0]!.resolve(file('late.bin'));
+    await Promise.resolve();
+    expect(session.state.source?.name).toBe('second.bin');
+  });
+
+  it('enables Open again after a cancelled dialog and after a failed request', async () => {
+    const api = fakeApi();
+    const { platform, asked } = slowPlatform();
+    render(App, { props: { api, platform } });
+    await fireEvent.click(button('Open…'));
+    asked[0]!.resolve(null);
+    await waitFor(() => expect(button('Open…').disabled).toBe(false));
+    expect(button('Open a file…').disabled).toBe(false);
+    await fireEvent.click(button('Open…'));
+    asked[1]!.reject(new Error('made-up failure'));
+    await screen.findByRole('alert');
+    expect([button('Open…').disabled, button('Open a file…').disabled]).toEqual([false, false]);
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('cancels a pending import and compare each on their own, and keeps the document and its edits', async () => {
+    const api = fakeApi();
+    const session = createSession(api);
+    const { platform, asked } = slowPlatform();
+    render(App, { props: { api, platform, session } });
+    await fireEvent.click(button('Open…'));
+    asked[0]!.resolve(file('made.bin'));
+    await screen.findByRole('heading', { name: 'Findings' });
+    session.setSetting('volume', 6);
+    const edited = session.state.document;
+
+    void session.importWith(platform);
+    void session.openSecondWith(platform);
+    await waitFor(() => expect(screen.getAllByRole('status')).toHaveLength(2));
+    expect(button('Open…').disabled).toBe(false);
+    const cancelOf = (text: string) => within(screen.getByText(text).parentElement!).getByRole('button', { name: 'Cancel' });
+    await fireEvent.click(cancelOf('Waiting for a document to import…'));
+    expect(session.state.pending).toEqual(['compare']);
+    await fireEvent.click(cancelOf('Waiting for a file to compare…'));
+    expect(session.state.pending).toEqual([]);
+    expect(screen.queryByText(/Waiting for/)).toBeNull();
+    expect(session.state.document).toBe(edited);
+    expect(session.state.dirty).toBe(true);
   });
 
   it('opens the radio panel without a file, and has no control that names a write', async () => {

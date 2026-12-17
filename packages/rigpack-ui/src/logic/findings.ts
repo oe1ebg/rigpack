@@ -81,3 +81,9 @@ export function findingTarget(lists: readonly ChannelList[], path: string, entri
   }
   return null;
 }
+
+/** The setting a finding leads to: its document path must be `settings.<key>` (or below it) with a key of `keys`. */
+export function settingTarget(path: string, keys: ReadonlySet<string>): string | null {
+  const [root, key] = path.split('.');
+  return root === 'settings' && key !== undefined && keys.has(key) ? key : null;
+}
