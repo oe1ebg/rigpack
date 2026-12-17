@@ -32,7 +32,7 @@ def test_channel_lists_and_the_get_functions_have_the_dictionary_shapes(pack):
     assert set(lists) == shape("channel_lists") and lists["pack"] == pack and lists["lists"]
     data, doc = lossless(pack)
     got = rk.channels_get(doc, first_list(pack), template=data)
-    assert set(got) == shape("channels_get") and got["count"] == len(got["entries"])
+    assert set(got) - {"limits"} == shape("channels_get") and got["count"] == len(got["entries"])
     everything = rk.settings_get(doc, template=data)
     assert set(everything) == shape("settings_get") and everything["setting"] is None
     key = everything["settings"][0]["key"]
@@ -190,3 +190,8 @@ def test_the_presentation_data_is_in_the_columns_and_settings_only_when_declared
     settings = {s["key"]: s for s in rk.settings_get(doc, template=data)["settings"]}
     assert settings["squelch"]["group"] == settings["step_hz"]["group"]
     assert "label" not in settings["lock_code"]
+
+
+def test_a_list_and_its_member_column_carry_their_limits():
+    lists = rk.channel_lists("toypacket")["lists"]
+    assert lists[0]["limits"] == {"minimum": 1} and lists[1]["limits"] == {"capacity": 6}

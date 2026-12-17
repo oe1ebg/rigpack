@@ -7,8 +7,8 @@ import { corpusOf } from './support/corpus.js';
 import type { RecordedSave } from './harness/main.js';
 
 const scenarios = [
-  { pack: 'toyclone', list: 'tc.channels', base: 'image_a_basic.tcimg', newName: 'Both', slot: 1, moveTo: 12 },
-  { pack: 'toypacket', list: 'tp.channels', base: 'image_d_lists.tpimg', newName: 'Bo', slot: 1, moveTo: 2 },
+  { pack: 'toyclone', list: 'tc.channels', base: 'image_a_basic.tcimg', longBase: 'image_a_basic.tcimg', newName: 'Both', slot: 1, moveTo: 12 },
+  { pack: 'toypacket', list: 'tp.channels', base: 'image_d_lists.tpimg', longBase: 'image_c_narrow.tpimg', newName: 'Bo', slot: 1, moveTo: 2 },
 ] as const;
 type Scenario = (typeof scenarios)[number];
 
@@ -51,7 +51,7 @@ async function press(page: Page, key: string, expected: number[]): Promise<void>
 
 for (const scenario of scenarios) {
   test(`REQ-11: ${scenario.pack}: the row keys, aria-selected, the row count and the row index on a long list`, async ({ page }) => {
-    await open(page, scenario, 420);
+    await open(page, { ...scenario, base: scenario.longBase } as Scenario, 420);
     const first = await totalOf(page);
     await grid(page).locator('[role="row"][data-id] [role="gridcell"]').first().click();
     const duplicate = commands(page).getByRole('button', { name: 'Duplicate', exact: true });
@@ -102,7 +102,8 @@ for (const scenario of scenarios) {
     await expect(grid(page)).toHaveAttribute('aria-rowcount', String(total));
     await expect.poll(() => selected(page)).toEqual([]);
     expect(await unmarked(page)).toBe(0);
-    await grid(page).locator('[role="row"][data-id] [role="gridcell"]').first().click();
+    // the third row: in both packs no reference that refuses a delete names it
+    await grid(page).locator('[role="row"][data-id]').nth(2).locator('[role="gridcell"]').first().click();
     await commands(page).getByRole('button', { name: 'Delete', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);

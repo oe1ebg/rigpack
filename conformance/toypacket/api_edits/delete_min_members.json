@@ -1,0 +1,28 @@
+{
+ "base": "files/image_d_full.tpimg",
+ "call": {
+  "fn": "channels_delete",
+  "list": "tp.channels",
+  "slots": [
+   2
+  ]
+ },
+ "covers": [
+  "delete",
+  "min-members"
+ ],
+ "description": "Deleting the channel of the only used fixed slot: refused.",
+ "name": "delete_min_members",
+ "outcome": {
+  "findings": [
+   {
+    "code": "min-members",
+    "offset": 233,
+    "region": "tp_image.index",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

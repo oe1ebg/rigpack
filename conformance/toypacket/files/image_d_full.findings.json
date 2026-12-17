@@ -1,0 +1,9 @@
+{
+ "base": "image_d_full",
+ "case": "image_d_full",
+ "findings": [],
+ "format": "tp_image",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "1.0.0"
+}

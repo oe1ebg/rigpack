@@ -5,9 +5,10 @@
   "position",
   "drop",
   "clear",
-  "gap"
+  "gap",
+  "fallback-member"
  ],
- "description": "Deleting the last channel drops it from the list members (drop), clears the priority (clear) and leaves a gap in the fixed slots (gap).",
+ "description": "Deleting the last channel drops it from the list members (drop), clears the priority (clear) and leaves a gap in the fixed slots (gap). The list that loses its only member gets the fallback member, channel position value 1 (min_members).",
  "edits": [
   {
    "index": 5,

@@ -1,0 +1,22 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.lists",
+  "slot": 5,
+  "values": {
+   "members": []
+  }
+ },
+ "covers": [
+  "set-in-place",
+  "fallback-member"
+ ],
+ "description": "The members of the list with id 5 are cleared: the list gets the fallback member.",
+ "name": "set_members_fallback",
+ "outcome": {
+  "file": "set_members_fallback.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

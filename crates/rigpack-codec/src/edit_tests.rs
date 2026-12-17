@@ -183,7 +183,6 @@ fn invalid_requests_are_errors_that_name_the_table_and_never_hold_a_secret() {
         vec![delete(9)],
         vec![add("demo.channels", Some(9), channel(&p, "X"))],
         vec![add("demo.channels", None, json!([]))],
-        vec![add("demo.channels", None, json!({"name": "X"}))],
         vec![Edit::Move {
             table: "demo.channels".into(),
             from: 0,

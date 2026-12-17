@@ -839,10 +839,14 @@ fn args(v: Value) -> Args {
 }
 
 fn tool(name: &str, a: Value) -> Result<Value, String> {
+    tool_of(&PLAIN, name, a)
+}
+
+fn tool_of(product: &'static Product, name: &str, a: Value) -> Result<Value, String> {
     let (c, mut io) = Counted::new();
-    let tools = table(&PLAIN, false).unwrap();
+    let tools = table(product, false).unwrap();
     let mut ctx = Ctx {
-        product: &PLAIN,
+        product,
         io: &mut io,
         write: None,
     };
@@ -1103,4 +1107,45 @@ fn every_new_tool_is_read_only_with_a_closed_schema() {
             "radio_restore"
         ]
     );
+}
+
+#[test]
+fn the_cli_and_the_doc_tools_give_the_limits_of_the_lists_and_member_columns() {
+    let file = |name: &str| {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../conformance/toypacket/files")
+            .join(name)
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    let through = |args: &[&str]| -> Value { serde_json::from_str(cli(args).out.trim()).unwrap() };
+    let lists = through(&["--json", "channels", "list", "--pack", "toypacket"]);
+    assert_eq!(lists["lists"][0]["limits"], json!({"minimum": 1}));
+    assert_eq!(lists["lists"][1]["limits"], json!({"capacity": 6}));
+    assert_eq!(
+        tool_of(&PRODUCT, "doc_channel_lists", json!({"pack": "toypacket"})).unwrap(),
+        lists
+    );
+    for (name, limits) in [
+        ("image_a_basic.tpimg", json!({"capacity": 8, "minimum": 1})),
+        ("image_b_wide.tpimg", json!({"capacity": 3, "minimum": 1})),
+        ("image_c_narrow.tpimg", json!({"minimum": 1})),
+    ] {
+        let path = file(name);
+        let got = through(&["--json", "channels", "get", &path, "--list", "tp.channels"]);
+        assert_eq!(got["limits"], limits, "{name}");
+        let args = json!({"path": path, "list": "tp.channels"});
+        assert_eq!(tool_of(&PRODUCT, "doc_channels_get", args).unwrap(), got);
+    }
+    let path = file("image_d_lists.tpimg");
+    let got = through(&["--json", "channels", "get", &path, "--list", "tp.lists"]);
+    let members = got["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["key"] == "members")
+        .unwrap();
+    assert_eq!(members["limits"], json!({"capacity": 6, "minimum": 1}));
+    assert!(got.get("references").is_none());
 }

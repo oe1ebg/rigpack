@@ -37,6 +37,7 @@ export type {
   FieldInfo,
   GateVerdict,
   LinkSettings,
+  ListLimits,
   LockedField,
   PackVersion,
   PortDescription,

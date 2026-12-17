@@ -8,6 +8,7 @@
 //! table and the index and never holds a value of the document.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 
@@ -19,6 +20,7 @@ use rigpack_spec::{
 use crate::check::{codes, Finding, Severity};
 use crate::document::Document;
 use crate::dump::{resolve_all, View};
+use crate::edit_limits::Change;
 use crate::format::walker::stored_index;
 
 /// One edit of a table.
@@ -152,13 +154,13 @@ impl Locator {
 
 // ---------------------------------------------------------------------------------------------- paths
 
-type Path = Vec<String>;
+pub(crate) type Path = Vec<String>;
 
-fn split(p: &str) -> Path {
+pub(crate) fn split(p: &str) -> Path {
     p.split('.').map(str::to_owned).collect()
 }
 
-fn get<'a>(v: &'a Value, p: &[String]) -> Option<&'a Value> {
+pub(crate) fn get<'a>(v: &'a Value, p: &[String]) -> Option<&'a Value> {
     let mut cur = v;
     for s in p {
         cur = match cur {
@@ -170,7 +172,7 @@ fn get<'a>(v: &'a Value, p: &[String]) -> Option<&'a Value> {
     Some(cur)
 }
 
-fn get_mut<'a>(v: &'a mut Value, p: &[String]) -> Option<&'a mut Value> {
+pub(crate) fn get_mut<'a>(v: &'a mut Value, p: &[String]) -> Option<&'a mut Value> {
     let mut cur = v;
     for s in p {
         cur = match cur {
@@ -183,7 +185,7 @@ fn get_mut<'a>(v: &'a mut Value, p: &[String]) -> Option<&'a mut Value> {
 }
 
 /// The concrete paths of a pattern: `*` stands for every element of a list.
-fn expand(doc: &Value, pattern: &str) -> Vec<Path> {
+pub(crate) fn expand(doc: &Value, pattern: &str) -> Vec<Path> {
     let mut out: Vec<Path> = vec![Vec::new()];
     for seg in pattern.split('.') {
         let mut next = Vec::new();
@@ -271,9 +273,11 @@ enum Ev {
 }
 
 pub struct Engine<'a> {
-    spec: &'a Spec,
+    pub(crate) spec: &'a Spec,
     pub doc: Document,
-    loc: &'a Locator,
+    pub(crate) loc: &'a Locator,
+    /// The capacity of the position and id lists of the file, by table key (none: not enforced).
+    pub(crate) capacity: BTreeMap<String, usize>,
     pub notes: Vec<String>,
     pub findings: Vec<Finding>,
     /// The table of the last edit, for the error of a build that fails.
@@ -299,6 +303,7 @@ impl<'a> Engine<'a> {
             spec,
             doc,
             loc,
+            capacity: BTreeMap::new(),
             notes: Vec::new(),
             findings: Vec::new(),
             last_table: String::new(),
@@ -311,7 +316,13 @@ impl<'a> Engine<'a> {
             .ok_or_else(|| Error::Request(format!("table {key}: the spec has no such table")))
     }
 
-    fn finding(&self, code: &str, rule: &str, at: (usize, String), message: String) -> Finding {
+    pub(crate) fn finding(
+        &self,
+        code: &str,
+        rule: &str,
+        at: (usize, String),
+        message: String,
+    ) -> Finding {
         let severity = self
             .spec
             .check_rules
@@ -327,13 +338,13 @@ impl<'a> Engine<'a> {
         Finding::new(code, severity, rule, Some(at.0), at.1, message)
     }
 
-    fn entries(&self, t: &TableDef) -> Result<&Vec<Value>> {
+    pub(crate) fn entries(&self, t: &TableDef) -> Result<&Vec<Value>> {
         get(&self.doc, &split(&t.path))
             .and_then(Value::as_array)
             .ok_or_else(|| invalid(&t.key, "the document has no such list"))
     }
 
-    fn live(&self, t: &TableDef) -> Vec<i64> {
+    pub(crate) fn live(&self, t: &TableDef) -> Vec<i64> {
         t.live
             .as_deref()
             .and_then(|p| get(&self.doc, &split(p)))
@@ -349,7 +360,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn id_key(&self, t: &TableDef) -> Option<String> {
+    pub(crate) fn id_key(&self, t: &TableDef) -> Option<String> {
         t.id_field
             .as_deref()
             .and_then(|k| self.spec.field(k))
@@ -407,7 +418,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn base(t: &TableDef, r: &RefDef) -> i64 {
+    pub(crate) fn base(t: &TableDef, r: &RefDef) -> i64 {
         if t.identity == Identity::Id {
             0
         } else {
@@ -651,6 +662,7 @@ impl<'a> Engine<'a> {
             l.push(slot as i64);
             l.sort_unstable();
             set_at(&mut self.doc, &live_path, int_list(l));
+            self.new_entry_rules(t, slot);
             return Ok(());
         }
         if let Some(idk) = self.id_key(t).filter(|_| t.identity == Identity::Id) {
@@ -683,6 +695,17 @@ impl<'a> Engine<'a> {
                 None => len,
             }
         };
+        // after the checks of the request, so that an invalid place stays an error
+        if let Some(&cap) = self.capacity.get(&t.key).filter(|&&cap| len >= cap) {
+            let f = self.finding(
+                codes::TABLE_FULL,
+                tkey,
+                self.loc.table(&t.record),
+                format!("table {tkey} holds at most {cap} entries"),
+            );
+            self.findings.push(f);
+            return Ok(());
+        }
         if has_index {
             entry["index"] = pos.into();
         }
@@ -691,7 +714,14 @@ impl<'a> Engine<'a> {
         }
         self.reindex(t);
         self.apply_event(t, Ev::Add { pos: pos as i64 }, (len + 1) as i64);
+        self.new_entry_rules(t, pos);
         Ok(())
+    }
+
+    fn new_entry_rules(&mut self, t: &TableDef, at: usize) {
+        let mut path = split(&t.path);
+        path.push(at.to_string());
+        self.member_rules(&Change::New(path));
     }
 
     fn delete(&mut self, tkey: &str, index: usize) -> Result<()> {
@@ -756,7 +786,12 @@ impl<'a> Engine<'a> {
         } else {
             len - 1
         };
+        let before = self.doc.clone();
         self.apply_event(t, Ev::Delete { key }, after as i64);
+        self.member_rules(&Change::Since {
+            before: &before,
+            deleted: Some((t, key)),
+        });
         Ok(())
     }
 

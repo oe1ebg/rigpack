@@ -129,8 +129,10 @@ fn a_new_entry_goes_through_the_edit_and_a_pack_that_cannot_hold_it_says_so() {
     let mut e = lossless(&p)["channels"][0].clone();
     let o = e.as_object_mut().unwrap();
     o.remove("index");
-    let m = request_error(channels_set(&KIT, &p, "demo.channels", 2, &e));
-    assert!(m.contains("does not build"), "{m}");
+    // the list is stored with a count of 2 and holds 2 entries
+    let r = channels_set(&KIT, &p, "demo.channels", 2, &e).unwrap();
+    assert!(!r.outcome.applied && r.outcome.document.is_none());
+    assert_eq!(r.outcome.findings[0].code, codes::TABLE_FULL);
 }
 
 #[test]

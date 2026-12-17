@@ -3645,3 +3645,88 @@ fn a_mirror_that_differs_is_found_at_its_byte_and_the_image_alone_stays_clean() 
     assert!(codes(&img).is_empty());
     assert!(codes(&c).is_empty());
 }
+
+#[test]
+fn the_slot_table_gives_its_number_of_slots_as_capacity() {
+    let lists = rigpack_codec::edit_api::channel_lists(&KIT, "toyclone").unwrap();
+    let l = lists.iter().find(|l| l.list == "tc.channels").unwrap();
+    assert_eq!(l.fixed_size, Some(100));
+    assert_eq!(l.limits.and_then(|m| m.capacity), Some(100));
+}
+
+/// The toyclone dictionary with a list of member records in `tc.channel_b`, the record that holds the table record
+/// `tc.channel_a` inline. The list takes the bytes of the made-up digit field.
+fn with_a_member_list_in_the_holding_record() -> rigpack_spec::Spec {
+    use serde_json::{json, Value};
+
+    let mut fields: Value = serde_json::from_str(include_str!("../spec/fields.json")).unwrap();
+    fields["schema_version"] = json!("1.2.0");
+    let mark = |mut v: Value| {
+        v["evidence"] = json!("E");
+        v["source"] = json!(["capture"]);
+        v
+    };
+    let all = fields["fields"].as_array_mut().unwrap();
+    let list = all
+        .iter_mut()
+        .find(|f| f["key"] == "tc.channel_b.dtmf")
+        .unwrap();
+    *list = mark(
+        json!({"key": "tc.channel_b.dtmf", "record": "tc.channel_b", "offset": 18,
+        "size": 6, "type": "record", "element": "tc.member", "count": 3, "kind": "decoded",
+        "doc_key": "dtmf", "min_members": {"count": 1, "below": "refuse"}}),
+    );
+    for (key, offset) in [("to", 0), ("w", 1)] {
+        all.push(mark(
+            json!({"key": format!("tc.member.{key}"), "record": "tc.member",
+            "offset": offset, "size": 1, "type": "u8", "kind": "decoded", "doc_key": key,
+            "default": 0}),
+        ));
+    }
+    fields["records"].as_array_mut().unwrap().push(mark(
+        json!({"key": "tc.member", "name": "Member", "size": 2}),
+    ));
+    fields["references"]
+        .as_array_mut()
+        .unwrap()
+        .push(mark(json!({"key": "tc.members",
+        "field": "tc.member.to", "path": "channels.*.dtmf.*.to", "table": "tc.channels",
+        "base": 0, "none": [255], "on_delete": "clear"})));
+
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let files = [
+        ("fields.json", leak(fields.to_string())),
+        ("enums.json", include_str!("../spec/enums.json")),
+        ("undecoded.json", include_str!("../spec/undecoded.json")),
+        ("check.json", include_str!("../spec/check.json")),
+        ("conversion.json", include_str!("../spec/conversion.json")),
+        (
+            "normalisation.json",
+            include_str!("../spec/normalisation.json"),
+        ),
+        ("version.json", include_str!("../spec/version.json")),
+        ("protocol.json", include_str!("../spec/protocol.json")),
+    ];
+    rigpack_spec::Spec::new(Box::leak(Box::new(files))).expect("the dictionary loads")
+}
+
+#[test]
+fn a_member_list_of_the_record_that_holds_the_table_record_is_matched() {
+    let s = with_a_member_list_in_the_holding_record();
+    let lists: Vec<_> = s
+        .member_lists()
+        .iter()
+        .map(|l| (l.path, l.field.key.as_str(), l.place))
+        .collect();
+    assert_eq!(
+        lists,
+        [
+            (
+                "settings.scan_list",
+                "tc.settings.scan_list",
+                ("tc.settings", 5)
+            ),
+            ("channels.*.dtmf", "tc.channel_b.dtmf", ("tc.channel_b", 18)),
+        ]
+    );
+}

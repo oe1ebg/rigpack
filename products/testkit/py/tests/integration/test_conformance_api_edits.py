@@ -35,7 +35,7 @@ def run(call, document, base):
 def test_the_cases_listed_in_the_manifest_are_the_cases_of_the_directories_and_cover_every_kind():
     assert CASES == api_edit_cases_in_manifest() != []
     assert {p for p, _ in CASES} == set(PACKS)
-    assert len(CASES) == 46
+    assert len(CASES) == 53
     for pack in PACKS:
         own = [load(p, n) for p, n in CASES if p == pack]
         assert {c["call"]["fn"] for c in own} >= {
@@ -92,3 +92,20 @@ def test_channels_get_of_a_notes_file_lists_the_note_column_and_an_image_does_no
     image = (CORPUS / "toyclone" / "files" / "image_a_basic.tcimg").read_bytes()
     plain = rk.channels_get(rk.export(image, lossless=True), "tc.channels", template=image)
     assert not any(c["key"] == "note" for c in plain["columns"])
+
+
+def test_the_list_and_get_functions_give_the_limits_of_toypacket():
+    lists = rk.channel_lists("toypacket")["lists"]
+    assert lists[0]["limits"] == {"minimum": 1} and lists[1]["limits"] == {"capacity": 6}
+
+    def get(name, chosen):
+        data = (CORPUS / "toypacket" / "files" / name).read_bytes()
+        return rk.channels_get(rk.export(data, lossless=True), chosen, template=data)
+
+    for name, limits in [("image_a_basic.tpimg", {"capacity": 8, "minimum": 1}),
+                         ("image_b_wide.tpimg", {"capacity": 3, "minimum": 1}),
+                         ("image_c_narrow.tpimg", {"minimum": 1})]:
+        assert get(name, "tp.channels")["limits"] == limits, name
+    columns = get("image_d_lists.tpimg", "tp.lists")["columns"]
+    members = next(c for c in columns if c["key"] == "members")
+    assert members["limits"] == {"capacity": 6, "minimum": 1}

@@ -1,0 +1,172 @@
+{
+ "channels": [
+  {
+   "dwell_ms": 0,
+   "freq_khz": 446000,
+   "index": 0,
+   "mode": "FM",
+   "name": "C0",
+   "power": 1
+  },
+  {
+   "dwell_ms": 0,
+   "freq_khz": 446001,
+   "index": 1,
+   "mode": "FM",
+   "name": "C1",
+   "power": 1
+  },
+  {
+   "dwell_ms": 0,
+   "freq_khz": 446002,
+   "index": 2,
+   "mode": "FM",
+   "name": "C2",
+   "power": 1
+  },
+  {
+   "dwell_ms": 0,
+   "freq_khz": 446003,
+   "index": 3,
+   "mode": "FM",
+   "name": "C3",
+   "power": 1
+  },
+  {
+   "dwell_ms": 0,
+   "freq_khz": 446004,
+   "index": 4,
+   "mode": "FM",
+   "name": "C4",
+   "power": 1
+  },
+  {
+   "dwell_ms": 0,
+   "freq_khz": 446005,
+   "index": 5,
+   "mode": "FM",
+   "name": "C5",
+   "power": 1
+  },
+  {
+   "dwell_ms": 0,
+   "freq_khz": 446006,
+   "index": 6,
+   "mode": "FM",
+   "name": "C6",
+   "power": 1
+  },
+  {
+   "dwell_ms": 0,
+   "freq_khz": 446007,
+   "index": 7,
+   "mode": "FM",
+   "name": "C7",
+   "power": 1
+  }
+ ],
+ "directory": [
+  {
+   "flags": 0,
+   "record_size": 16,
+   "table": "channels"
+  },
+  {
+   "flags": 0,
+   "record_size": 20,
+   "table": "zones"
+  },
+  {
+   "flags": 0,
+   "record_size": 12,
+   "table": "settings"
+  },
+  {
+   "flags": 0,
+   "record_size": 21,
+   "table": "lists"
+  },
+  {
+   "flags": 0,
+   "record_size": 27,
+   "table": "index"
+  }
+ ],
+ "header": {
+  "firmware": "1.01",
+  "magic": "TPKT",
+  "model_code": "TP1A"
+ },
+ "index": {
+  "band_any": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "band_high": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "band_low": [],
+  "band_mid": [],
+  "channel_total": 8,
+  "home": 1,
+  "home_list": 0,
+  "slots": [
+   3,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "layout": "main",
+ "lists": [
+  {
+   "first_member": 1,
+   "id": 4,
+   "in_use": false,
+   "index": 0,
+   "members": [
+    1
+   ],
+   "name": "Solo",
+   "priority": 0,
+   "priority_is_first": false,
+   "size": 1,
+   "size_copy": 1
+  }
+ ],
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "settings": {
+  "label": "Edit",
+  "language": "en",
+  "pin": {
+   "redacted": true
+  },
+  "volume": 6
+ },
+ "source": {
+  "file": {
+   "sha256": "0a98c133a19b519c465545e1e5a93bfeff9a2206d89abb3f58828dfdbbead9c0",
+   "size": 260
+  },
+  "format": "tp_image"
+ },
+ "zones": []
+}

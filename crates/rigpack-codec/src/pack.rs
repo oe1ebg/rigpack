@@ -422,6 +422,7 @@ impl Kit {
         let doc = crate::names::stripped(spec, &doc)?;
         let loc = self.locator(parsed)?;
         let mut engine = Engine::new(spec, doc, &loc);
+        engine.capacity = crate::edit_limits::file_capacities(self, parsed, spec)?;
         for e in edits {
             engine.apply(e)?;
             if !engine.findings.is_empty() {

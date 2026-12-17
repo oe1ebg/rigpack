@@ -1,0 +1,60 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "covers": [
+  "add",
+  "capacity",
+  "table-full"
+ ],
+ "description": "Three adds to a TP1A file with 6 channels: the third would exceed the capacity of 8 and refuses the whole call.",
+ "edits": [
+  {
+   "entry": {
+    "dwell_ms": 400,
+    "freq_khz": 433125,
+    "index": 6,
+    "mode": "NFM",
+    "name": "New",
+    "power": 2
+   },
+   "op": "add",
+   "table": "tp.channels"
+  },
+  {
+   "entry": {
+    "dwell_ms": 400,
+    "freq_khz": 433125,
+    "index": 7,
+    "mode": "NFM",
+    "name": "New",
+    "power": 2
+   },
+   "op": "add",
+   "table": "tp.channels"
+  },
+  {
+   "entry": {
+    "dwell_ms": 400,
+    "freq_khz": 433125,
+    "index": 8,
+    "mode": "NFM",
+    "name": "New",
+    "power": 2
+   },
+   "op": "add",
+   "table": "tp.channels"
+  }
+ ],
+ "name": "pos_add_several",
+ "outcome": {
+  "findings": [
+   {
+    "code": "table-full",
+    "offset": 72,
+    "region": "tp_image.channels",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

@@ -31,8 +31,8 @@ pub use attributes::AttributeDef;
 pub use dependencies::{Comparison, Condition, DependencyDef, EffectDef};
 pub use masks::{MaskDef, MaskFunction};
 pub use tables::{
-    ClassDef, DerivedDef, DerivedKind, FieldPath, Identity, OnDelete, OnMove, RefDef, SortDef,
-    TableDef,
+    Below, Capacity, ClassDef, DerivedDef, DerivedKind, FallbackMember, FieldPath, Identity,
+    MemberList, MinMembers, ModelCapacity, OnDelete, OnMove, RefDef, SortDef, TableDef,
 };
 
 #[cfg(test)]

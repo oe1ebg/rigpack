@@ -747,3 +747,30 @@ fn the_document_schema_and_the_validation_work_over_the_compiled_in_packs() {
         "document"
     );
 }
+
+#[test]
+fn the_list_and_get_functions_give_the_limits_of_toypacket() {
+    ready();
+    let lists = channel_lists("toypacket").unwrap();
+    assert_eq!(lists["lists"][0]["limits"], json!({"minimum": 1}));
+    assert_eq!(lists["lists"][1]["limits"], json!({"capacity": 6}));
+    let get = |name: &str, list: &str| {
+        let img = fixture(&format!("toypacket/files/{name}"));
+        channels_get(&export(&img, true).unwrap(), Some(&img), list).unwrap()
+    };
+    for (name, limits) in [
+        ("image_a_basic.tpimg", json!({"capacity": 8, "minimum": 1})),
+        ("image_b_wide.tpimg", json!({"capacity": 3, "minimum": 1})),
+        ("image_c_narrow.tpimg", json!({"minimum": 1})),
+    ] {
+        assert_eq!(get(name, "tp.channels")["limits"], limits, "{name}");
+    }
+    let got = get("image_d_lists.tpimg", "tp.lists");
+    let members = got["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["key"] == "members")
+        .unwrap();
+    assert_eq!(members["limits"], json!({"capacity": 6, "minimum": 1}));
+}

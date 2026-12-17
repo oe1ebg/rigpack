@@ -1,0 +1,28 @@
+{
+ "base": "files/image_d_full.tpimg",
+ "covers": [
+  "delete",
+  "min-members"
+ ],
+ "description": "Deleting the channel of the only used fixed slot would leave the slots without a member: refused.",
+ "edits": [
+  {
+   "index": 2,
+   "op": "delete",
+   "table": "tp.channels"
+  }
+ ],
+ "name": "pos_delete_min_members",
+ "outcome": {
+  "findings": [
+   {
+    "code": "min-members",
+    "offset": 233,
+    "region": "tp_image.index",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

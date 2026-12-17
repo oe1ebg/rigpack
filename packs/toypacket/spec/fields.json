@@ -1,5 +1,5 @@
 {
- "schema_version": "1.1.0",
+ "schema_version": "1.2.0",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -1102,6 +1102,13 @@
    "doc_key": "members",
    "count": 6,
    "count_from": "tp.list.member_count",
+   "min_members": {
+    "count": 1,
+    "below": "fallback",
+    "fallback": {
+     "target": 1
+    }
+   },
    "doc": "1-based channel positions; 0 is none.",
    "evidence": "E",
    "source": [
@@ -1203,6 +1210,10 @@
    "kind": "decoded",
    "doc_key": "slots",
    "count": 8,
+   "min_members": {
+    "count": 1,
+    "below": "refuse"
+   },
    "doc": "1-based channel positions; 0 is none.",
    "evidence": "E",
    "source": [
@@ -1556,6 +1567,20 @@
    "record": "tp.channel",
    "identity": "position",
    "min_live": 1,
+   "capacity": [
+    {
+     "models": [
+      "TP1A"
+     ],
+     "capacity": 8
+    },
+    {
+     "models": [
+      "TP1B"
+     ],
+     "capacity": 3
+    }
+   ],
    "doc": "Channels, named by position.",
    "evidence": "E",
    "source": [
@@ -1568,6 +1593,7 @@
    "record": "tp.list",
    "identity": "id",
    "id_field": "tp.list.id",
+   "capacity": 6,
    "sort": {
     "key": "name",
     "direction": "asc"

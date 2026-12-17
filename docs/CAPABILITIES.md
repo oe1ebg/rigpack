@@ -52,7 +52,7 @@ hook and a pack implements the mechanism).
 | F39 | Logical order kept in an order list apart from the storage places, which can change at a save; some references hold the place, others the logical position (extends F13) | codec | R4, R21 | 1.0 | to build: edit and re-place entries, every reference keeps its target | planned |
 | F40 | A reference whose target table is chosen by a tag stored beside it (extends F13; schema: ADR 0046) | codec | R21 | 1.0 | to build: one member list over two tables | planned |
 | F41 | Deleting a target also resets declared companion fields of the referrer, such as a kind or a mode (extends F13, F33) | codec | R21 | 1.0 | to build: delete with a companion reset | planned |
-| F42 | A member list with a minimum member count: the edit that would go below it is refused, or a declared fallback member is set (schema: ADR 0046) | codec | R21 | 1.0 | to build: both policies | planned |
+| F42 | A member list with a minimum member count: the edit that would go below it is refused, or a declared fallback member is set (schema: ADR 0046) | codec | R21 | 1.0 | toypacket `edits/` and `api_edits/` cases `*fallback*` and `*min_members*`, `rigpack-codec` `edit_limits_tests.rs` | covered |
 | F43 | Text keys that must be unique in a table, or across several tables; declared per table | codec | R6, R21 | 1.0 | to build: duplicate refused in one table and across two | planned |
 | F44 | A reference that accepts only targets whose fields meet a declared condition (schema: ADR 0046) | codec, bindings | R12, R21 | 1.0 | to build: an ineligible target is refused | planned |
 | F45 | A limit between two fields of one record: one value must not exceed the other | codec | R6, R21 | 1.0 | to build: edit refused, check finding | planned |
@@ -60,7 +60,7 @@ hook and a pack implements the mechanism).
 | F47 | Several allowed value ranges for one field, chosen by another field of the record | codec | R4, R6 | 1.0 | to build: a value valid in one mode only | planned |
 | F48 | Groups that each hold a fixed set of slots; the group count and the slots per group come from the radio's identity answer (extends F5) | codec, proto | R4, R8, R21 | 1.0 | to build: two shapes, edit inside one group | planned |
 | F49 | A table that is sorted only while a setting is on, with a key that ignores case (extends F13) | codec | R21 | 1.0 | to build: add with the setting on and off | planned |
-| F50 | A declared capacity for lists by position or id, one number or a number per model, and for member lists; an add at the limit is refused; capacity and minimum are in the list results (schema: ADR 0046) | codec, bindings | R12, R21 | 1.0 | to build: add at the limit, limits in the results | planned |
+| F50 | A declared capacity for lists by position or id, one number or a number per model, and for member lists; an add at the limit is refused; capacity and minimum are in the list results (schema: ADR 0046) | codec, bindings | R12, R21 | 1.0 | toypacket `edits/` and `api_edits/` cases `*add_full*` and `*members_over*`, the limits test of each shell | covered |
 
 ## Radio protocols
 

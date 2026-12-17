@@ -24,6 +24,10 @@ FieldEffect = TypedDict(
 )
 # `editable` is false for a read-only field and, for a setting, while its condition does not hold; `blocked_by` is the
 # document key of the condition field then; `condition` and `effects` are the declared rule (None and [] without one).
+# The `limits` of a list, of the `channels_get` result and of a member column or setting: the most (`capacity`) and the
+# fewest (`minimum`) entries or members. A limit that is not known is absent, and so is `limits` without any; the key
+# `limits` is optional on those four shapes.
+ListLimits = TypedDict("ListLimits", {"capacity": int, "minimum": int}, total=False)
 FieldInfo = TypedDict(
     "FieldInfo",
     {

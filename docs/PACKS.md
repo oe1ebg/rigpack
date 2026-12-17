@@ -1333,12 +1333,36 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   A pack's integration tier calls `rigpack_conformance::edits::run(&KIT, &root)`; toyclone has a slot table
   (`conformance/toyclone/edits/`), toypacket positions, ids, sorting, every policy and every derived kind
   (`conformance/toypacket/edits/`).
-- **Not supported yet: the list rules of schema 1.2.0 (ADR 0046).** The schema allows four properties that the kit does
-  not build yet: `capacity` of a table (one integer, or a list per model), `min_members` of a field, and `tag` and
-  `eligible` of a reference. `Spec::new` refuses each of them, so no pack loads with a rule that has no effect. In a
-  `fields.json` below schema 1.2.0 the refusal names the version that the property needs. At 1.2.0 or later it says
-  that this kit does not support the property yet, until the kit builds the rule. Both refusals name the key of the
-  table, field or reference and the property. The `tag` of a `union` field is another property and works.
+- **Capacity of a list (schema 1.2.0, ADR 0046).** A `position` or `id` table may declare `capacity` in one of two
+  forms: one integer for every file, or a list with a number per model (`[{"models": ["TP1A"], "capacity": 8},
+  {"models": ["TP1B"], "capacity": 3}]`). The file's model is the model code that detection reports. A model that no
+  entry names, a file without a model code and a code that `version.json` does not list have no limit from the list
+  form. A slot table (its slots) and a list that a region or a counted record field stores with a `count` have their
+  capacity already. The loader refuses `capacity` on them, a model that `version.json` does not list and a model that
+  is named twice. An add at the capacity is refused with `table-full`. A file that already holds more entries parses
+  and builds as before and accepts every edit but an add.
+- **Member lists and their minimum (ADR 0046).** A member list is a counted field whose elements a reference names:
+  plain values, or member records of which one field is the reference. An edit that gives it more elements than its
+  `count` is refused with `table-full`. `min_members` on the field is `{"count": 2, "below": "refuse"}` or `{"count":
+  1, "below": "fallback", "fallback": {"target": 1}}`. A member is an element that does not hold a `none` value of
+  its reference; a `keep` value is a member. With `refuse`, an edit that leaves fewer members than the minimum, and
+  fewer than before, is refused with `min-members`, also for a new entry and for the delete of a target. With
+  `fallback`, an edit that takes a list from one member to none, or creates an entry whose list has none, sets the
+  fallback member: at the end of a counted list, else at the first element that is not a member, with the dictionary
+  defaults for the other fields of a member record. The target is renumbered like any reference after each edit of a
+  call. The edit is refused with `min-members` when the target names no live entry, is the deleted entry, or a
+  counted list has no free element. A list that is already empty in the file stays as it is in any other edit. The
+  loader refuses `min_members` on a field that no reference names and on a bitmap, a `count` above the field's
+  `count`, a fallback target that does not fit the field or is a `none` or `keep` value, member records with more than
+  one reference field, and a member record field without a default.
+- **Limits in the results.** `channel_lists` gives `limits` (`capacity`, `minimum`) with what holds for every file of
+  the pack, `channels_get` what holds for the opened file, and a member column or setting the field's `count` and
+  `min_members`. An unknown limit is absent. Parse, import, build and check do not use these rules.
+- **Not supported yet: `tag` and `eligible` of a reference (ADR 0046).** `Spec::new` refuses each of them, and a
+  `tag` in a `fallback`, so no pack loads with a rule that has no effect. In a `fields.json` below schema 1.2.0 the
+  refusal names the version that the property needs. At 1.2.0 or later it says that this kit does not support the
+  property yet, until the kit builds the rule. Both refusals name the key and the property. The `tag` of a `union`
+  field is another property and works.
 
 ## 13. Container fields: checksums, load length, value policy (schema 0.1.6, checksums and scales 0.1.9)
 
