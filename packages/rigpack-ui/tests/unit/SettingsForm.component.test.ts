@@ -57,6 +57,23 @@ describe('SettingsForm', () => {
   });
 });
 
+describe('SettingsForm: a declared group "Other"', () => {
+  it('shows one group "Other" with the declared and the ungrouped setting', () => {
+    const made = { type: 'bcd_be', choices: null, range: null, unit: null, read_only: false, value: 1 };
+    const settings = [
+      { ...made, key: 'made_declared', group: 'Other' },
+      { ...made, key: 'made_plain' },
+    ];
+    const { session } = openSession({ settingsGet: () => ({ pack: 'madeup', setting: null, settings }) });
+    const { container } = render(SettingsForm, { props: { st: session.state, session } });
+    const legends = Array.from(container.querySelectorAll('legend')).filter((l) => l.textContent?.trim() === 'Other');
+    expect(legends).toHaveLength(1);
+    const fieldset = legends[0]!.closest('fieldset')!;
+    expect(fieldset.querySelector('#s-made_declared')).not.toBeNull();
+    expect(fieldset.querySelector('#s-made_plain')).not.toBeNull();
+  });
+});
+
 describe('SettingsForm: redacted value', () => {
   const secret = { key: 'lock_code', type: 'bcd_be', choices: null, range: null, unit: null, read_only: false, value: { redacted: true } };
 

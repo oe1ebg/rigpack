@@ -100,15 +100,15 @@ export interface Grouped<T> {
 }
 
 /**
- * The fields under their declared groups, in the order of first appearance; fields without a group are one group of their own
- * at the end. Within a group the declared order applies, and the dictionary order applies to equal or missing orders.
+ * The fields under their declared groups, in the order of first appearance. Fields without a group form the group
+ * `OTHER_GROUP`, together with any field that declares that text, and it is the last group. Within a group the declared
+ * order applies, and the dictionary order applies to equal or missing orders.
  */
 export function groupFields<T extends { key: string } & Presentation>(fields: readonly T[]): Grouped<T>[] {
   const groups = new Map<string, T[]>();
-  const other: T[] = [];
   for (const f of fields) {
-    if (f.group === undefined || f.group === '') other.push(f);
-    else groups.set(f.group, [...(groups.get(f.group) ?? []), f]);
+    const group = f.group || OTHER_GROUP;
+    groups.set(group, [...(groups.get(group) ?? []), f]);
   }
   const sorted = (items: T[]): T[] =>
     items
@@ -123,6 +123,6 @@ export function groupFields<T extends { key: string } & Presentation>(fields: re
       })
       .map((e) => e.item);
   const out: Grouped<T>[] = [...groups].map(([group, items]) => ({ group, items: sorted(items) }));
-  if (other.length > 0) out.push({ group: OTHER_GROUP, items: sorted(other) });
-  return out;
+  // a stable sort: only the group of the ungrouped fields moves, to the end
+  return out.sort((a, b) => Number(a.group === OTHER_GROUP) - Number(b.group === OTHER_GROUP));
 }
