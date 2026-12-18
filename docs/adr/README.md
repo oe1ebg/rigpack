@@ -52,3 +52,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0045](0045-ui-component-base.md) | SVAR as the component base of the UI | accepted (owner, 2026-12-16) | 2026-12-16 |
 | [0046](0046-list-limits-and-reference-targets.md) | List limits, tagged references and eligible targets | accepted | 2026-12-16 |
 | [0047](0047-pack-options.md) | Pack options for export and import | proposed | 2026-12-18 |
+| [0049](0049-neutral-channel-profile.md) | A neutral channel profile, mapped by each pack as data | proposed | 2026-12-18 |
