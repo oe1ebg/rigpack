@@ -40,9 +40,11 @@ def disk_bytes(path):
     for current, dirs, files in os.walk(path):
         for name in files:
             try:
-                total += os.lstat(os.path.join(current, name)).st_blocks * 512
+                info = os.lstat(os.path.join(current, name))
             except OSError:
-                pass
+                continue
+            blocks = getattr(info, "st_blocks", None)
+            total += info.st_size if blocks is None else blocks * 512
     return total
 
 

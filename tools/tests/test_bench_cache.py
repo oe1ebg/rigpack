@@ -92,8 +92,32 @@ def test_target_is_removed_before_each_run(tmp_path):
     assert seen == [False] * 4
 
 
+class _Stat:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+def test_disk_bytes_without_st_blocks_uses_size(tmp_path, monkeypatch):
+    (tmp_path / "f").write_bytes(b"x" * 123)
+    monkeypatch.setattr(bc.os, "lstat", lambda p: _Stat(st_size=123))
+    assert bc.disk_bytes(tmp_path) == 123
+
+
+def test_disk_bytes_with_st_blocks_and_oserror(tmp_path, monkeypatch):
+    (tmp_path / "a").write_bytes(b"x")
+    (tmp_path / "b").write_bytes(b"x")
+
+    def fake(p):
+        if p.endswith("b"):
+            raise OSError("gone")
+        return _Stat(st_size=1, st_blocks=3)
+
+    monkeypatch.setattr(bc.os, "lstat", fake)
+    assert bc.disk_bytes(tmp_path) == 3 * 512
+
+
 def test_disk_bytes_and_real_runner(tmp_path):
     (tmp_path / "f").write_bytes(b"x" * 5000)
-    assert bc.disk_bytes(tmp_path) >= 5000 or sys.platform == "win32"
+    assert bc.disk_bytes(tmp_path) >= 5000
     rc, out, seconds = bc.real_runner([sys.executable, "-c", "print('hi')"], str(tmp_path), None)
     assert rc == 0 and "hi" in out and seconds >= 0
