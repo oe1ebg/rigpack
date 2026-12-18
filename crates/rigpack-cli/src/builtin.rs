@@ -74,6 +74,12 @@ static EXPORT: CommandSpec = CommandSpec {
             FILE,
             "Write the secret values of a lossless export here",
         ),
+        ArgSpec::option(
+            "option",
+            ValueType::Text,
+            "An option of the pack, NAME=VALUE",
+        )
+        .repeatable(),
     ],
     rest: false,
 };
@@ -106,6 +112,12 @@ static IMPORT: CommandSpec = CommandSpec {
             FILE,
             "An original file whose secrets are used",
         ),
+        ArgSpec::option(
+            "option",
+            ValueType::Text,
+            "An option of the pack, NAME=VALUE",
+        )
+        .repeatable(),
         ArgSpec::flag("force", "Write even when the check finds an error"),
     ],
     rest: false,

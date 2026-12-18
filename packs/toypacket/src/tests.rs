@@ -1430,3 +1430,8 @@ fn the_restore_declaration_is_that_of_the_model_tp1a_only() {
         assert!(of(&id(model, "1.01")).is_none(), "{model}");
     }
 }
+
+#[test]
+fn the_pack_declares_no_options() {
+    assert!(TOYPACKET.options().is_empty());
+}

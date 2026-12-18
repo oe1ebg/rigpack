@@ -6,6 +6,7 @@ use serde_json::Value;
 use rigpack_spec::{Error, Result};
 
 use crate::detect::Detected;
+use crate::options::PackOptions;
 use crate::secrets::{Secrets, SecretsSource};
 
 /// A radio document as JSON.
@@ -38,6 +39,9 @@ pub struct ImportOptions {
     pub template: Option<Vec<u8>>,
     /// Where the secret values of a redacted document come from (SPEC R20).
     pub secrets: SecretsSource,
+    /// Options of the pack that owns the document (ADR 0047). The kit checks them and fills in the defaults before
+    /// the format reads them.
+    pub options: PackOptions,
 }
 
 /// What a format module decoded: the plain document (secrets already redacted), the keys only a lossless export

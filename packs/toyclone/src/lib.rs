@@ -21,7 +21,7 @@
 use std::sync::OnceLock;
 
 use rigpack_codec::format::walker::Codec;
-use rigpack_codec::{embed_spec, CheckRule, FieldType, FieldTypes, Format, Pack, Spec};
+use rigpack_codec::{embed_spec, CheckRule, FieldType, FieldTypes, Format, Pack, PackOption, Spec};
 
 pub mod diag;
 mod digits;
@@ -32,6 +32,7 @@ pub mod gate;
 pub mod image;
 pub mod notes_file;
 pub mod proto;
+mod region;
 mod rules;
 
 pub use digits::TcDigits;
@@ -115,6 +116,10 @@ impl Pack for ToyClone {
 
     fn formats(&self) -> &'static [&'static dyn Format] {
         &FORMATS
+    }
+
+    fn options(&self) -> &'static [PackOption] {
+        &region::OPTIONS
     }
 
     fn field_types(&self) -> &'static [&'static dyn FieldType] {

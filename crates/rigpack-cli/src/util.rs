@@ -1,5 +1,6 @@
 //! Small helpers of the subcommands: output, files, parameters, pack ids.
 
+use rigpack_codec::PackOptions;
 use std::io::Write;
 use std::path::Path;
 
@@ -54,6 +55,22 @@ pub(crate) fn known_pack(call: &mut Call, id: &str) -> bool {
     );
     line(call.err, &msg);
     false
+}
+
+/// The pack options of the call, each `--option NAME=VALUE` (ADR 0047). The kit checks names and values.
+pub(crate) fn pack_options(call: &mut Call) -> Result<PackOptions, u8> {
+    let mut out = PackOptions::new();
+    for kv in call.values.many("option") {
+        let Some((name, value)) = kv.split_once('=') else {
+            line(call.err, &format!("--option {kv}: expected NAME=VALUE"));
+            return Err(NOT_IMPLEMENTED);
+        };
+        if out.insert(name.to_owned(), value.to_owned()).is_some() {
+            line(call.err, &format!("--option {name}: given twice"));
+            return Err(NOT_IMPLEMENTED);
+        }
+    }
+    Ok(out)
 }
 
 /// The `--param KEY=VALUE` values: a value that is valid JSON is that value, anything else is a string.

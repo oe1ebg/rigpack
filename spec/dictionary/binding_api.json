@@ -545,6 +545,12 @@
           "optional": true,
           "default": false,
           "doc": "Keep every byte."
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "optional": true,
+          "doc": "Options of the pack that owns the file or document: option name to string value."
         }
       ],
       "result": {
@@ -582,6 +588,12 @@
           "optional": true,
           "default": false,
           "doc": "Build despite errors."
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "optional": true,
+          "doc": "Options of the pack that owns the file or document: option name to string value."
         }
       ],
       "result": {

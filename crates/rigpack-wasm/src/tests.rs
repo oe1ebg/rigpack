@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use rigpack_codec::Kit;
+use rigpack_codec::{Kit, PackOptions};
 use rigpack_pack_toyclone::{container_sum, toyclone_spec, TOYCLONE};
 use rigpack_pack_toypacket::TOYPACKET;
 use serde_json::{json, Value};
@@ -113,15 +113,21 @@ fn the_errors_of_the_core_are_mapped_to_kinds() {
     assert_eq!(detect(&[]).unwrap_err().kind, "unknown_format");
     let mut a = blank();
     a[98..102].copy_from_slice(&[0xFF; 4]);
-    let e = export(&a, false).unwrap_err();
+    let e = export(&a, false, &Default::default()).unwrap_err();
     assert_eq!(
         (e.kind, e.offset, e.region.as_deref()),
         ("parse", Some(98), Some("tc_image.channels"))
     );
     assert_eq!(
-        build(&json!({"radio": "x"}), None, None, false)
-            .unwrap_err()
-            .kind,
+        build(
+            &json!({"radio": "x"}),
+            None,
+            None,
+            false,
+            &Default::default()
+        )
+        .unwrap_err()
+        .kind,
         "document"
     );
     assert_eq!(
@@ -157,8 +163,8 @@ fn export_then_build_over_the_file_is_byte_identical() {
     let a = blank();
     let tpl = Source::Bytes(a.clone());
     for lossless in [true, false] {
-        let doc = export(&a, lossless).unwrap();
-        let built = build(&doc, Some(&tpl), None, false).unwrap();
+        let doc = export(&a, lossless, &Default::default()).unwrap();
+        let built = build(&doc, Some(&tpl), None, false, &Default::default()).unwrap();
         assert_eq!(built.data, a, "lossless {lossless}");
         assert_eq!(built.facts["errors"], 0);
     }
@@ -167,12 +173,17 @@ fn export_then_build_over_the_file_is_byte_identical() {
 #[test]
 fn a_document_that_hides_a_secret_needs_a_template_file() {
     ready();
-    let doc = export(&blank(), true).unwrap();
+    let doc = export(&blank(), true, &Default::default()).unwrap();
     // without a file the redacted secret cannot be built, as a bare document or as a template
-    assert_eq!(build(&doc, None, None, true).unwrap_err().kind, "document");
+    assert_eq!(
+        build(&doc, None, None, true, &Default::default())
+            .unwrap_err()
+            .kind,
+        "document"
+    );
     let as_template = Source::Document(doc.clone());
     assert_eq!(
-        build(&doc, Some(&as_template), None, true)
+        build(&doc, Some(&as_template), None, true, &Default::default())
             .unwrap_err()
             .kind,
         "document"
@@ -186,12 +197,12 @@ fn a_built_file_with_errors_is_refused_unless_forced() {
     let mut c = container();
     c[1911] = 1;
     fix_sum(&mut c);
-    let doc = export(&c, true).unwrap();
+    let doc = export(&c, true, &Default::default()).unwrap();
     let tpl = Source::Bytes(c.clone());
-    let e = build(&doc, Some(&tpl), None, false).unwrap_err();
+    let e = build(&doc, Some(&tpl), None, false, &Default::default()).unwrap_err();
     assert_eq!(e.kind, "refused");
     assert!(e.message.contains("not returned"), "{}", e.message);
-    let forced = build(&doc, Some(&tpl), None, true).unwrap();
+    let forced = build(&doc, Some(&tpl), None, true, &Default::default()).unwrap();
     assert!(forced.facts["errors"].as_u64().unwrap() > 0);
     assert_eq!(forced.data, c);
 }
@@ -267,7 +278,9 @@ fn convert_builds_over_a_template_or_the_defaults_of_a_model() {
     assert_eq!(t.data.len(), c.len());
     // a template given as a document goes through the importer: the redacted secret has no file to come from
     let as_doc = ConvertOptions {
-        template: Some(Source::Document(export(&c, true).unwrap())),
+        template: Some(Source::Document(
+            export(&c, true, &Default::default()).unwrap(),
+        )),
         ..ConvertOptions::default()
     };
     let e = convert(
@@ -279,7 +292,7 @@ fn convert_builds_over_a_template_or_the_defaults_of_a_model() {
     .unwrap_err();
     assert_eq!(e.kind, "document");
     // a document as the source goes through the importer as well
-    let doc = Source::Document(export(&img, true).unwrap());
+    let doc = Source::Document(export(&img, true, &Default::default()).unwrap());
     let e = convert(&doc, "toyclone", "tc_image", &by_model).unwrap_err();
     assert_eq!(e.kind, "document");
 }
@@ -340,7 +353,7 @@ fn diff_and_dump_describe_files_and_regions() {
 #[test]
 fn yaml_goes_both_ways() {
     ready();
-    let doc = export(&blank(), true).unwrap();
+    let doc = export(&blank(), true, &Default::default()).unwrap();
     let text = to_yaml(&doc);
     assert_eq!(from_yaml(&text).unwrap(), doc);
 }
@@ -356,7 +369,7 @@ fn fixture(file: &str) -> Vec<u8> {
 fn clone_doc() -> (Vec<u8>, Value) {
     ready();
     let bytes = fixture("toyclone/files/image_a_basic.tcimg");
-    let doc = export(&bytes, true).unwrap();
+    let doc = export(&bytes, true, &Default::default()).unwrap();
     (bytes, doc)
 }
 
@@ -387,7 +400,7 @@ fn a_document_with_redacted_secrets_needs_its_file_and_must_be_lossless() {
         "document"
     );
     assert!(channels_get(&doc, Some(&bytes), "tc.channels").is_ok());
-    let plain = export(&bytes, false).unwrap();
+    let plain = export(&bytes, false, &Default::default()).unwrap();
     let e = channels_get(&plain, Some(&bytes), "tc.channels").unwrap_err();
     assert_eq!(e.kind, "document");
     assert!(e.message.contains("lossless"), "{}", e.message);
@@ -441,7 +454,7 @@ fn channels_set_changes_creates_and_refuses() {
     assert_eq!(r.facts["changed"], json!(["name"]));
     assert_eq!(r.facts["document"]["channels"][0]["name"], "Zed");
     assert_eq!(
-        export(&parsed_bytes(&r), true).unwrap()["channels"][0]["name"],
+        export(&parsed_bytes(&r), true, &Default::default()).unwrap()["channels"][0]["name"],
         "Zed"
     );
     assert_eq!(doc, before, "the input is not changed");
@@ -455,7 +468,7 @@ fn channels_set_changes_creates_and_refuses() {
     )
     .unwrap();
     assert_eq!(c.facts["created"], true);
-    let after = export(&parsed_bytes(&c), true).unwrap();
+    let after = export(&parsed_bytes(&c), true, &Default::default()).unwrap();
     assert_eq!(after["channels"][6]["name"], "New");
     assert!(after["slots"]["used"]
         .as_array()
@@ -534,7 +547,7 @@ fn channels_delete_removes_and_refuses_by_the_rules() {
     let r = channels_delete(&doc, Some(&bytes), "tc.channels", &[1, 3]).unwrap();
     assert_eq!(r.facts["applied"], true);
     assert_eq!(r.facts["removed"], 2);
-    let after = export(&parsed_bytes(&r), true).unwrap();
+    let after = export(&parsed_bytes(&r), true, &Default::default()).unwrap();
     assert!(!after["slots"]["used"]
         .as_array()
         .unwrap()
@@ -547,7 +560,7 @@ fn channels_delete_removes_and_refuses_by_the_rules() {
     );
     // a delete that a refuse-policy reference stops
     let img = fixture("toypacket/files/image_d_lists.tpimg");
-    let tdoc = export(&img, true).unwrap();
+    let tdoc = export(&img, true, &Default::default()).unwrap();
     let refused = channels_delete(&tdoc, Some(&img), "tp.channels", &[3]).unwrap();
     assert_eq!(refused.facts["applied"], false);
     assert!(refused.facts["document"].is_null());
@@ -563,7 +576,7 @@ fn settings_set_changes_one_setting_and_refuses_a_dangling_reference() {
     assert_eq!(r.facts["old"], 3);
     assert_eq!(r.facts["new"], 5);
     assert_eq!(
-        export(&parsed_bytes(&r), true).unwrap()["settings"]["squelch"],
+        export(&parsed_bytes(&r), true, &Default::default()).unwrap()["settings"]["squelch"],
         5
     );
     let refused = settings_set(&doc, Some(&bytes), "scan_list", &json!([0, 1, 99])).unwrap();
@@ -687,16 +700,20 @@ fn a_masked_document_builds_with_a_fresh_seed_each_time_and_an_edit_re_masks() {
         "header": {"magic": "TPMK", "model": "TP1A"},
         "settings": {"callsign": "OE1ABC", "passcode": "sesame", "gain": 7},
     });
-    let a = build(&doc, None, None, false).unwrap().data;
-    let b = build(&doc, None, None, false).unwrap().data;
+    let a = build(&doc, None, None, false, &Default::default())
+        .unwrap()
+        .data;
+    let b = build(&doc, None, None, false, &Default::default())
+        .unwrap()
+        .data;
     assert_eq!(a.len(), 29);
     assert_ne!(a[16..20], b[16..20]);
     // an applied edit stores a fresh seed and keeps the values
-    let current = export(&a, true).unwrap();
+    let current = export(&a, true, &Default::default()).unwrap();
     let edited = settings_set(&current, Some(&a), "gain", &json!(3)).unwrap();
     let bytes = edited.data.expect("applied");
     assert_ne!(bytes[16..20], a[16..20]);
-    let facts = export(&bytes, false).unwrap();
+    let facts = export(&bytes, false, &Default::default()).unwrap();
     assert_eq!(facts["settings"]["callsign"], "OE1ABC");
     assert_eq!(facts["settings"]["gain"], 3);
 }
@@ -705,7 +722,7 @@ fn a_masked_document_builds_with_a_fresh_seed_each_time_and_an_edit_re_masks() {
 #[test]
 fn the_document_schema_and_the_validation_work_over_the_compiled_in_packs() {
     ready();
-    let doc = export(&blank(), false).unwrap();
+    let doc = export(&blank(), false, &Default::default()).unwrap();
     let schema = document_schema("tc_image", false, Some("toyclone"), None).unwrap();
     assert_eq!(
         schema["$schema"],
@@ -756,7 +773,12 @@ fn the_list_and_get_functions_give_the_limits_of_toypacket() {
     assert_eq!(lists["lists"][1]["limits"], json!({"capacity": 6}));
     let get = |name: &str, list: &str| {
         let img = fixture(&format!("toypacket/files/{name}"));
-        channels_get(&export(&img, true).unwrap(), Some(&img), list).unwrap()
+        channels_get(
+            &export(&img, true, &Default::default()).unwrap(),
+            Some(&img),
+            list,
+        )
+        .unwrap()
     };
     for (name, limits) in [
         ("image_a_basic.tpimg", json!({"capacity": 8, "minimum": 1})),
@@ -780,7 +802,7 @@ fn an_ineligible_target_is_refused_and_the_get_functions_give_the_references() {
     ready();
     let file = |name: &str| {
         let bytes = fixture(name);
-        let doc = export(&bytes, true).unwrap();
+        let doc = export(&bytes, true, &Default::default()).unwrap();
         (bytes, doc)
     };
     let (bytes, doc) = file("toypacket/files/image_d_lists.tpimg");
@@ -829,4 +851,24 @@ fn an_ineligible_target_is_refused_and_the_get_functions_give_the_references() {
         got["settings"][0]["references"],
         json!([{"list": "tc.channels", "base": 0, "none": []}])
     );
+}
+
+#[test]
+fn export_and_build_pass_the_pack_options() {
+    ready();
+    let a = blank();
+    let b = PackOptions::from([("region".to_owned(), "b".to_owned())]);
+    let plain = export(&a, true, &PackOptions::new()).unwrap();
+    assert!(plain["channels"][0].get("tx_hz").is_none());
+    let doc = export(&a, true, &b).unwrap();
+    assert!(doc["channels"][0].get("tx_hz").is_some());
+    let tpl = Source::Bytes(a.clone());
+    let built = build(&doc, Some(&tpl), None, false, &b).unwrap();
+    assert_eq!(built.data, a);
+    let e = build(&doc, Some(&tpl), None, false, &PackOptions::new()).unwrap_err();
+    assert!(e.message.contains("tx_hz"), "{}", e.message);
+    let c = PackOptions::from([("region".to_owned(), "c".to_owned())]);
+    let e = export(&a, true, &c).unwrap_err();
+    assert_eq!(e.kind, "request");
+    assert!(e.message.contains("region"), "{}", e.message);
 }

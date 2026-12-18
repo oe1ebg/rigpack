@@ -157,6 +157,16 @@ function optionalText(value: unknown, what: string): string | undefined {
   return value === undefined ? undefined : textArg(value, what);
 }
 
+/** The pack options of export and build (ADR 0047): option name to string value. */
+function packOptions(value: unknown): Record<string, string> | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw new RigpackError('request', 'options must be an object');
+  for (const [name, v] of Object.entries(value)) {
+    if (typeof v !== 'string') throw new RigpackError('request', `options: the value of ${JSON.stringify(name)} must be a string`);
+  }
+  return value as Record<string, string>;
+}
+
 /** The options object of `fn`: a plain object whose properties are among the optional arguments of the contract. */
 function options<T extends object>(fn: string, given: T | undefined): T {
   if (given === undefined) return {} as T;
@@ -196,7 +206,11 @@ export function info(bytes: Uint8Array): Info {
 export function exportDocument(bytes: Uint8Array, opts?: ExportDocumentOptions): RigpackDocument {
   return guard(() => {
     const o = options('exportDocument', opts);
-    return wasm.exportDocument(bytesArg(bytes, 'bytes'), flag(o.lossless, 'lossless')) as RigpackDocument;
+    return wasm.exportDocument(
+      bytesArg(bytes, 'bytes'),
+      flag(o.lossless, 'lossless'),
+      packOptions(o.options),
+    ) as RigpackDocument;
   });
 }
 
@@ -213,6 +227,7 @@ export function build(document: RigpackDocument, opts?: BuildOptions): BuiltFile
       template,
       optionalText(o.to, 'to'),
       flag(o.force, 'force'),
+      packOptions(o.options),
     ) as BuiltFile<BuildResult>;
   });
 }
