@@ -155,3 +155,58 @@ Open points, with the owner's decisions of 2026-12-18:
 | Target names in the grid cells | built | from the existing `name_key` data, a change of the UI only |
 | Collections in a bulk set | later work | not built here |
 | A change of the target list of a tagged setting | open | `settingsSet` takes one setting, so a tagged single reference and a setting collection with one tag offer the list of the stored tag only, and nothing for a tag that no reference names |
+
+## 7. The simplified shell (ADR 0043)
+
+`mount({ target, api, platform, shell: 'simplified', tasks, host, taskIntro, labels })` starts the task-oriented shell. It runs
+over the same session and the same shared UI state as the advanced shell. It edits offline. It has no write, restore, live get
+or live set control, it asks the Platform for no transport, and a read stays in the App and the advanced shell. It shows the
+read status of the shared state.
+
+### Landing page
+
+The landing page has: the open action, the recent files of the host, the tasks of the product, the kit entries "Check a file",
+"Edit channels" and "Edit settings" (they open the kit's editors), the state of the open file (name, pack, edited mark, counts
+of errors and warnings, a control that shows the findings) and the radio status. Without a document the tasks are disabled and
+say why.
+
+### Task definitions
+
+A product hands `tasks: readonly TaskDefinition[]` to `mount`. A `TaskDefinition` has an `id`, a `title`, an optional `intro`
+and `steps`, each a `TaskStep`:
+
+| Type | `kind` | Properties besides `title` |
+|---|---|---|
+| `ChooseListStep` | `choose-list` | `lists`: the lists to offer (all by default) |
+| `EditEntriesStep` | `edit-entries` | `list`: the list to edit (the chosen one by default) |
+| `EditSettingsStep` | `edit-settings` | `keys` or `group` (all settings by default) |
+| `CheckFindingsStep` | `check-findings` | none |
+
+The kit adds the review step: the changes since the task started (from `diff`, a secret value shows as its placeholder) and
+every finding. No property hides a finding. A definition with an unknown step kind, list, setting key or group is shown as not
+available, with the name. The steps use the kit's editors, so every change goes through the session's edit functions. The
+`taskIntro` snippet of `mount` is shown above the first step and receives the definition. `ShellLabels` (`labels`) holds the
+product's terms: `simplifiedView`, `advancedView`, `checkFile`, `editChannels`, `editSettings`. The kit does not use a label
+that contains the word for a novice mode. A running task is an `ActiveTask` in the shared UI state. `DocumentFacts` is what
+`taskProblem` checks a definition against, and `HistoryReach` says how far the history leads.
+
+### Recovery
+
+- Back keeps the edits and the chosen list. A step with a refused input keeps Next disabled until the input is good.
+- Cancel without an edit leaves the task. Else it asks: keep the edits, or undo them through the session's undo to the document
+  at the start of the task. When the history does not lead there, the frame says how far it goes and keeps the edits.
+- Before a file is opened or closed while the document has unsaved edits, the shell asks. A new or closed file ends the task.
+
+### Host interface for recent files and preferences
+
+`host?: HostStorage` is separate from the Platform, and every member is optional: `listRecent`, `openRecent`, `recordRecent`
+(once after each successful open and save), `clearRecent`, `getPreference` and `setPreference`. A `RecentEntry` is a `name`
+and an opaque `ref`: the kit stores no path. The only `PreferenceKey` is `shell`, with a `PreferenceValue` that names a
+`ShellChoice`. `RecentList` is the kit's state of the list.
+
+### Shell switch
+
+The advanced and the simplified shell each have a control that switches in place ("Simplified view", "Advanced view"). The
+focus goes to the main heading. The document, the edited mark, the history, the selection and the task with its step stay. The
+choice is stored as the `shell` preference. A `mount` without `shell` starts the stored shell, else the App. An explicit
+`shell` ignores the preference. The switch is disabled while the advanced shell reads or writes.

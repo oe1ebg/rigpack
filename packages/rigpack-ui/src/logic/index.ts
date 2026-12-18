@@ -9,6 +9,7 @@ export * from './errors.js';
 export * from './fileNames.js';
 export * from './findings.js';
 export * from './format.js';
+export * from './host.js';
 export * from './platform.js';
 export * from './radio.js';
 export * from './session.js';
