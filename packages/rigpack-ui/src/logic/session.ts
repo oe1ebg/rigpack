@@ -676,8 +676,9 @@ export class Session implements Readable<SessionState> {
       const holderB = Object.fromEntries(now);
       for (const s of formOf(sa.value)) compare(`setting ${s.key}`, labelOf(s.key, s), s, s.value, now.get(s.key), holderA, holderB);
     }
-    // what neither a list nor the settings show, for example a part of the document that only the core edits
-    const shown = [...lists.map((l) => l.path), 'settings'];
+    // what neither a list nor the settings show, for example a part of the document that only the core edits; `source` describes
+    // the file the document was read from (its checksum follows every edit) and holds no value of the radio
+    const shown = [...lists.map((l) => l.path), 'settings', 'source'];
     for (const [path, a, b] of documentChanges(before, after, shown)) plain(path, path, a, b);
     return { references, renumbered, changes };
   }

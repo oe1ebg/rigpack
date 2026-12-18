@@ -225,6 +225,20 @@ describe('the delete confirmation names every effect of the trial delete', () =>
     }
   });
 
+  it('does not count the checksum of the source file as a value', async () => {
+    const before = DOC as unknown as Rec;
+    const was = before['source'];
+    before['source'] = { file: { sha256: 'aa' } };
+    try {
+      const text = await ask({ ...DOC, source: { file: { sha256: 'bb' } } } as never);
+      expect(text).toContain('No other value changes.');
+      expect(text).not.toContain('sha256');
+    } finally {
+      before['source'] = was;
+      if (was === undefined) delete before['source'];
+    }
+  });
+
   it('says that no other value changes when the trial delete reports no effect', async () => {
     expect(await ask({ ...DOC } as never)).toContain('No other value changes.');
   });
