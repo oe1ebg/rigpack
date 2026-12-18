@@ -108,6 +108,15 @@ fn mode_prop() -> Value {
     })
 }
 
+/// The optional `options` argument of `file_export` and `file_import` (ADR 0047).
+fn options_prop() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+        "description": "Options of the pack that owns the file or document: option name to string value.",
+    })
+}
+
 pub(crate) fn bo(desc: &str) -> Value {
     json!({"type": "boolean", "description": desc})
 }
@@ -202,6 +211,7 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
                     ("lossless", bo("Lossless export: keep everything the document can express.")),
                     ("secrets", st("Path of a NEW file for the secret values of a lossless export (without it they stay redacted).")),
                     ("force", bo(FORCE)),
+                    ("options", options_prop()),
                 ],
                 &["path"],
             ),
@@ -224,6 +234,7 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
                     ("secrets_from", st("Path of an original file whose secrets are used.")),
                     ("force", bo(FORCE)),
                     ("ignore_check_errors", bo(IGNORE)),
+                    ("options", options_prop()),
                 ],
                 &["document", "output"],
             ),
@@ -1366,6 +1377,7 @@ pub(crate) fn export_argv(a: &Args, output: Option<&str>) -> Result<Vec<String>,
     if let Some(o) = output {
         args.push(format!("--out={o}"));
     }
+    args.extend(option_argv(a)?);
     args.extend(["--".into(), req_s(a, "path")?.to_owned()]);
     Ok(args)
 }
@@ -1389,6 +1401,21 @@ fn written(output: &str) -> Result<Value, String> {
         .map_err(|e| format!("{output}: {e}"))?
         .len();
     Ok(json!({"output": output, "bytes": bytes}))
+}
+
+/// The `--option NAME=VALUE` words of the `options` argument. A name is one that the command line reads back as it
+/// is (no `=`).
+fn option_argv(a: &Args) -> Result<Vec<String>, String> {
+    let Some(map) = a.get("options").and_then(Value::as_object) else {
+        return Ok(Vec::new());
+    };
+    map.iter()
+        .map(|(name, value)| match value.as_str() {
+            Some(_) if name.contains('=') => Err(format!("unknown option `{name}`")),
+            Some(v) => Ok(format!("--option={name}={v}")),
+            None => Err(format!("option `{name}` must be a string")),
+        })
+        .collect()
 }
 
 /// The options both `import` and `convert` take, from the tool arguments.
@@ -1415,6 +1442,7 @@ pub(crate) fn import_argv(a: &Args, output: &str) -> Result<Vec<String>, String>
         a,
         &["to", "pack", "template", "model", "secrets", "secrets_from"],
     ));
+    v.extend(option_argv(a)?);
     v.extend(["--".into(), req_s(a, "document")?.to_owned()]);
     Ok(v)
 }

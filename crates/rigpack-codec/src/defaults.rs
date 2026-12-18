@@ -19,6 +19,7 @@ use rigpack_spec::{Error, Region, Result, Spec};
 use crate::document::{Document, ExportMode, ExportOptions, ImportOptions};
 use crate::format::walker::{from_hex, get_path, set_path, EncodeOptions};
 use crate::notes::{code, Note};
+use crate::options::{self, PackOptions};
 use crate::pack::Kit;
 use crate::template::merged_document;
 
@@ -254,9 +255,26 @@ impl Kit {
         params: &Params,
         doc: &Document,
     ) -> Result<(Vec<u8>, Vec<Note>)> {
+        self.build_from_defaults_with(pack, format, model, params, doc, &PackOptions::new())
+    }
+
+    /// [`Kit::build_from_defaults`] with pack options (ADR 0047).
+    pub fn build_from_defaults_with(
+        &self,
+        pack: &str,
+        format: &str,
+        model: &str,
+        params: &Params,
+        doc: &Document,
+        given: &PackOptions,
+    ) -> Result<(Vec<u8>, Vec<Note>)> {
         let p = self
             .pack(pack)
             .ok_or_else(|| Error::Request(format!("no pack {pack:?} in this kit")))?;
+        let import = ImportOptions {
+            options: options::resolve(p.id(), p.options(), given)?,
+            ..ImportOptions::default()
+        };
         let spec = p.spec();
         let def = spec
             .format(format)
@@ -368,7 +386,7 @@ impl Kit {
             seen.push(n.field.clone());
         }
         let merged = merged_document(spec, &template, doc)?;
-        let bytes = f.import(&merged, &ImportOptions::default())?;
+        let bytes = f.import(&merged, &import)?;
         Ok((bytes, gather.notes.into_values().collect()))
     }
 }

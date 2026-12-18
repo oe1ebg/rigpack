@@ -27,6 +27,9 @@ tools/           repo-internal scripts and their tests; tools/release/ holds the
 docs/            ARCHITECTURE, SAFETY, DEVELOPMENT, PACKS, adr/
 ```
 
+Export and import take pack options (ADR 0047): CLI `export` and `import` with repeatable `--option NAME=VALUE`; MCP
+`file_export` and `file_import`, the Python `export` and `build` and the JS `exportDocument` and `build` with `options`.
+
 The `machines` section of `spec/dictionary/binding_api.json` describes the session object of the session core
 (`start` and `step` of the wasm/JS `Session`); no binding exports a raw protocol machine, because that would be a second
 loop. `command_describe` shows gate verdicts through the read-only `Gate::explain` (empty session, no gated frame), by

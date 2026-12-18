@@ -1,11 +1,12 @@
-//! `export FILE [-o OUT] [--format json|yaml] [--lossless] [--secrets SECRETS_OUT]`.
+//! `export FILE [-o OUT] [--format json|yaml] [--lossless] [--secrets SECRETS_OUT]
+//! [--option NAME=VALUE]...`.
 
 use serde_json::Value;
 
 use rigpack_codec::yaml::document_to_yaml;
 use rigpack_codec::{Error, ExportMode, ExportOptions};
 
-use crate::util::{line, read, write};
+use crate::util::{line, pack_options, read, write};
 use crate::{Call, FAILED, NOT_IMPLEMENTED, OK};
 
 fn render(doc: &Value, yaml: bool) -> String {
@@ -37,6 +38,10 @@ pub(crate) fn export(call: &mut Call) -> u8 {
         line(call.err, "--secrets needs --lossless");
         return NOT_IMPLEMENTED;
     }
+    let options = match pack_options(call) {
+        Ok(o) => o,
+        Err(c) => return c,
+    };
     let Some(bytes) = read(call, &file) else {
         return FAILED;
     };
@@ -52,7 +57,7 @@ pub(crate) fn export(call: &mut Call) -> u8 {
     } else {
         ExportMode::Plain
     };
-    let doc = match parsed.export(ExportOptions { mode }) {
+    let doc = match call.kit.export(&parsed, ExportOptions { mode }, &options) {
         Ok(d) => d,
         Err(e) => {
             line(call.err, &format!("{file}: {e}"));

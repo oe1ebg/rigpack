@@ -269,6 +269,34 @@ which section of the document.
 `Codec::decode_record`, collects `unknown_hex` entries with `segment` and `unknown_entry_for`, and `encode_part` does
 the reverse with `Codec::encode_record` and `apply_residual`. A container reuses it for the image at an offset.
 
+### Pack options (ADR 0047)
+
+A pack declares the choices of export and import in code, with `Pack::options`. The default is no option. Each
+`PackOption` has a `name`, a non-empty list of `values`, a `default` and a one-line `description`. The pack-list check
+(`Kit::validate`) refuses two options with one name, a default that is not one of the values, an empty value list, a
+repeated value, and a name or value that is not a lower-case key. `Kit::pack_options(id)` returns the list. No
+declaration comes from a file, the environment or a caller.
+
+The kit checks the given values against the pack that owns the file or document, before the format runs. An option that
+the pack does not declare, or a value that the option does not allow, is a request error; it names the option, and for a
+value also the value and the allowed values. The kit then fills every option that the caller left out with its default.
+
+A format reads the values in two places:
+
+- Export: override `Format::export_with_options`. `Kit::export` calls it.
+- Import: `ImportOptions::options`. `Kit::import`, `Kit::merge_into_template_with` and `Kit::build_from_defaults_with`
+  fill it. `Format::build` calls `import` with no values, so treat a missing value as the default.
+
+Without options the result must be byte-identical to a result without this mechanism.
+
+Example: toyclone declares `region` with the values `a` (default) and `b` (`packs/toyclone/src/region.rs`). Region `b`
+has a made-up transmit shift of 600 kHz. An export with `b` adds the derived key `tx_hz` to each channel. An import
+does not write `tx_hz`, and refuses a value that is not `rx_hz` plus the shift of the chosen region. The pack adds
+`tx_hz` to its generated document schema as an optional key.
+
+The shells pass the values as `--option NAME=VALUE` (CLI `export` and `import`) and as `options` (MCP `file_export` and
+`file_import`, Python `export` and `build`, JS `exportDocument` and `build`).
+
 ## 4. A field type
 
 The generated document schema (ADR 0033 WP6) comes from the dictionaries: `Format::document_schema` has a default over the regions of the format. A format whose code puts together the regions of several formats, or adds document keys, overrides it by calling the public helpers of `rigpack_codec::doc_schema` (`record_obj`, `region_sections`, `attribute_sections`, `document`) with its own section names; it never holds a hand-written schema of fields, types or enums. A pack's integration tier runs `rigpack_conformance::schema::run` over `conformance/<pack>/files/` and `conformance/<pack>/schema/`.

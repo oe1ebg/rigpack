@@ -17,6 +17,7 @@ use crate::doc_schema::SchemaCtx;
 use crate::document::{Decoded, Document, ExportMode, ExportOptions, ImportOptions, Parsed};
 use crate::dump::View;
 use crate::mask::SeedSource;
+use crate::options::PackOptions;
 use crate::secrets::{self, Secrets, SecretsSource};
 use walker::sha256_hex;
 
@@ -97,6 +98,17 @@ pub trait Format: Send + Sync {
         })?;
         secrets::fill(&mut doc, &SecretsSource::Original(d.secrets.clone()))?;
         self.import(&doc, &ImportOptions::default())
+    }
+
+    /// The document of a parsed file under the pack's options (ADR 0047): `options` holds one value for every option
+    /// the pack declares. `Kit::export` calls it. Default: the options change nothing.
+    fn export_with_options(
+        &self,
+        parsed: &Parsed,
+        export: ExportOptions,
+        _options: &PackOptions,
+    ) -> Result<Document> {
+        parsed.export(export)
     }
 
     /// The regions of the file. Default: the regions of the spec for the layout that [`Format::detect`] finds. A

@@ -18,7 +18,7 @@ use rigpack_codec::lookup;
 use rigpack_codec::notes::{build_json, convert_json};
 use rigpack_codec::yaml::{document_from_yaml, document_to_yaml};
 use rigpack_codec::{
-    ConvertBase, Document, ExportMode, ExportOptions, ImportOptions, Kit, Note, Parsed,
+    ConvertBase, Document, ExportMode, ExportOptions, ImportOptions, Kit, Note, PackOptions, Parsed,
 };
 use serde_json::{json, Value};
 
@@ -128,17 +128,45 @@ pub fn info<'py>(py: Python<'py>, data: &Obj<'py>) -> PyResult<Obj<'py>> {
 
 /// The radio document of a file; `lossless` keeps every byte the document can express.
 #[pyfunction]
-#[pyo3(signature = (data, *, lossless=false))]
-pub fn export<'py>(py: Python<'py>, data: &Obj<'py>, lossless: bool) -> PyResult<Obj<'py>> {
+#[pyo3(signature = (data, *, lossless=false, options=None))]
+pub fn export<'py>(
+    py: Python<'py>,
+    data: &Obj<'py>,
+    lossless: bool,
+    options: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
     guard(py, || {
-        let parsed = parse(py, kit(py)?, data)?;
+        let kit = kit(py)?;
+        let options = pack_options(options)?;
+        let parsed = parse(py, kit, data)?;
         let mode = if lossless {
             ExportMode::Lossless
         } else {
             ExportMode::Plain
         };
-        plain(py, &run(py, parsed.export(ExportOptions { mode }))?)
+        plain(
+            py,
+            &run(py, kit.export(&parsed, ExportOptions { mode }, &options))?,
+        )
     })
+}
+
+/// The `options` argument: a mapping of pack option names to string values (ADR 0047).
+fn pack_options(arg: Option<&Obj<'_>>) -> PyResult<PackOptions> {
+    let Some(arg) = arg.filter(|a| !a.is_none()) else {
+        return Ok(PackOptions::new());
+    };
+    let Value::Object(map) = from_py(arg, "options")? else {
+        return Err(type_error(arg, "options", "a mapping of names to strings"));
+    };
+    map.into_iter()
+        .map(|(name, value)| match value {
+            Value::String(v) => Ok((name, v)),
+            _ => Err(pyo3::exceptions::PyTypeError::new_err(format!(
+                "options: the value of {name:?} is not a string"
+            ))),
+        })
+        .collect()
 }
 
 /// The generated JSON Schema (draft 2020-12) of the documents that `format` exports, in plain or lossless mode
@@ -197,7 +225,13 @@ fn type_error(arg: &Obj<'_>, what: &str, want: &str) -> PyErr {
 }
 
 /// A file as a parsed value: bytes, or a document built first.
-fn parsed_of(py: Python<'_>, kit: &Kit, arg: &Obj<'_>, to: Option<&str>) -> PyResult<Parsed> {
+fn parsed_of(
+    py: Python<'_>,
+    kit: &Kit,
+    arg: &Obj<'_>,
+    to: Option<&str>,
+    given: &PackOptions,
+) -> PyResult<Parsed> {
     if is_bytes_like(arg) {
         return run(py, kit.parse(&bytes_of(arg, "template")?));
     }
@@ -207,6 +241,7 @@ fn parsed_of(py: Python<'_>, kit: &Kit, arg: &Obj<'_>, to: Option<&str>) -> PyRe
     let doc = document(arg, "template")?;
     let options = ImportOptions {
         to: to.map(str::to_owned),
+        options: given.clone(),
         ..ImportOptions::default()
     };
     let built = run(py, kit.import(&doc, &options))?;
@@ -261,25 +296,28 @@ fn finish<'py>(
 
 /// Build the bytes of a file from a document; the result is checked and refused on errors unless `force`.
 #[pyfunction]
-#[pyo3(signature = (document, template=None, to=None, *, force=false))]
+#[pyo3(signature = (document, template=None, to=None, *, force=false, options=None))]
 pub fn build<'py>(
     py: Python<'py>,
     document: &Obj<'py>,
     template: Option<&Obj<'py>>,
     to: Option<&str>,
     force: bool,
+    options: Option<&Obj<'py>>,
 ) -> PyResult<Obj<'py>> {
     guard(py, || {
         let kit = kit(py)?;
+        let given = pack_options(options)?;
         let doc = self::document(document, "document")?;
         let (bytes, notes): (Vec<u8>, Vec<Note>) = match template.filter(|t| !t.is_none()) {
             Some(t) => {
-                let parsed = parsed_of(py, kit, t, to)?;
-                run(py, kit.merge_into_template(&parsed, &doc))?
+                let parsed = parsed_of(py, kit, t, to, &given)?;
+                run(py, kit.merge_into_template_with(&parsed, &doc, &given))?
             }
             None => {
                 let options = ImportOptions {
                     to: to.map(str::to_owned),
+                    options: given.clone(),
                     ..ImportOptions::default()
                 };
                 (run(py, kit.import(&doc, &options))?, Vec::new())
@@ -329,7 +367,7 @@ pub fn convert<'py>(
             None => Params::default(),
         };
         let template = match template.filter(|t| !t.is_none()) {
-            Some(t) => Some(parsed_of(py, kit, t, Some(to))?),
+            Some(t) => Some(parsed_of(py, kit, t, Some(to), &PackOptions::new())?),
             None => None,
         };
         let base = match (&template, model) {
