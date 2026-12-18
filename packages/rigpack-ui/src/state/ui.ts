@@ -3,6 +3,7 @@
 // rule: every change of the document goes through the session's edit functions. No Svelte import.
 import { writable } from '../logic/store.js';
 import type { ColumnFilters, SortState } from './gridView.js';
+import type { ActiveTask } from './tasks.js';
 import type { Readable } from '../logic/store.js';
 
 export type RadioPhase = 'none' | 'reading' | 'done' | 'failed' | 'cancelled';
@@ -37,6 +38,8 @@ export interface UiState {
   /** A request to put the focus on a setting of the form; the form takes it once. */
   settingFocus: { key: string } | null;
   radio: RadioStatus;
+  /** The task of the simplified shell that is open, with its step; `null` shows the landing page. */
+  task?: ActiveTask | null;
 }
 
 export const NO_RADIO: RadioStatus = { phase: 'none', text: 'No radio' };
@@ -173,6 +176,10 @@ export class UiStore implements Readable<UiState> {
 
   setRadio(radio: RadioStatus): void {
     this.patch({ radio });
+  }
+
+  setTask(task: ActiveTask | null): void {
+    this.patch({ task });
   }
 
   /** Forget the selection (a file was closed or replaced). */

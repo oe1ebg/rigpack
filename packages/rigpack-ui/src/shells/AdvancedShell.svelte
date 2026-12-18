@@ -15,7 +15,7 @@ import type { WriteState } from '../logic/write.js';
   import type { PendingKind, Session, SessionState } from '../logic/session.js';
   import { gridRows } from '../state/gridView.js';
   import { createUiState, writeStatus } from '../state/ui.js';
-  import type { UiState, ViewId } from '../state/ui.js';
+  import type { UiState, UiStore, ViewId } from '../state/ui.js';
   import BytesView from '../components/BytesView.svelte';
   import FindingsSection from '../components/FindingsSection.svelte';
   import StatePanel from '../components/StatePanel.svelte';
@@ -29,6 +29,7 @@ import type { WriteState } from '../logic/write.js';
   import EntryTable from './EntryTable.svelte';
   import Inspector from './Inspector.svelte';
   import StatusLine from './StatusLine.svelte';
+  import ShellSwitch from './ShellSwitch.svelte';
   import '../app.css';
   import '../design/tokens.css';
   import './svar.css';
@@ -44,11 +45,16 @@ import type { WriteState } from '../logic/write.js';
     density?: 'comfortable' | 'compact' | undefined;
     /** The `header` layout slot: product text in place of the default header. */
     header?: Snippet | undefined;
+    /** The shared UI state; a new one by default. */
+    ui?: UiStore | undefined;
+    /** With it the toolbar has the control that switches to the simplified shell. */
+    onswitch?: (() => void) | undefined;
+    switchLabel?: string | undefined;
   }
-  let { api, platform, session: given, scheme, density, header }: Props = $props();
+  let { api, platform, session: given, scheme, density, header, ui: shared, onswitch, switchLabel = 'Simplified view' }: Props = $props();
 
   const session: Session = untrack(() => given ?? createSession(api));
-  const store = createUiState();
+  const store = untrack(() => shared ?? createUiState());
   // the one write controller of the shell: it lives as long as the shell, so a run goes on when the view changes. A host without
   // `write` in its API object has no Write section.
   let readBusy = $state(false);
@@ -229,9 +235,9 @@ import type { WriteState } from '../logic/write.js';
 <div class="rp-shell" data-rp-scheme={scheme} data-rp-density={density}>
   <header class="top">
     {#if header}
-      {@render header()}
+      <div data-rp-heading tabindex="-1">{@render header()}</div>
     {:else}
-      <h1>rigpack</h1>
+      <h1 data-rp-heading tabindex="-1">rigpack</h1>
       <span class="tagline">codeplug files and radio documents</span>
     {/if}
   </header>
@@ -253,6 +259,9 @@ import type { WriteState } from '../logic/write.js';
         onkeydown={findKey}
       />
     </label>
+    {#if onswitch}
+      <ShellSwitch label={switchLabel} onswitch={onswitch} disabled={wst?.phase === 'planning' || wst?.phase === 'running' || readBusy} />
+    {/if}
   </div>
 
   {#if summary.items.length > 0 && !(ui.view === 'findings' && st.source)}
