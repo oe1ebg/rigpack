@@ -262,7 +262,7 @@ the rendered grid, its keyboard and the focus are tested in Chromium (`tests/e2e
   same Playwright version serves rigpack-js's browser tier). `tools/ci.sh --integration` runs it when that Chromium is installed
   and otherwise skips it with a message that names `just browser-tier`; `tools/ci.sh` without `--integration` never runs it. It
   is outside coverage: the floor and the vitest coverage scope are unchanged.
-  The harness page reads the URL parameters `shell=advanced` (the advanced shell instead of the App), `theme=second`,
+  The harness page reads the URL parameters `shell=advanced` or `shell=simplified` (that shell instead of the App; the simplified one with synthetic tasks and an in-memory host), `theme=second`,
   `scheme=dark` and `density=compact`; `/compare.html` is the comparison of three component bases (`docs/UI-PROTOTYPE.md`;
   `bits-ui`, `melt` and `@internationalized/date` are exact-pinned devDependencies used by that page only). `shell.spec.ts` writes the review
   screens to the review folder `packages/rigpack-ui/test-results/review/` (git-ignored); open it after a run to review the

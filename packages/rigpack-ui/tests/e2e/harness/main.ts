@@ -34,7 +34,7 @@ import { createRawSnippet } from 'svelte';
 import * as glue from '../../../../rigpack-js/wasm-pkg/rigpack_wasm.js';
 import { mount } from '../../../src/index.ts';
 import secondTheme from './second-theme.css?inline';
-import type { OpenedFile, Platform, RigpackApi, SaveRequest } from '../../../src/index.ts';
+import type { HostStorage, OpenedFile, Platform, RigpackApi, SaveRequest, TaskDefinition } from '../../../src/index.ts';
 import type { RadioLog } from './fakeRadio.ts';
 
 await initRigpack(glue);
@@ -171,9 +171,48 @@ window.rigpackHarness = {
   },
 };
 
+// `shell=simplified`: synthetic tasks over the synthetic packs, and recent files and preferences kept in memory
+const tasks: TaskDefinition[] = [
+  {
+    id: 'tc-rename',
+    title: 'Rename a channel and set the squelch',
+    intro: 'A made-up task of the toyclone pack.',
+    steps: [
+      { kind: 'edit-entries', title: 'Channel name', list: 'tc.channels' },
+      { kind: 'edit-settings', title: 'Squelch', keys: ['squelch'] },
+    ],
+  },
+  {
+    id: 'tp-volume',
+    title: 'Set the volume',
+    steps: [
+      { kind: 'edit-entries', title: 'Channels', list: 'tp.channels' },
+      { kind: 'edit-settings', title: 'Volume', keys: ['volume'] },
+    ],
+  },
+];
+const recentFiles: OpenedFile[] = [];
+const preferences = new Map<string, unknown>();
+const host: HostStorage = {
+  listRecent: async () => recentFiles.map((f) => ({ name: f.name, ref: f })),
+  openRecent: async (entry) => entry.ref as OpenedFile,
+  recordRecent: async (file) => {
+    const at = recentFiles.findIndex((f) => f.name === file.name);
+    if (at >= 0) recentFiles.splice(at, 1);
+    recentFiles.unshift(file);
+  },
+  clearRecent: async () => {
+    recentFiles.length = 0;
+  },
+  getPreference: async (key) => preferences.get(key),
+  setPreference: async (key, value) => {
+    preferences.set(key, value);
+  },
+};
+
 const target = document.getElementById('app');
 if (!target) throw new Error('the harness page has no #app element');
-// URL parameters: shell=advanced, theme=second, scheme=dark|light, density=compact, radio=fake. Without them the page is as before.
+// URL parameters: shell=advanced|simplified, theme=second, scheme=dark|light, density=compact, radio=fake. Without them the page is as before.
 const root = document.documentElement;
 const scheme = params.get('scheme') === 'dark' ? 'dark' : params.get('scheme') === 'light' ? 'light' : undefined;
 const density = params.get('density') === 'compact' ? 'compact' : undefined;
@@ -192,6 +231,7 @@ mount({
   api,
   platform,
   ...(params.get('shell') === 'advanced' ? { shell: 'advanced' as const } : {}),
+  ...(params.get('shell') === 'simplified' ? { shell: 'simplified' as const, host, tasks } : {}),
   ...(scheme ? { scheme } : {}),
   ...(density ? { density } : {}),
   ...(header ? { header } : {}),

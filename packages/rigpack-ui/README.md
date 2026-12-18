@@ -48,6 +48,13 @@ pnpm --filter rigpack-ui lint              # eslint and svelte-check
 pnpm --filter rigpack-ui test:e2e          # the end-to-end test in Chromium (`just browser-tier` once; `pnpm -r build` first)
 ```
 
+## The simplified shell (ADR 0043)
+
+`mount({ target, api, platform, shell: 'simplified', tasks, host })` starts a landing page and guided tasks over the same
+session and UI state as the advanced shell. The product defines the tasks (`TaskDefinition`). The optional `host`
+(`HostStorage`) keeps recent files and the chosen shell. The shell has no control that changes a radio. See section 7 of
+`docs/UI-EDITOR.md`.
+
 ## The advanced shell and the design tokens (ADR 0043)
 
 - `mount({ target, api, platform, shell: 'advanced' })` starts the advanced shell (toolbar, navigation, workspace, inspector, a
