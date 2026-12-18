@@ -63,7 +63,7 @@
       message = 'No transport was chosen; nothing was read.';
     } else if (outcome.status === 'failed') {
       failure = outcome.error;
-    } else if (session.open(outcome.name, outcome.result.image)) {
+    } else if (session.openImage(outcome.name, outcome.result.image)) {
       message = `Read ${outcome.result.image.length} bytes.`;
       onopened?.();
     } else {
