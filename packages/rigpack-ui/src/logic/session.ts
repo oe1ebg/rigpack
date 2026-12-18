@@ -190,6 +190,19 @@ export function loadSource(api: RigpackApi, name: string, bytes: Uint8Array): Ou
   return detected;
 }
 
+/**
+ * The values that differ between two documents outside the paths of `skip`, each with its path. An array that changes its
+ * length is not walked: it is a map of the entries that exist (a list of used slots), which shrinks with the delete itself.
+ */
+function documentChanges(a: unknown, b: unknown, skip: readonly string[], path = ''): Array<[string, unknown, unknown]> {
+  if (skip.includes(path) || JSON.stringify(a) === JSON.stringify(b)) return [];
+  if (Array.isArray(a) && Array.isArray(b) && a.length !== b.length) return [];
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return [[path, a, b]];
+  const x = a as Rec;
+  const y = b as Rec;
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].flatMap((k) => documentChanges(x[k], y[k], skip, path === '' ? k : `${path}.${k}`));
+}
+
 export class Session implements Readable<SessionState> {
   private readonly store = writable<SessionState>(EMPTY);
   private undoStack: Step[] = [];
@@ -618,7 +631,7 @@ export class Session implements Readable<SessionState> {
     const plain = (where: string, key: string, a: unknown, b: unknown): void => {
       changes.push(`${where}: ${displayValue(a, secrets.has(key), Infinity)} → ${displayValue(b, secrets.has(key), Infinity)}`);
     };
-    const compare = (where: string, label: string, field: RefField, a: unknown, b: unknown, holderA: Rec, holderB: Rec, own: boolean): void => {
+    const compare = (where: string, label: string, field: RefField, a: unknown, b: unknown, holderA: Rec, holderB: Rec): void => {
       if (field.references && !secrets.has(field.key)) {
         const effect = referenceEffect(
           `${where}, ${label}`,
@@ -634,8 +647,8 @@ export class Session implements Readable<SessionState> {
           return;
         }
       }
-      // the other values of the deleted list shift with their entries and are not listed
-      if (!own && JSON.stringify(a) !== JSON.stringify(b)) plain(`${where} ${field.key}`, field.key, a, b);
+      // the entries of the deleted list are compared with themselves at their new place, so a difference is an effect
+      if (JSON.stringify(a) !== JSON.stringify(b)) plain(`${where} ${field.key}`, field.key, a, b);
     };
     for (const l of lists) {
       const a = getBefore(l.list);
@@ -652,7 +665,7 @@ export class Session implements Readable<SessionState> {
         // a delete keeps the order of the entries that stay
         const n = own && l.address === 'position' ? (b.entries[survivor++] as Rec | undefined) : bySlot.get(slot);
         if (!n) return;
-        for (const c of columns) compare(`${l.list} ${l.address} ${slot}`, labelOf(c.key, c), c, e[c.key], n[c.key], e, n, own);
+        for (const c of columns) compare(`${l.list} ${l.address} ${slot}`, labelOf(c.key, c), c, e[c.key], n[c.key], e, n);
       });
     }
     const sa = attempt(() => this.api.settingsGet(before, this.template()));
@@ -661,8 +674,12 @@ export class Session implements Readable<SessionState> {
       const now = new Map(sb.value.settings.map((s) => [s.key, s.value] as const));
       const holderA = Object.fromEntries(sa.value.settings.map((s) => [s.key, s.value]));
       const holderB = Object.fromEntries(now);
-      for (const s of formOf(sa.value)) compare(`setting ${s.key}`, labelOf(s.key, s), s, s.value, now.get(s.key), holderA, holderB, false);
+      for (const s of formOf(sa.value)) compare(`setting ${s.key}`, labelOf(s.key, s), s, s.value, now.get(s.key), holderA, holderB);
     }
+    // what neither a list nor the settings show, for example a part of the document that only the core edits; `source` describes
+    // the file the document was read from (its checksum follows every edit) and holds no value of the radio
+    const shown = [...lists.map((l) => l.path), 'settings', 'source'];
+    for (const [path, a, b] of documentChanges(before, after, shown)) plain(path, path, a, b);
     return { references, renumbered, changes };
   }
 

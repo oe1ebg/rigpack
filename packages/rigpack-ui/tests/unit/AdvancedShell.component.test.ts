@@ -208,3 +208,23 @@ describe('AdvancedShell', () => {
     expect(alerts[0]!.textContent).toContain('refused-code');
   });
 });
+
+describe('the link of a finding on a locked setting', () => {
+  const made = { type: 'u8', choices: null, range: null, unit: null, read_only: false, editable: false, blocked_by: 'made_mode', condition: null, effects: [] };
+  const refs = [{ list: LIST, base: 0, none: [] }];
+  it.each([
+    ['collection', { ...made, key: 'made_scan', references: refs, limits: { capacity: 3 }, value: [0] }],
+    ['single reference', { ...made, key: 'made_lead', references: refs, value: 0 }],
+    ['read-only collection', { ...made, key: 'made_fixed', read_only: true, blocked_by: null, references: refs, limits: { capacity: 3 }, value: [0] }],
+  ] as const)('selects the setting and puts the focus on its row (%s)', async (_kind, setting) => {
+    await open({
+      settingsGet: () => ({ pack: 'madeup', setting: null, settings: [setting] }),
+      check: () => ({ format: 'madeup_img', findings: [finding({ path: `settings.${setting.key}` })], notes: [], ok: false }),
+    });
+    await fireEvent.click(screen.getByRole('button', { name: new RegExp(`settings\\.${setting.key}`) }));
+    const row = () => screen.getByRole('group', { name: `Details of ${setting.key}` });
+    await waitFor(() => expect(document.activeElement).toBe(row()));
+    expect(within(screen.getByRole('complementary', { name: 'Inspector' })).getByRole('heading', { name: setting.key })).toBeTruthy();
+    if (!setting.read_only) expect(screen.getByRole('complementary', { name: 'Inspector' }).textContent).toContain('locked by made_mode');
+  });
+});
