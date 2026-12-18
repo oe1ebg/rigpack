@@ -40,6 +40,11 @@ export interface UiState {
   radio: RadioStatus;
   /** The task of the simplified shell that is open, with its step; `null` shows the landing page. */
   task?: ActiveTask | null;
+  /**
+   * The id of the selected product view of the advanced shell; `null` when a kit view is shown. Product views live in a
+   * namespace of their own, so an id never collides with a `ViewId`.
+   */
+  product?: string | null;
 }
 
 export const NO_RADIO: RadioStatus = { phase: 'none', text: 'No radio' };
@@ -116,12 +121,17 @@ export class UiStore implements Readable<UiState> {
 
   /** Show a view; a view other than a list keeps the list and entry for the way back. */
   selectView(view: ViewId): void {
-    this.patch({ view });
+    this.patch({ view, product: null });
+  }
+
+  /** Show a product view of the host (a name space of its own, apart from the kit views). */
+  selectProductView(id: string): void {
+    this.patch({ product: id });
   }
 
   /** Show a channel list; the entry selection starts again. */
   selectList(list: string): void {
-    this.patch({ view: 'list', list, entry: null, selection: [], sort: null, filters: {}, focus: null });
+    this.patch({ view: 'list', list, product: null, entry: null, selection: [], sort: null, filters: {}, focus: null });
   }
 
   selectEntry(entry: number | null): void {
@@ -158,7 +168,7 @@ export class UiStore implements Readable<UiState> {
 
   /** Show the Settings view with `key` as the current setting and ask for the focus on it. */
   openSetting(key: string): void {
-    this.patch({ view: 'settings', setting: key, settingFocus: { key } });
+    this.patch({ view: 'settings', product: null, setting: key, settingFocus: { key } });
   }
 
   /** The focus request was served. */

@@ -30,8 +30,8 @@
   let reset = $state(0);
   let root: HTMLElement | undefined = $state();
 
-  const position = $derived(ui.view === 'list' ? ui.entry : null);
-  const many = $derived(ui.view === 'list' && ui.selection.length > 1);
+  const position = $derived(ui.view === 'list' && !ui.product ? ui.entry : null);
+  const many = $derived(ui.view === 'list' && !ui.product && ui.selection.length > 1);
   const entry = $derived(position !== null ? entries[position] : undefined);
   const slot = $derived(list && entry && position !== null ? slotOf(list, entry, position) : undefined);
   const locks = $derived(slot !== undefined ? lockedKeys(result, slot) : new Map<string, string>());
@@ -60,7 +60,7 @@
     });
   const sharedText = (c: Column): string => (differs(c) || !picked[0] ? '' : inputText(picked[0].entry, c));
 
-  const got = $derived(ui.view === 'settings' && st.document ? session.settings() : null);
+  const got = $derived(ui.view === 'settings' && !ui.product && st.document ? session.settings() : null);
   const field = $derived(got && got.ok ? formOf(got.value).find((f) => f.key === ui.setting) : undefined);
 
   // the refusal text belongs to the selection it came from
@@ -293,7 +293,7 @@
     <p class="hint">Group: {help.group}</p>
     <p class="hint">Type: {help.type}</p>
     {#each help.lines as line, n (n)}<p class="hint">{line}</p>{/each}
-  {:else if ui.view === 'settings'}
+  {:else if ui.view === 'settings' && !ui.product}
     <p class="muted">Nothing is selected. Click a setting or move the focus to it with the Tab key.</p>
   {:else}
     <p class="muted">Nothing is selected. Select an entry of a list or a setting.</p>

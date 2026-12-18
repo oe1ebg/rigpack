@@ -33,6 +33,7 @@ import {
 import { createRawSnippet } from 'svelte';
 import * as glue from '../../../../rigpack-js/wasm-pkg/rigpack_wasm.js';
 import { mount } from '../../../src/index.ts';
+import ProductView from './ProductView.svelte';
 import secondTheme from './second-theme.css?inline';
 import type { HostStorage, OpenedFile, Platform, RigpackApi, SaveRequest, TaskDefinition } from '../../../src/index.ts';
 import type { RadioLog } from './fakeRadio.ts';
@@ -212,7 +213,7 @@ const host: HostStorage = {
 
 const target = document.getElementById('app');
 if (!target) throw new Error('the harness page has no #app element');
-// URL parameters: shell=advanced|simplified, theme=second, scheme=dark|light, density=compact, radio=fake. Without them the page is as before.
+// URL parameters: shell=advanced|simplified, product=view, theme=second, scheme=dark|light, density=compact, radio=fake. Without them the page is as before.
 const root = document.documentElement;
 const scheme = params.get('scheme') === 'dark' ? 'dark' : params.get('scheme') === 'light' ? 'light' : undefined;
 const density = params.get('density') === 'compact' ? 'compact' : undefined;
@@ -226,10 +227,19 @@ if (params.get('theme') === 'second') {
 }
 const header =
   params.get('theme') === 'second' ? createRawSnippet(() => ({ render: () => '<span data-product-header>Product header of the second theme</span>' })) : undefined;
+// `product=view`: one navigation entry and one product view over toyclone, for the advanced shell
+const product =
+  params.get('product') === 'view'
+    ? {
+        navigation: [{ id: 'rename', label: 'Product rename', view: 'rename' }],
+        views: [{ id: 'rename', label: 'Product rename', component: ProductView, needsDocument: true }],
+      }
+    : {};
 mount({
   target,
   api,
   platform,
+  ...product,
   ...(params.get('shell') === 'advanced' ? { shell: 'advanced' as const } : {}),
   ...(params.get('shell') === 'simplified' ? { shell: 'simplified' as const, host, tasks } : {}),
   ...(scheme ? { scheme } : {}),

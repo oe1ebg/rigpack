@@ -28,7 +28,10 @@ import type { WriteState } from '../logic/write.js';
   import WritePanel from '../components/WritePanel.svelte';
   import EntryTable from './EntryTable.svelte';
   import Inspector from './Inspector.svelte';
+  import ProductViewFrame from './ProductViewFrame.svelte';
   import StatusLine from './StatusLine.svelte';
+  import { buildNavigation } from '../state/navigation.js';
+  import type { NavItem, NavigationEntry, ProductView } from '../state/navigation.js';
   import ShellSwitch from './ShellSwitch.svelte';
   import '../app.css';
   import '../design/tokens.css';
@@ -50,8 +53,24 @@ import type { WriteState } from '../logic/write.js';
     /** With it the toolbar has the control that switches to the simplified shell. */
     onswitch?: (() => void) | undefined;
     switchLabel?: string | undefined;
+    /** Product entries of the navigation, in the place of the derived list entries. */
+    navigation?: readonly NavigationEntry[] | undefined;
+    /** Product views, shown in the workspace. */
+    views?: readonly ProductView[] | undefined;
   }
-  let { api, platform, session: given, scheme, density, header, ui: shared, onswitch, switchLabel = 'Simplified view' }: Props = $props();
+  let {
+    api,
+    platform,
+    session: given,
+    scheme,
+    density,
+    header,
+    ui: shared,
+    onswitch,
+    switchLabel = 'Simplified view',
+    navigation,
+    views,
+  }: Props = $props();
 
   const session: Session = untrack(() => given ?? createSession(api));
   const store = untrack(() => shared ?? createUiState());
@@ -150,31 +169,20 @@ import type { WriteState } from '../logic/write.js';
     st.document !== null && st.staleCheck === null && (findingTarget(lists, path, entriesOf) !== null || settingOf(path) !== null);
   const summary = $derived(summarize(st.report));
 
-  interface NavItem {
-    id: string;
-    view: ViewId;
-    list?: string;
-    label: string;
-    needsFile: boolean;
-  }
-  const items: NavItem[] = $derived([
-    { id: 'findings', view: 'findings', label: 'Findings', needsFile: true },
-    { id: 'overview', view: 'overview', label: 'Overview', needsFile: true },
-    ...lists.map((l): NavItem => ({ id: `list:${l.list}`, view: 'list', list: l.list, label: l.list, needsFile: true })),
-    // a document without lists, or with lists that cannot be read, still has a place that says so
-    ...(st.document && lists.length === 0 ? [{ id: 'list:', view: 'list', label: 'Lists', needsFile: true } satisfies NavItem] : []),
-    { id: 'settings', view: 'settings', label: 'Settings', needsFile: true },
-    { id: 'bytes', view: 'bytes', label: 'Bytes', needsFile: true },
-    { id: 'diff', view: 'diff', label: 'Diff', needsFile: true },
-    { id: 'export', view: 'export', label: 'Export / import', needsFile: true },
-    { id: 'radio', view: 'radio', label: 'Read', needsFile: false },
-    ...(writer ? [{ id: 'write', view: 'write', label: 'Write', needsFile: true } satisfies NavItem] : []),
-  ]);
-  const currentId = $derived(ui.view === 'list' ? `list:${list?.list ?? ''}` : ui.view);
+  const items: NavItem[] = $derived(buildNavigation({ lists, hasDocument: st.document !== null, navigation, views, writer: writer !== null && writer !== undefined }));
+  const productView = $derived(ui.product ? views?.find((v) => v.id === ui.product) : undefined);
+  const currentId = $derived(
+    productView
+      ? (items.find((i) => i.product === productView.id)?.id ?? `product:${productView.id}`)
+      : ui.view === 'list'
+        ? `list:${list?.list ?? ''}`
+        : ui.view,
+  );
 
   function go(item: NavItem): void {
-    if (item.view === 'list' && item.list !== undefined) store.selectList(item.list);
-    else store.selectView(item.view);
+    if (item.product !== undefined) store.selectProductView(item.product);
+    else if (item.view === 'list' && item.list !== undefined) store.selectList(item.list);
+    else store.selectView(item.view as ViewId);
   }
 
   function showList(): void {
@@ -264,7 +272,7 @@ import type { WriteState } from '../logic/write.js';
     {/if}
   </div>
 
-  {#if summary.items.length > 0 && !(ui.view === 'findings' && st.source)}
+  {#if summary.items.length > 0 && !(ui.view === 'findings' && !productView && st.source)}
     <section class="findings" aria-label="Findings">
       <p class={`verdict ${summary.level}`}>{summary.headline}.</p>
       <FindingsTable {summary} {canLink} onlink={openFinding} />
@@ -302,7 +310,7 @@ import type { WriteState } from '../logic/write.js';
           actions={[{ label: 'Check again', run: () => session.recheck() }]}
         />
       {/if}
-      {#if ui.view === 'radio'}
+      {#if ui.view === 'radio' && !productView}
         <RadioPanel
           {api}
           {platform}
@@ -312,12 +320,16 @@ import type { WriteState } from '../logic/write.js';
           onopened={() => store.selectView('overview')}
           onstatus={(s) => store.setRadio(s)}
         />
+      {:else if productView && !productView.needsDocument}
+        <ProductViewFrame view={productView} {session} {api} {platform} />
       {:else if !st.source || !st.document}
         <section class="welcome">
           <h2>Open a codeplug file</h2>
           <p>A radio image or file of a format the product knows, or a radio document (JSON or YAML). Edits change the document, never a radio.</p>
           <button type="button" class="primary" onclick={openFile} disabled={opening}>Open a file…</button>
         </section>
+      {:else if productView}
+        <ProductViewFrame view={productView} {session} {api} {platform} />
       {:else if ui.view === 'write' && writer}<WritePanel {st} {platform} controller={writer} blocked={readBusy} />
       {:else if ui.view === 'findings'}<FindingsSection {st} {canLink} onlink={openFinding} />
       {:else if ui.view === 'overview'}<Overview {st} onretry={() => session.retryInfo()} />

@@ -21,6 +21,8 @@ rigpack has radio-neutral layers. A product links them with its packs. A pack su
 | `conformance/` | synthetic fixtures, fake-radio transcripts, `MANIFEST.json` | K1 |
 | `tools/` | ci, spec check, docs generator, fixtures, release tool (`release.py`) with the staged release workflow (`tools/release/release.yml`), hooks | K0 on |
 
+What a product supplies to the UI (platform, API object, host storage, tasks, labels, header, tokens, and the advanced shell's `navigation` entries and `views`) is in [docs/PRODUCT-UI.md](PRODUCT-UI.md).
+
 The crates that hold no I/O (`spec`, `codec`, `proto`) use no `std::net`, serial port, async or `unsafe`.
 
 ## Layers

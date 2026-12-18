@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createSession, mount } from '../../src/index.js';
 import type { HostStorage, MountOptions } from '../../src/index.js';
+import Probe from './ProductViewProbe.svelte';
 import { fakeApi, fakePlatform, file } from './support.js';
 
 afterEach(() => {
@@ -78,5 +80,51 @@ describe('mount with the simplified shell', () => {
     start({ host: host('simplified').storage, shell: 'advanced' });
     expect(screen.getByRole('toolbar', { name: 'Actions' })).toBeTruthy();
     expect(button('Simplified view')).toBeTruthy();
+  });
+
+  it('keeps the product view and the undo history across a switch, and shows no product entry in the simplified shell', async () => {
+    const views = [{ id: 'probe', label: 'Probe', component: Probe, needsDocument: true }];
+    const navigation = [{ id: 'p', label: 'Probe entry', view: 'probe' }];
+    const session = start({ shell: 'advanced', views, navigation });
+    session.open('made.bin', file('made.bin').bytes);
+    await tick();
+    await fireEvent.click(button('Probe entry'));
+    await fireEvent.click(button('Probe edit'));
+    expect(session.state.canUndo).toBe(true);
+    await fireEvent.click(button('Simplified view'));
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Start' })).toBeTruthy());
+    expect(screen.queryByTestId('probe')).toBeNull();
+    expect(document.body.textContent).not.toContain('Probe entry');
+    await fireEvent.click(button('Advanced view'));
+    expect(screen.getByTestId('probe')).toBeTruthy();
+    await fireEvent.click(button('Undo'));
+    expect(session.state.canRedo).toBe(true);
+  });
+
+  it('starts the App as before when both product options are given', () => {
+    start({
+      shell: 'app',
+      views: [{ id: 'probe', label: 'Probe', component: Probe, needsDocument: false }],
+      navigation: [{ id: 'p', label: 'Probe entry', view: 'probe' }],
+    });
+    expect(screen.getByRole('heading', { name: 'Open a codeplug file' })).toBeTruthy();
+    expect(screen.queryByText('Probe entry')).toBeNull();
+  });
+
+  it('throws before it mounts anything when a product option is malformed', () => {
+    const target = document.createElement('div');
+    document.body.append(target);
+    const api = fakeApi();
+    expect(() =>
+      mount({
+        target,
+        api,
+        platform: fakePlatform(),
+        shell: 'advanced',
+        navigation: [{ id: 'a', label: 'A', list: 'x' }, { id: 'a', label: 'B', list: 'y' }],
+      }),
+    ).toThrow(/"a"/);
+    expect(() => mount({ target, api, platform: fakePlatform(), shell: 'advanced', navigation: [{ id: 'a', label: 'A', view: 'nope' }] })).toThrow(/nope/);
+    expect(target.innerHTML).toBe('');
   });
 });

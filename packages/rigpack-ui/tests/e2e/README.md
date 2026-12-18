@@ -4,7 +4,7 @@ Playwright in headless Chromium (one project) over a harness page. SPEC R15, ADR
 
 - `harness/` is test code only: `index.html`, `main.ts`, `vite.config.ts`, the second theme `second-theme.css`, `fakeRadio.ts` and the comparison
   page (`compare.html`, `compare.ts`, `Own.svelte`, `Bits.svelte`, `Melt.svelte`). The page reads the URL parameters `shell`
-  (`advanced`), `theme` (`second`), `scheme` (`dark` or `light`) and `density` (`compact`); without them it mounts the existing App. The page mounts the App from `../../src` with the
+  (`advanced`), `theme` (`second`), `scheme` (`dark` or `light`) and `density` (`compact`) and `product` (`view`: one navigation entry and one product view over toyclone); without them it mounts the existing App. The page mounts the App from `../../src` with the
   API object of rigpack-js (the workspace package built by `pnpm -r build` from the test product) and an in-memory Platform.
   `openFile` hands out the files the test queued; `saveFile` records every request; `requestTransport` counts and resolves
   nothing, except for the way `bluetooth`: then it calls `requestBluetoothDevice` and returns `webBluetooth` over the chosen
@@ -13,6 +13,9 @@ Playwright in headless Chromium (one project) over a harness page. SPEC R15, ADR
   module of rigpack-js (the fake radios), in the API form of a browser, with an in-memory granted folder as the backup
   folder (`requestBackup`); the test arms the fake radio with the recorded sessions of a conformance scenario and reads what
   it saw through `radioLog()`. Without the opt-in the page is as before.
+- `views.spec.ts` runs the product view of the harness (`?shell=advanced&product=view`, `harness/ProductView.svelte`) by keyboard
+  only: open a toyclone file, reach the view through the navigation, rename a channel in it, undo, redo and save. The saved file
+  equals the file that the core builds from the same edit.
 - `bluetooth.spec.ts` injects a fake `navigator.bluetooth` before the page loads, chooses the picker's Bluetooth entry and
   clicks Identify. It checks the one service filter of the request, the error that names the missing service and that
   nothing was written. The fake is not a full device: Playwright has no Web Bluetooth device emulation and the default harness page has no
