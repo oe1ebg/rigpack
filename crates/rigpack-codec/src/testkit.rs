@@ -690,6 +690,8 @@ pub mod mini {
     pub struct MiniFormat {
         spec: &'static Spec,
         pack: &'static str,
+        /// How the rows are encoded.
+        rows: EncodeOptions,
     }
 
     impl MiniFormat {
@@ -777,7 +779,7 @@ pub mod mini {
                     Error::Document("rows: expected a list of at most 4 entries".into())
                 })?;
             for (i, r) in rows.iter().enumerate() {
-                c.encode_record("mini.row", r, &mut buf, 10 + 4 * i, EncodeOptions::STRICT)?;
+                c.encode_record("mini.row", r, &mut buf, 10 + 4 * i, self.rows)?;
             }
             // the places after the last entry are empty
             for i in rows.len()..4 {
@@ -812,8 +814,21 @@ pub mod mini {
 
     /// A mini pack of id `id` over the spec of `files`.
     pub fn pack(id: &'static str, files: Vec<(&'static str, Value)>) -> &'static MiniPack {
+        pack_encoding(id, files, EncodeOptions::STRICT)
+    }
+
+    /// [`pack`] whose rows are encoded with `rows`: with [`EncodeOptions::KEEP`] a key that a row lacks is not an error.
+    pub fn pack_encoding(
+        id: &'static str,
+        files: Vec<(&'static str, Value)>,
+        rows: EncodeOptions,
+    ) -> &'static MiniPack {
         let spec = spec(files).expect("the mini spec is valid");
-        let format: &'static MiniFormat = Box::leak(Box::new(MiniFormat { spec, pack: id }));
+        let format: &'static MiniFormat = Box::leak(Box::new(MiniFormat {
+            spec,
+            pack: id,
+            rows,
+        }));
         let formats: &'static [&'static dyn Format] = Box::leak(Box::new([format as &dyn Format]));
         Box::leak(Box::new(MiniPack { id, spec, formats }))
     }

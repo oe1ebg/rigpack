@@ -871,3 +871,157 @@ fn a_call_that_gives_a_dotted_tag_writes_it_nested_and_checks_its_table() {
     let e = request_error(set(json!({"flags.mode": "b"})));
     assert!(e.contains("flags.mode") && e.contains("freq"), "{e}");
 }
+
+// ------------------------------------------------------------------------------- a tagged member without its target
+
+/// Rows with two members each: `kind` 1 names a row by `to`. The pack encodes with `options`.
+fn tagged_members(options: crate::format::walker::EncodeOptions) -> (Kit, Parsed) {
+    use crate::testkit::mini;
+    let mut files = mini::files();
+    files.retain(|(name, _)| *name != "conversion.json");
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    let marked = |mut v: Value| {
+        v["evidence"] = json!("E");
+        v["source"] = json!(["capture"]);
+        v
+    };
+    f["records"]
+        .as_array_mut()
+        .unwrap()
+        .push(marked(json!({"key": "mini.ref", "name": "R", "size": 1})));
+    let fields = f["fields"].as_array_mut().unwrap();
+    fields.retain(|x| x["key"] != "mini.row.freq");
+    for v in [
+        json!({"key": "mini.row.refs", "record": "mini.row", "offset": 0, "size": 2, "count": 2,
+            "type": "record", "element": "mini.ref", "doc_key": "refs"}),
+        json!({"key": "mini.ref.kind", "record": "mini.ref", "offset": 0, "size": 1, "type": "bits",
+            "mask": "0xC0", "doc_key": "kind"}),
+        json!({"key": "mini.ref.to", "record": "mini.ref", "offset": 0, "size": 1, "type": "bits",
+            "mask": "0x3F", "doc_key": "to"}),
+    ] {
+        let mut v = marked(v);
+        v["kind"] = json!("decoded");
+        fields.push(v);
+    }
+    f["tables"] = json!([marked(
+        json!({"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position"})
+    )]);
+    f["references"] = json!([marked(json!({"key": "r.a", "field": "mini.ref.to",
+        "path": "rows.*.refs.*.to", "table": "t.rows", "on_delete": "refuse",
+        "tag": {"field": "mini.ref.kind", "value": 1}}))]);
+    let kit = mini::kit(vec![mini::pack_encoding("mini", files, options)]);
+    let mut bytes = mini::image("M1", [(0, 0, b'p'); 4], [0x5A; 4]);
+    bytes[10] = 0x42;
+    let parsed = kit.parse(&bytes).expect("parses");
+    (kit, parsed)
+}
+
+#[test]
+fn a_tagged_member_without_its_target_is_a_request_error() {
+    use crate::format::walker::EncodeOptions;
+    for options in [EncodeOptions::STRICT, EncodeOptions::KEEP] {
+        let (kit, p) = tagged_members(options);
+        for member in [json!({"kind": 1}), json!({"kind": 1, "to": null})] {
+            let values = json!({"refs": [member, {"kind": 0, "to": 0}]});
+            let e = request_error(channels_set(&kit, &p, "t.rows", 0, &values));
+            assert!(e.contains("kind") && e.contains("to"), "{e}");
+            let e = request_error(channels_set_many(
+                &kit,
+                &p,
+                "t.rows",
+                &[(0, values.clone())],
+            ));
+            assert!(e.contains("kind") && e.contains("to"), "{e}");
+        }
+        // members that name their target
+        let values = json!({"refs": [{"kind": 1, "to": 3}, {"kind": 0, "to": 0}]});
+        let r = channels_set(&kit, &p, "t.rows", 0, &values).unwrap();
+        assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+    }
+}
+
+// ------------------------------------------------------------------------------------- a condition on a dotted key
+
+/// `freq` is editable while the nested value `opt.mode` of the row is `a`.
+#[test]
+fn a_condition_on_a_dotted_key_reads_the_nested_value() {
+    use crate::testkit::mini;
+    let mut files = mini::files();
+    files.retain(|(name, _)| *name != "conversion.json");
+    let f = &mut files[0].1;
+    let mode = f["fields"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|x| x["key"] == "mini.row.mode")
+        .unwrap();
+    mode["doc_key"] = json!("opt.mode");
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([{"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position",
+        "evidence": "E", "source": ["capture"]}]);
+    f["dependencies"] = json!([{"key": "d.freq", "record": "mini.row", "field": "mini.row.freq",
+        "condition": {"field": "mini.row.mode", "op": "eq", "value": "a"},
+        "evidence": "E", "source": ["capture"]}]);
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let image = mini::image(
+        "M1",
+        [(1, 0, b'p'), (2, 1, b'q'), (3, 0, b'r'), (4, 0, b's')],
+        [0x5A; 4],
+    );
+    let p = kit.parse(&image).unwrap();
+    let met = channels_set(&kit, &p, "t.rows", 0, &json!({"freq": 9})).unwrap();
+    assert!(met.outcome.applied, "{:?}", met.outcome.findings);
+    let broken = channels_set(&kit, &p, "t.rows", 1, &json!({"freq": 9})).unwrap();
+    assert!(!broken.outcome.applied);
+    assert_eq!(broken.outcome.findings[0].code, codes::FIELD_NOT_EDITABLE);
+    let got = channels_get(&kit, &p, "t.rows").unwrap();
+    let locked: Vec<i64> = got.locked.iter().map(|l| l.slot).collect();
+    assert_eq!(locked, [1]);
+}
+
+// ----------------------------------------------------------------------------------- what a reference result shows
+
+#[test]
+fn a_reference_shows_its_keep_values_and_the_key_of_its_name() {
+    use crate::testkit::mini;
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([{"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position",
+        "evidence": "E", "source": ["capture"]}]);
+    f["references"] = json!([{"key": "r.freq", "field": "mini.row.freq", "path": "rows.*.freq", "table": "t.rows",
+        "none": [9], "keep": [60000, 7], "on_delete": "clear", "name_field": "mini.row.tag",
+        "evidence": "E", "source": ["capture"]}]);
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let p = kit
+        .parse(&mini::image("M1", [(9, 0, b'p'); 4], [0x5A; 4]))
+        .unwrap();
+    let got = channels_get(&kit, &p, "t.rows").unwrap();
+    let freq = got.columns.iter().find(|c| c.key == "freq").unwrap();
+    let r = &freq.references.as_ref().unwrap()[0];
+    assert_eq!(r.keep, [60000, 7]);
+    assert_eq!(r.name_key.as_deref(), Some("tag"));
+}
+
+/// The member group column of the toypacket dictionary: its reference declares a name field. No list of the dictionary
+/// holds members, so the column is asked for directly.
+#[test]
+fn the_member_group_column_of_toypacket_shows_the_key_of_its_name() {
+    let spec = rigpack_spec::embed_spec!(
+        "../../../packs/toypacket/spec",
+        [
+            "fields.json",
+            "enums.json",
+            "undecoded.json",
+            "check.json",
+            "version.json",
+            "protocol.json"
+        ]
+    )
+    .expect("the toypacket spec is valid");
+    let group = spec.field("tp.member.group").unwrap();
+    let got = super::reference_infos(&spec, group, "members.*.group").expect("references");
+    assert_eq!(got[0].name_key.as_deref(), Some("name"));
+    assert_eq!(got[0].keep, [] as [i64; 0]);
+}

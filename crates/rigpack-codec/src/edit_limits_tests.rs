@@ -271,3 +271,193 @@ fn a_change_of_a_list_fits_its_tail_and_applies_the_minimum() {
         assert_eq!(!f.is_empty(), refused, "{f:?}");
     }
 }
+
+fn marked(mut v: Value) -> Value {
+    v["evidence"] = json!("E");
+    v["source"] = json!(["capture"]);
+    v
+}
+
+/// Two layouts that hold the same list of members with different counts: `main` 2 and `wide` 3. The table record is
+/// inline in the record of each layout.
+fn two_layouts() -> &'static Spec {
+    let mut files = mini::files();
+    files.retain(|(name, _)| *name != "conversion.json");
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["formats"][0]["layouts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "wide", "size": 30, "models": ["M1"]}));
+    let regions = f["regions"].as_array_mut().unwrap();
+    for r in regions.iter_mut() {
+        r["layouts"] = json!(["main", "wide"]);
+    }
+    let tail = regions.pop().unwrap();
+    for (key, layout, record) in [
+        ("mini_image.narrow", "main", "mini.narrow"),
+        ("mini_image.broad", "wide", "mini.broad"),
+    ] {
+        let mut r = tail.clone();
+        r["key"] = json!(key);
+        r["layouts"] = json!([layout]);
+        r["kind"] = json!("decoded");
+        r["record"] = json!(record);
+        r.as_object_mut().unwrap().remove("fill");
+        regions.push(r);
+    }
+    for (key, size) in [
+        ("mini.base", 1),
+        ("mini.narrow", 4),
+        ("mini.broad", 4),
+        ("mini.member", 1),
+    ] {
+        let record = marked(json!({"key": key, "name": "R", "size": size}));
+        f["records"].as_array_mut().unwrap().push(record);
+    }
+    let field = |v: Value| {
+        let mut v = marked(v);
+        v["kind"] = json!("decoded");
+        v
+    };
+    let mut fields = vec![
+        field(
+            json!({"key": "mini.base.id", "record": "mini.base", "offset": 0, "size": 1, "type": "u8",
+            "doc_key": "id"}),
+        ),
+        field(
+            json!({"key": "mini.member.to", "record": "mini.member", "offset": 0, "size": 1, "type": "u8",
+            "doc_key": "to"}),
+        ),
+    ];
+    for (record, count) in [("mini.narrow", 2), ("mini.broad", 3)] {
+        fields.push(field(
+            json!({"key": format!("{record}.base"), "record": record, "offset": 0, "size": 1,
+            "type": "record", "element": "mini.base"}),
+        ));
+        fields.push(field(
+            json!({"key": format!("{record}.members"), "record": record, "offset": 1,
+            "size": count, "count": count, "type": "record", "element": "mini.member",
+            "doc_key": "members"}),
+        ));
+    }
+    f["fields"].as_array_mut().unwrap().extend(fields);
+    f["tables"] = json!([
+        marked(
+            json!({"key": "t.items", "path": "items", "record": "mini.row", "identity": "position"})
+        ),
+        marked(
+            json!({"key": "t.lists", "path": "lists", "record": "mini.base", "identity": "position"})
+        ),
+    ]);
+    f["references"] = json!([marked(json!({"key": "r.to", "field": "mini.member.to",
+        "path": "lists.*.members.*.to", "table": "t.items", "base": 1, "none": [0], "on_delete": "clear"}))]);
+    mini::spec(files).expect("the dictionary loads")
+}
+
+#[test]
+fn a_member_list_of_two_layouts_has_the_count_of_the_layout_of_the_file() {
+    let spec = two_layouts();
+    let entry = |n: usize| {
+        let members: Vec<Value> = (1..=n).map(|i| json!({"to": i})).collect();
+        json!({"id": 7, "members": members})
+    };
+    for (layout, record, members, refused) in [
+        ("main", "mini.narrow", 2, false),
+        ("main", "mini.narrow", 3, true),
+        ("wide", "mini.broad", 3, false),
+        ("wide", "mini.broad", 4, true),
+    ] {
+        let view = crate::dump::View {
+            format: "mini_image".into(),
+            layout: layout.into(),
+            bytes: std::borrow::Cow::Owned(vec![0; 30]),
+            base: 0,
+            replaces: None,
+            note: None,
+            derived: false,
+            regions: None,
+        };
+        let loc = Locator::new(spec, &[view]);
+        let start = json!({"items": [{}, {}, {}, {}], "lists": []});
+        let mut e = Engine::new(spec, start, &loc);
+        e.apply(&Edit::Add {
+            table: "t.lists".into(),
+            at: None,
+            entry: entry(members),
+        })
+        .unwrap();
+        let codes_found: Vec<&str> = e.findings.iter().map(|f| f.code.as_str()).collect();
+        if refused {
+            assert_eq!(codes_found, [codes::TABLE_FULL], "{layout} {members}");
+            continue;
+        }
+        assert!(
+            codes_found.is_empty(),
+            "{layout} {members}: {codes_found:?}"
+        );
+        let mut bytes = vec![0; 4];
+        let codec = crate::format::walker::Codec::new(spec, crate::field_type::FieldTypes::NONE);
+        codec
+            .encode_record(
+                record,
+                &e.doc["lists"][0],
+                &mut bytes,
+                0,
+                crate::format::walker::EncodeOptions::STRICT,
+            )
+            .unwrap();
+        let mut want = vec![7, 1, 2, 3];
+        want.truncate(1 + members);
+        want.resize(4, 0);
+        assert_eq!(bytes, want);
+    }
+}
+
+/// The rows of the mini image (4) whose record is also held once elsewhere in the file: the capacity of the list of
+/// rows is that of its own place.
+#[test]
+fn a_record_held_in_a_second_place_does_not_shrink_the_list() {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([marked(
+        json!({"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position"})
+    )]);
+    let tail = &mut f["regions"][2];
+    tail["kind"] = json!("decoded");
+    tail["record"] = json!("mini.other");
+    tail.as_object_mut().unwrap().remove("fill");
+    f["records"]
+        .as_array_mut()
+        .unwrap()
+        .push(marked(json!({"key": "mini.other", "name": "O", "size": 4})));
+    f["fields"].as_array_mut().unwrap().push(marked(
+        json!({"key": "mini.other.spare", "record": "mini.other", "offset": 0, "size": 4, "count": 1,
+            "type": "record", "element": "mini.row", "doc_key": "spare", "kind": "decoded"}),
+    ));
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let image = |last: u8| {
+        mini::image(
+            "M1",
+            [(1, 0, b'a'), (2, 0, b'b'), (3, 0, b'c'), (4, 0, last)],
+            [0; 4],
+        )
+    };
+    let add = [Edit::Add {
+        table: "t.rows".into(),
+        at: None,
+        entry: json!({"freq": 9, "mode": "a", "tag": "n"}),
+    }];
+    let parsed = kit.parse(&image(0xFF)).unwrap();
+    let done = kit.edit(&parsed, &add).unwrap();
+    assert!(
+        matches!(done, crate::edit::EditOutcome::Applied(_)),
+        "{done:?}"
+    );
+    let parsed = kit.parse(&image(b'd')).unwrap();
+    let crate::edit::EditOutcome::Refused(found) = kit.edit(&parsed, &add).unwrap() else {
+        panic!("a full list takes no entry");
+    };
+    assert_eq!(found[0].code, codes::TABLE_FULL);
+}

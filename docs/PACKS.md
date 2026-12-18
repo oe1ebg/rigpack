@@ -1371,8 +1371,10 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   {"models": ["TP1B"], "capacity": 3}]`). The file's model is the model code that detection reports. A model that no
   entry names, a file without a model code and a code that `version.json` does not list have no limit from the list
   form. A slot table (its slots) and a list that a region or a counted record field stores with a `count` have their
-  capacity already. The loader refuses `capacity` on them, a model that `version.json` does not list and a model that
-  is named twice. An add at the capacity is refused with `table-full`. A file that already holds more entries parses
+  capacity already: the count of the place that holds the list at the table's own path, in the layout of the file. A
+  record that the format holds in more than one place (for example a second, smaller list of the same record in a
+  header) does not shrink the list of the table; a table path that no place matches takes the smallest count. The
+  loader refuses `capacity` on them, a model that `version.json` does not list and a model that is named twice. An add at the capacity is refused with `table-full`. A file that already holds more entries parses
   and builds as before and accepts every edit but an add.
 - **Member lists and their minimum (ADR 0046).** A member list is a counted field whose elements a reference names:
   plain values, or member records of which one field is the reference. An edit that gives it more elements than its
@@ -1387,7 +1389,8 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   counted list has no free element. A list that is already empty in the file stays as it is in any other edit. The
   loader refuses `min_members` on a field that no reference names and on a bitmap, a `count` above the field's
   `count`, a fallback target that does not fit the field or is a `none` or `keep` value, member records with more than
-  one reference field, and a member record field without a default.
+  one reference field, and a member record field without a default. A member list that the layouts of a format hold in
+  different records, each with its own `count`, has the `count` of the record that the file's layout holds.
 - **Limits in the results.** `channel_lists` gives `limits` (`capacity`, `minimum`) with what holds for every file of
   the pack, `channels_get` what holds for the opened file, and a member column or setting the field's `count` and
   `min_members`. An unknown limit is absent. Parse, import, build and check do not use these rules.
@@ -1402,7 +1405,8 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
     not supported.
   - **The loader refuses** a tag field that does not exist, is in another record, has another type, a `count`, a
     `value_select` or no `doc_key`; a tag value that does not fit the field; two references on one path with one tag
-    value; a tagged and an untagged reference on one path; and two tag fields for one field and path.
+    value; a tagged and an untagged reference on one path; two tag fields for one field and path; and a tag field that
+    is `secret` or a part of a value (`doc_part`). The error names the tag field.
   - **Edits of a table.** Add, delete and move change a value only where its tag names the table. `on_delete: refuse`
     refuses a delete only for such a value. The derived kind `referenced` counts only values with the tag of its
     reference. A stored tag that no reference names is kept, and its value is never renumbered, cleared or dropped.
@@ -1411,7 +1415,9 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
     one tag for a whole list, `drop` removes the elements only when the tag of the list names the edited table.
   - **New targets.** The edit API checks a new target, also inside a member record (with or without a tag), against
     the table that the tag of the resulting entry names (`dangling-reference`). A call that gives only the target uses
-    the stored tag. A `none` or `keep` value and a value under an unknown tag are accepted.
+    the stored tag. A `none` or `keep` value and a value under an unknown tag are accepted. A member record whose tag
+    names a reference and that has no target (or a null one) is a request error that names the tag field and the
+    target field, whatever the encoder does with a missing key.
   - **Not supported yet: a change of the tag alone.** A call that changes the tag of an existing entry or setting, also
     through a declared side effect, without giving its target (or target list) in the same call is a request error that
     names both fields, and nothing changes. So a tag among the settings cannot be changed through the settings call yet.
@@ -1434,7 +1440,8 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   - **The loader refuses** a condition on an unknown field, on a field of another record, on a secret field, on a
     field without a document key, on a field with `count`, `value_select` or `doc_part` (its document value is not one
     value of its type), and a value that the field cannot hold. The error names the reference and the field. A text is
-    compared as the field gives it back after a build (without its trailing padding).
+    compared as the field gives it back after a build (without its trailing padding); this holds for the condition
+    value as well, so an empty text or a text with padding matches a field that holds it.
   - **New names.** An edit that newly names an ineligible target is refused with `ineligible-target`: a set, a set that
     creates an entry, an add, a duplicate, a bulk set, a settings call and a declared side effect. `none` and `keep`
     values are always accepted. A value that names no live entry is still `dangling-reference`.
@@ -1444,6 +1451,9 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   - **Referrers.** An edit that makes a referenced, until then eligible target ineligible (itself, through a side
     effect or through a derived value) is refused, with one finding per referrer. A value in a slot that is not live is
     no referrer. A move with `on_move: stay` is not checked for eligibility: it names other entries as before.
+  - **Derived values.** The rules are judged on the document after the derived values are recomputed, and what was
+    eligible before is judged on the recomputed document before the edit. A stale stored derived value does not make
+    an edit that leaves the reference and its target alone a refused one.
   - **A bulk set** is judged item by item in the order of the call. The call is atomic.
   - **Fallbacks.** A delete with `on_delete: fallback` that would set an ineligible fallback entry is refused with
     `ineligible-target`; in a `position` table this includes the neighbour that replaces a deleted fallback entry. The

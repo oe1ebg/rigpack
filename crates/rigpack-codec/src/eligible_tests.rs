@@ -5,7 +5,8 @@ use serde_json::{json, Value};
 
 use crate::check::codes;
 use crate::edit_api::{
-    channels_add, channels_get, channels_set, settings_get, settings_set, Outcome,
+    channels_add, channels_get, channels_set, channels_set_many, settings_get, settings_set,
+    Outcome,
 };
 use crate::testkit::mini;
 use crate::{Kit, Parsed};
@@ -207,4 +208,218 @@ fn a_text_is_judged_without_its_trailing_padding() {
     let doc = |tag: &str| json!({"rows": [{"tag": tag, "freq": 0}]});
     assert_eq!(super::broken(spec, &doc("a"), &doc(" ")).len(), 1);
     assert!(super::broken(spec, &doc("a"), &doc("b")).is_empty());
+}
+
+// ------------------------------------------------------------------------------------ recompute, side effects, bulk
+
+fn marked(mut v: Value) -> Value {
+    v["evidence"] = json!("E");
+    v["source"] = json!(["capture"]);
+    v
+}
+
+/// [`files`] without its side effect, with `rows.*.mode` derived as a copy of the setting `mode`: a change of the
+/// setting changes a condition field of every row.
+fn derived_files() -> Vec<(&'static str, Value)> {
+    let mut files = files();
+    let f = &mut files[0].1;
+    f.as_object_mut().unwrap().remove("dependencies");
+    f["derived"] = json!([marked(
+        json!({"key": "x.mode", "kind": "copy", "field": "mini.row.mode",
+        "target": "rows.*.mode", "from": "settings.mode"})
+    )]);
+    files
+}
+
+/// A kit over `files` and an image whose setting `level` names `level`, with the setting `mode` and the stored modes of
+/// the rows.
+fn image_with(
+    files: Vec<(&'static str, Value)>,
+    level: u8,
+    mode: u8,
+    rows: [u8; 4],
+) -> (Kit, Parsed) {
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let [a, b, c, d] = rows.map(|m| (1, m, b'a'));
+    let mut bytes = mini::image("M1", [a, b, c, d], [0x5A; 4]);
+    bytes[4] = level;
+    bytes[5] = mode;
+    let parsed = kit.parse(&bytes).unwrap();
+    (kit, parsed)
+}
+
+#[test]
+fn a_target_that_a_derived_value_makes_ineligible_refuses_the_edit() {
+    let (kit, p) = image_with(derived_files(), 0, 0, [0; 4]);
+    let r = settings_set(&kit, &p, "mode", &json!("c")).unwrap();
+    refused(&r.outcome, "settings.level");
+    assert!(
+        settings_set(&kit, &p, "mode", &json!("b"))
+            .unwrap()
+            .outcome
+            .applied
+    );
+}
+
+#[test]
+fn a_target_that_a_side_effect_makes_ineligible_refuses_the_edit() {
+    let mut files = files();
+    files[0].1["dependencies"] = json!([marked(json!({"key": "d.freq", "record": "mini.row",
+        "field": "mini.row.freq",
+        "effects": [{"target": "mini.row.tag", "set": "x", "when": {"op": "eq", "value": 7}}]}))]);
+    let (kit, p) = image_with(files, 0, 0, [0; 4]);
+    let r = channels_set(&kit, &p, "t.rows", 0, &json!({"freq": 7})).unwrap();
+    refused(&r.outcome, "settings.level");
+    assert!(
+        channels_set(&kit, &p, "t.rows", 1, &json!({"freq": 7}))
+            .unwrap()
+            .outcome
+            .applied
+    );
+}
+
+#[test]
+fn one_item_of_a_bulk_set_that_makes_the_target_ineligible_refuses_all() {
+    let (kit, p) = image_with(files(), 0, 0, [0; 4]);
+    let items = [(1, json!({"freq": 5})), (0, json!({"tag": "x"}))];
+    let r = channels_set_many(&kit, &p, "t.rows", &items).unwrap();
+    refused(&r.outcome, "settings.level");
+}
+
+/// The stored derived modes are stale: the setting says `c`, the rows hold `a`. An edit that touches neither the
+/// reference nor its target is not refused.
+#[test]
+fn a_stale_derived_value_does_not_block_an_unrelated_edit() {
+    let (kit, p) = image_with(derived_files(), 0, 2, [0; 4]);
+    let r = settings_set(&kit, &p, "name", &json!("zz")).unwrap();
+    assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+    let r = channels_set(&kit, &p, "t.rows", 0, &json!({"freq": 8})).unwrap();
+    assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+    let done = kit
+        .edit(
+            &p,
+            &[crate::edit::Edit::Move {
+                table: "t.rows".into(),
+                from: 2,
+                to: 3,
+            }],
+        )
+        .unwrap();
+    assert!(
+        matches!(done, crate::edit::EditOutcome::Applied(_)),
+        "{done:?}"
+    );
+    // a new name for a row that is not eligible is still refused
+    let r = settings_set(&kit, &p, "level", &json!(1)).unwrap();
+    refused(&r.outcome, "settings.level");
+}
+
+// ------------------------------------------------------------------------------------ condition texts
+
+/// The broken values of a text condition on the tag of a row, between a document that names row 0 nowhere and one that
+/// names row `named`.
+fn text_broken(padding: &str, op: &str, value: &str, tag: &str) -> bool {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    let field = f["fields"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|x| x["key"] == "mini.row.tag")
+        .unwrap();
+    field["padding"] = json!(padding);
+    f["tables"] = json!([marked(
+        json!({"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position"})
+    )]);
+    f["references"] = json!([marked(
+        json!({"key": "r.freq", "field": "mini.row.freq", "path": "rows.*.freq",
+        "table": "t.rows", "none": [9], "on_delete": "clear",
+        "eligible": [{"field": "mini.row.tag", "op": op, "value": value}]})
+    )]);
+    let spec = mini::spec(files).expect("loads");
+    let doc = |freq: i64| json!({"rows": [{"tag": tag, "freq": freq}]});
+    !super::broken(spec, &doc(9), &doc(0)).is_empty()
+}
+
+#[test]
+fn an_empty_or_padded_condition_text_matches_the_field_that_holds_it() {
+    for padding in ["0x20", "0x00"] {
+        for (value, tag) in [("", ""), (" ", " "), ("a ", "a ")] {
+            assert!(
+                !text_broken(padding, "eq", value, tag),
+                "{padding} {value:?}"
+            );
+            assert!(
+                text_broken(padding, "ne", value, tag),
+                "{padding} {value:?}"
+            );
+        }
+        assert!(text_broken(padding, "eq", "", "b"), "{padding}");
+        assert!(!text_broken(padding, "ne", "", "b"), "{padding}");
+    }
+}
+
+// ------------------------------------------------------------------------------------ a list fallback
+
+/// Slots whose `freq` lists rows (stored in a list here): a delete of a named row puts in the fallback row, which the
+/// tag `x` makes ineligible.
+fn fallback_spec() -> &'static rigpack_spec::Spec {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([
+        marked(
+            json!({"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position"})
+        ),
+        marked(
+            json!({"key": "t.slots", "path": "slots", "record": "mini.row", "identity": "slot",
+            "live": "live"})
+        ),
+    ]);
+    f["references"] = json!([marked(
+        json!({"key": "r.freq", "field": "mini.row.freq", "path": "slots.*.freq",
+        "table": "t.rows", "on_delete": "fallback", "fallback": 0,
+        "eligible": [{"field": "mini.row.tag", "op": "ne", "value": "x"}]})
+    )]);
+    mini::spec(files).expect("loads")
+}
+
+/// Delete row 1 with the fallback row 0 of tag `tag`; the slots hold `first` and `second`, `live` lists the used ones.
+fn delete_named(tag: &str, first: Value, second: Value, live: Value) -> (Value, Vec<String>) {
+    let spec = fallback_spec();
+    let loc = crate::edit::Locator::new(spec, &[]);
+    let doc = json!({"rows": [{"tag": tag}, {"tag": "a"}], "slots": [{"freq": first}, {"freq": second}],
+        "live": live});
+    let mut e = crate::edit::Engine::new(spec, doc, &loc);
+    e.apply(&crate::edit::Edit::Delete {
+        table: "t.rows".into(),
+        index: 1,
+    })
+    .unwrap();
+    let found = e
+        .findings
+        .iter()
+        .map(|f| format!("{} {}", f.code, f.path.clone().unwrap_or_default()))
+        .collect();
+    (e.doc, found)
+}
+
+#[test]
+fn a_delete_does_not_put_an_ineligible_fallback_into_a_list() {
+    let (_, found) = delete_named("x", json!([1]), json!([]), json!([0, 1]));
+    assert_eq!(
+        found,
+        [format!("{} slots.0.freq", codes::INELIGIBLE_TARGET)]
+    );
+    let (d, found) = delete_named("a", json!([1]), json!([]), json!([0, 1]));
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(d["slots"][0]["freq"], json!([0]));
+}
+
+#[test]
+fn a_dead_slot_of_a_list_is_not_judged_on_a_delete() {
+    let (d, found) = delete_named("x", json!([0]), json!([1]), json!([0]));
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(d["slots"][1]["freq"], json!([0]));
 }
