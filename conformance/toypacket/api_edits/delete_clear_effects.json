@@ -1,0 +1,32 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_delete",
+  "list": "tp.lists",
+  "slots": [
+   2
+  ]
+ },
+ "covers": [
+  "delete",
+  "id",
+  "clear",
+  "dependency-effects"
+ ],
+ "description": "Deleting the list with id 2, the home list of the index, clears the home list: its dependency rule sets the home channel to 255.",
+ "name": "delete_clear_effects",
+ "outcome": {
+  "effects": [
+   {
+    "action": "set",
+    "cause": "home_list",
+    "new": 255,
+    "old": 3,
+    "target": "home"
+   }
+  ],
+  "file": "delete_clear_effects.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

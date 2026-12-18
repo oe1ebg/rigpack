@@ -425,10 +425,21 @@ fn the_api_edit_cases_replay_through_the_edit_api() {
         "fallback-member",
         "min-members",
         "tag",
+        "clear",
     ] {
         assert!(
             s.covers.get(kind).copied().unwrap_or(0) > 0,
             "{kind}: {s:?}"
+        );
+    }
+    // the delete that clears a reference fires the referrer's effects (F41), and a locked companion refuses it
+    for case in ["delete_clear_effects", "delete_clear_locked"] {
+        assert!(
+            root()
+                .join("api_edits")
+                .join(format!("{case}.json"))
+                .is_file(),
+            "{case}"
         );
     }
 }

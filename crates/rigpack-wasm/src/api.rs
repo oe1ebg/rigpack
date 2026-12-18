@@ -471,7 +471,10 @@ pub fn channels_delete(
     let parsed = document_parsed(kit, document, template)?;
     let mut r = edit_api::channels_delete(kit, &parsed, list, slots)?;
     let bytes = r.outcome.bytes.take();
-    Ok(edited(json_of(&r)?, bytes))
+    // the applied dependency effects of the referrers that the delete cleared (not in the CLI and MCP result)
+    let mut facts = json_of(&r)?;
+    facts["effects"] = json_of(&r.effects)?;
+    Ok(edited(facts, bytes))
 }
 
 /// Add one entry to a list, at the next free place or at `at` (the input is not changed).

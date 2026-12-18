@@ -142,14 +142,17 @@ setting data (`type`, `references`, `limits`) and from the entries of the target
   References that only get another number are counted. Every other value that differs is listed: in the lists, in the settings
   and in the rest of the document. A list of the document that only gets shorter or longer is not walked (it follows the
   entries that exist). "No other value changes" shows only when there is none. A refused delete lists its referrers, with a
-  button for each field that the UI can edit.
+  button for each field that the UI can edit. A reference that the delete clears can fire the dependency effects of its referrer
+  (row F41). The confirmation then lists each companion field that changes, with its place, its old and its new value and the
+  field whose clearing caused it, once (not again among the other values). When a lock forbids the change of a companion field,
+  the core refuses the delete: the confirmation shows the finding and offers no Delete button.
 
 Open points, with the owner's decisions of 2026-12-18:
 
 | Point | Decision | Reason |
 |---|---|---|
 | Groups of fixed slots (N4) | blocked | the core row F48 is not built |
-| Companion resets (the rest of N6) | blocked | the core row F41 is not built |
+| Companion resets (the rest of N6) | built | the trial delete of the core reports the dependency effects of a cleared reference (row F41) |
 | Declared substitute names (N13) | blocked | needs a schema change of the dictionary |
 | A dictionary property for the name field of a list and for the meaning of a member order | blocked | needs a schema change |
 | Target names in the grid cells | built | from the existing `name_key` data, a change of the UI only |

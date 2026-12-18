@@ -1025,3 +1025,104 @@ fn the_member_group_column_of_toypacket_shows_the_key_of_its_name() {
     assert_eq!(got[0].name_key.as_deref(), Some("name"));
     assert_eq!(got[0].keep, [] as [i64; 0]);
 }
+
+/// The rows of `tagged_settings`, a reference of the level to the rows that a delete clears (level 4 with the base 1 names row 3),
+/// and the dependency rules `rules`: the made-up chain level -> mode -> name and, optionally, a lock on the mode.
+fn clearing_level(rules: Value) -> (Kit, Parsed) {
+    let (kit, p) = tagged_settings(|f| {
+        f["references"] = json!([{"key": "r.lv", "field": "mini.settings.level", "path": "settings.level",
+            "table": "t.rows", "base": 1, "none": [9], "on_delete": "clear", "evidence": "E",
+            "source": ["capture"]}]);
+        f["dependencies"] = rules;
+    });
+    named_row_three(kit, p)
+}
+
+/// The same file with the level 4: with the base 1 it names row 3.
+fn named_row_three(kit: Kit, p: Parsed) -> (Kit, Parsed) {
+    let set = settings_set(&kit, &p, "level", &json!(4)).unwrap();
+    let p = kit.parse(&set.outcome.bytes.expect("bytes")).unwrap();
+    (kit, p)
+}
+
+fn level_rules(extra: Option<Value>) -> Value {
+    let mut rules = vec![
+        json!({"key": "r.d_level", "record": "mini.settings", "field": "mini.settings.level",
+            "effects": [{"target": "mini.settings.mode", "set": "b", "when": {"op": "eq", "value": 9}}],
+            "evidence": "E", "source": ["capture"]}),
+        json!({"key": "r.d_mode", "record": "mini.settings", "field": "mini.settings.mode",
+            "effects": [{"target": "mini.settings.name", "set": "zz", "when": {"op": "eq", "value": "b"}}],
+            "evidence": "E", "source": ["capture"]}),
+    ];
+    rules.extend(extra);
+    Value::Array(rules)
+}
+
+/// A delete that clears a reference fires the referrer's effects, and only the first of a chain (F41).
+#[test]
+fn a_delete_that_clears_a_reference_fires_the_referrers_effects_without_cascade() {
+    let (kit, p) = clearing_level(level_rules(None));
+    let done = channels_delete(&kit, &p, "t.rows", &[3]).unwrap();
+    assert!(done.outcome.applied, "{:?}", done.outcome.findings);
+    let doc = done.outcome.document.expect("a document");
+    assert_eq!(doc["settings"]["level"], json!(9));
+    assert_eq!(doc["settings"]["mode"], json!("b"));
+    assert_eq!(doc["settings"]["name"], json!("xy"), "no cascade");
+    let got = serde_json::to_value(&done.effects).unwrap();
+    assert_eq!(
+        got,
+        json!([{"target": "mode", "action": "set", "old": "a", "new": "b", "cause": "level"}])
+    );
+    // the built bytes carry the effect
+    let again = kit.parse(&done.outcome.bytes.expect("bytes")).unwrap();
+    let back = again.export(ExportOptions::default()).unwrap();
+    assert_eq!(back["settings"]["mode"], json!("b"));
+}
+
+/// A delete that clears nothing, or that is refused, fires no effect.
+#[test]
+fn a_delete_that_clears_no_reference_fires_no_effect() {
+    let (kit, p) = clearing_level(level_rules(None));
+    let before = p.export(ExportOptions::default()).unwrap();
+    // row 0 is not the row that the level names: the level is renumbered, not cleared
+    let done = channels_delete(&kit, &p, "t.rows", &[0]).unwrap();
+    assert!(done.outcome.applied && done.effects.is_empty());
+    let doc = done.outcome.document.expect("a document");
+    assert_eq!(doc["settings"]["level"], json!(3));
+    assert_eq!(doc["settings"]["mode"], before["settings"]["mode"]);
+    // a refused delete: the reference refuses instead of clearing
+    let (rk, rp) = tagged_settings(|f| {
+        f["references"] = json!([{"key": "r.lv", "field": "mini.settings.level",
+            "path": "settings.level", "table": "t.rows", "base": 1, "none": [9], "on_delete": "refuse",
+            "evidence": "E", "source": ["capture"]}]);
+        f["dependencies"] = level_rules(None);
+    });
+    let (rk, rp) = named_row_three(rk, rp);
+    let refused = channels_delete(&rk, &rp, "t.rows", &[3]).unwrap();
+    assert!(!refused.outcome.applied && refused.outcome.document.is_none());
+    assert!(refused.effects.is_empty());
+}
+
+/// A companion that a lock forbids to change refuses the delete (F41).
+#[test]
+fn a_locked_companion_refuses_the_delete_that_would_change_it() {
+    let lock = |value: i64| {
+        level_rules(Some(json!({"key": "r.l_mode", "record": "mini.settings",
+            "field": "mini.settings.mode",
+            "condition": {"field": "mini.settings.level", "op": "eq", "value": value},
+            "evidence": "E", "source": ["capture"]})))
+    };
+    // the mode is editable only while the level is 5: the cleared level 9 locks it
+    let (kit, p) = clearing_level(lock(5));
+    let refused = channels_delete(&kit, &p, "t.rows", &[3]).unwrap();
+    assert!(!refused.outcome.applied && refused.outcome.document.is_none());
+    assert!(refused.effects.is_empty() && refused.removed == 0);
+    assert_eq!(refused.outcome.findings.len(), 1);
+    assert_eq!(refused.outcome.findings[0].code, codes::FIELD_NOT_EDITABLE);
+    assert!(refused.outcome.findings[0].message.contains("mode"));
+    // the lock condition is met by the cleared level: the delete goes through
+    let (kit, p) = clearing_level(lock(9));
+    let done = channels_delete(&kit, &p, "t.rows", &[3]).unwrap();
+    assert!(done.outcome.applied);
+    assert_eq!(done.effects.len(), 1);
+}

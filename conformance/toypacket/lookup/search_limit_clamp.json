@@ -44,6 +44,18 @@
     },
     {
      "dictionary": "toypacket/fields",
+     "doc": "A home list that becomes none (a change, or a delete of the list that clears it) sets the home channel to 255, the last used channel.",
+     "key": "tp.dep_home_list",
+     "section": "dependencies"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "The home channel can be set unless the file holds 7 channels.",
+     "key": "tp.dep_home",
+     "section": "dependencies"
+    },
+    {
+     "dictionary": "toypacket/fields",
      "doc": "Entries of the directory; derived on build.",
      "key": "tp.header.table_count",
      "section": "fields"
@@ -757,8 +769,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 123,
-   "total": 123
+   "shown": 125,
+   "total": 125
   }
  },
  "name": "search_limit_clamp",

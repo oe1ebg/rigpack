@@ -1,0 +1,30 @@
+{
+ "base": "files/image_d_lock.tpimg",
+ "call": {
+  "fn": "channels_delete",
+  "list": "tp.lists",
+  "slots": [
+   2
+  ]
+ },
+ "covers": [
+  "delete",
+  "id",
+  "clear",
+  "dependency-refused"
+ ],
+ "description": "The file holds 7 channels, so the home channel is locked: the delete that would set it is refused.",
+ "name": "delete_clear_locked",
+ "outcome": {
+  "findings": [
+   {
+    "code": "field-not-editable",
+    "offset": 307,
+    "region": "tp_image.index",
+    "severity": "error"
+   }
+  ],
+  "kind": "refused"
+ },
+ "schema_version": "1.0.0"
+}

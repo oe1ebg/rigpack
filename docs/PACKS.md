@@ -1736,11 +1736,22 @@ a pack holds no rule in code.
   with the code `field-not-editable`, the field's offset and region, and a message that names the field and the condition
   field and holds no value. A request may change the condition field and the dependent field together, and a locked
   field re-sent with its current value is not a change. A created entry is checked for the given fields that differ from
-  their default. Rules do not apply to `channels_delete`, `channel_lists` or file-only columns.
+  their default. Rules do not apply to `channel_lists` or file-only columns, and `channels_delete` checks no condition of its own
+  (see "A delete that clears a reference" below).
 - **Side effects.** An applied edit applies every effect whose `when` holds in the same edit, before the one build of the
   file. Effects do not cascade, a target's own condition does not stop one, and a value that the same request sets for the
   target wins. The result lists them in `effects`, always present: `target`, `action` (`set` or `reset`), `old`, `new` and
   `cause` (the changed field); a target that would not change is not listed. A refused edit has an empty list.
+- **A delete that clears a reference.** When `channels_delete` clears a reference (`on_delete` `clear` or `gap`: the
+  referrer's value becomes its `none` value), the referrer's record fires the effects that its rules declare for that
+  field, as a set would, with the cleared value as the new value of the field. A reference that is only renumbered or
+  kept, or that falls back or drops, fires nothing. Each cleared referrer gets its own effects. Effects do not cascade: a
+  field that an effect changes fires no more effects, and an effect never deletes or changes a reference. A companion that
+  would not change is not listed. When a lock (a condition on the companion field) is not met on the record after the
+  effects, the whole delete is refused with `field-not-editable`; nothing is deleted. The Rust result, the Python, wasm and
+  JS delete results list the effects in `effects` (`target`, `action`, `old`, `new`, `cause`; an empty list for a refused
+  delete or one that clears nothing). The CLI `channels delete` and the MCP `doc_channels_delete` results do not carry the
+  key yet (the ADR 0048 schema follow-up). No new dictionary property is needed.
 - **Field info.** Every field info (`channels_get` columns, `settings_get` settings) adds `editable`, `blocked_by` (the
   condition field when it is not editable, else null), `condition` and `effects` (the declared rule, null and an empty
   list without one). For a setting `editable` reflects the document; for a column it is false only for a read-only field,

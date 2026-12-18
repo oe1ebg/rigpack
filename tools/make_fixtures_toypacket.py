@@ -697,8 +697,10 @@ def edit_images():
     d_eligible = d_image('TP1A', bad, zones, [py_item(id=8, name='Dora', members=[2], priority=6),
                                               py_item(id=5, name='Gama', members=[6], priority=6)],
                          py_index(slots=[2, 4, 0, 0, 0, 0, 0, 0], home=3))
+    # 7 channels: the made-up rule locks the home channel of the index (F41, delete that clears a reference)
+    d_lock = d_image('TP1A', chans + [chan(433800, 'Sev', 1, 1, 0)], zones, [dict(it) for it in lists], dict(index))
     return {'image_d_lists': d_lists, 'image_d_min': d_min, 'image_d_stale': d_stale, 'image_d_full': d_full,
-            'image_d_eligible': d_eligible}
+            'image_d_eligible': d_eligible, 'image_d_lock': d_lock}
 
 
 def clone(im):
@@ -1016,6 +1018,28 @@ def api_edit_cases(images):
          {'fn': 'channels_delete', 'list': 'tp.channels', 'slots': [2]}, None, base_name='image_d_full',
          findings=[{'code': 'min-members', 'severity': 'error', 'offset': table_at(full, 'index'),
                     'region': 'tp_image.index'}])
+    # a delete that clears a reference fires the dependency effects of the referrer (F41): deleting the list that the
+    # index names as home list clears it, and the made-up rule sets the home channel to 255. No cascade.
+    im = clone(base)
+    t = tables_of(im)
+    del t['lists'][1][1]
+    t['index'][1][0].update(home_list=0, home=255)
+    case('delete_clear_effects', 'Deleting the list with id 2, the home list of the index, clears the home list: its '
+         'dependency rule sets the home channel to 255.', ['delete', 'id', 'clear', 'dependency-effects'],
+         {'fn': 'channels_delete', 'list': 'tp.lists', 'slots': [2]}, py_derive(im),
+         effects=[{'target': 'home', 'action': 'set', 'old': 3, 'new': 255, 'cause': 'home_list'}])
+    # a delete of a list that no clearing reference names fires nothing
+    im = clone(base)
+    del tables_of(im)['lists'][1][0]
+    case('delete_no_effects', 'Deleting the list with id 7, which no clearing reference names, fires no effect.',
+         ['delete', 'id', 'dependency-effects'], {'fn': 'channels_delete', 'list': 'tp.lists', 'slots': [7]},
+         py_derive(im), effects=[])
+    # the home channel is locked while the file holds 7 channels: the companion change is refused, nothing is deleted
+    case('delete_clear_locked', 'The file holds 7 channels, so the home channel is locked: the delete that would set '
+         'it is refused.', ['delete', 'id', 'clear', 'dependency-refused'],
+         {'fn': 'channels_delete', 'list': 'tp.lists', 'slots': [2]}, None, base_name='image_d_lock',
+         findings=[{'code': 'field-not-editable', 'severity': 'error',
+                    'offset': table_at(images['image_d_lock'], 'index') + 8, 'region': 'tp_image.index'}])
     # eligible targets (ADR 0046): a list takes no member named Air and no AM priority channel, the home channel is no
     # AM channel
     def list_set(name, text, covers, slot, values, result=None, findings=None, base_name='image_d_lists'):

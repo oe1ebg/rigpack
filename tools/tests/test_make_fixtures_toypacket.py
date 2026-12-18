@@ -502,6 +502,23 @@ def test_every_toypacket_api_edit_case_follows_the_schema_and_is_reproducible():
         assert len(out) == len(plain) and sum(a != b for a, b in zip(out, plain)) == 1, name
 
 
+def test_the_delete_that_clears_a_reference_has_effect_cases_and_a_lock_refusal():
+    files = tp.build_fixtures()
+    api = lambda name: json.loads(files['toypacket/api_edits/%s.json' % name])  # noqa: E731
+    done = api('delete_clear_effects')
+    assert done['outcome']['effects'] == [{'target': 'home', 'action': 'set', 'old': 3, 'new': 255, 'cause': 'home_list'}]
+    assert api('delete_no_effects')['outcome']['effects'] == []
+    locked = api('delete_clear_locked')
+    assert locked['outcome']['kind'] == 'refused' and locked['base'] == 'files/image_d_lock.tpimg'
+    assert [f['code'] for f in locked['outcome']['findings']] == ['field-not-editable']
+    # the file after the delete differs from the base in the list table, the home list and the home channel only
+    base = files['toypacket/files/image_d_lists.tpimg']
+    out = files['toypacket/api_edits/delete_clear_effects.tpimg']
+    assert len(out) == len(base) - 21 and out != base
+    # the lock image holds one more channel than the base image
+    assert len(files['toypacket/files/image_d_lock.tpimg']) == len(base) + 16
+
+
 def test_the_lookup_cases_cover_every_function_and_follow_their_schema(files):
     cases = [json.loads(v) for p, v in files.items() if p.startswith('toypacket/lookup/')]
     assert {c['call']['fn'] for c in cases} == {'dict_lookup', 'dict_search', 'spec_version', 'command_describe'}

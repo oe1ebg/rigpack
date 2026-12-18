@@ -2215,6 +2215,41 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp.dep_home_list",
+   "record": "tp.index",
+   "field": "tp.index.home_list",
+   "effects": [
+    {
+     "target": "tp.index.home",
+     "set": 255,
+     "when": {
+      "op": "eq",
+      "value": 0
+     }
+    }
+   ],
+   "doc": "A home list that becomes none (a change, or a delete of the list that clears it) sets the home channel to 255, the last used channel.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dep_home",
+   "record": "tp.index",
+   "field": "tp.index.home",
+   "condition": {
+    "field": "tp.index.channel_total",
+    "op": "ne",
+    "value": 7
+   },
+   "doc": "The home channel can be set unless the file holds 7 channels.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "masks": [

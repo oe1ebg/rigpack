@@ -54,8 +54,9 @@ def test_channels_set_changes_only_the_slot_and_returns_the_file_as_bytes():
 def test_channels_delete_and_settings_set_return_bytes_when_applied():
     data, doc = lossless("toyclone")
     d = rk.channels_delete(doc, "tc.channels", [1], template=data)
-    assert set(d) == shape("channels_delete") | {"data"} and d["applied"] is True
-    assert isinstance(d["data"], bytes)
+    # `effects` is at run time only: the dictionary shape follows with the ADR 0048 schema follow-up
+    assert set(d) == shape("channels_delete") | {"data", "effects"} and d["applied"] is True
+    assert isinstance(d["data"], bytes) and d["effects"] == []
     pdata, pdoc = lossless("toypacket")
     name = rk.settings_get(pdoc, template=pdata)["settings"][0]["key"]
     old = rk.settings_get(pdoc, name, template=pdata)
@@ -195,3 +196,20 @@ def test_the_presentation_data_is_in_the_columns_and_settings_only_when_declared
 def test_a_list_and_its_member_column_carry_their_limits():
     lists = rk.channel_lists("toypacket")["lists"]
     assert lists[0]["limits"] == {"minimum": 1} and lists[1]["limits"] == {"capacity": 6}
+
+
+def test_a_delete_that_clears_a_reference_reports_the_effects_of_its_referrer():
+    base = toypacket_image("image_d_lists")
+    doc = rk.export(base, lossless=True)
+    done = rk.channels_delete(doc, "tp.lists", [2], template=base)
+    assert done["applied"] is True
+    assert done["effects"] == [{"target": "home", "action": "set", "old": 3, "new": 255, "cause": "home_list"}]
+    assert rk.export(done["data"], lossless=True)["index"]["home"] == 255
+    # the delete of a list that no clearing reference names fires nothing
+    assert rk.channels_delete(doc, "tp.lists", [7], template=base)["effects"] == []
+    # the home channel is locked while the file holds 7 channels: the delete is refused
+    lock = toypacket_image("image_d_lock")
+    refused = rk.channels_delete(rk.export(lock, lossless=True), "tp.lists", [2], template=lock)
+    assert refused["applied"] is False and refused["document"] is None and "data" not in refused
+    assert refused["effects"] == [] and [f["code"] for f in refused["findings"]] == ["field-not-editable"]
+
