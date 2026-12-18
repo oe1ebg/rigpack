@@ -220,6 +220,7 @@ export class Session implements Readable<SessionState> {
   /** The number of the request that is waited for, by kind; a cancelled request has none, so its file is ignored. */
   private waiting: Partial<Record<PendingKind, number>> = {};
   private requests = 0;
+  private fromFile = true;
 
   constructor(private readonly api: RigpackApi) {}
 
@@ -261,6 +262,24 @@ export class Session implements Readable<SessionState> {
 
   /** Open bytes: the format is found by content; `check` runs first and its findings are state. A failure keeps the open document. */
   open(name: string, bytes: Uint8Array): boolean {
+    return this.openFrom(true, name, bytes);
+  }
+
+  /** Whether the current source was opened from a file; false for a radio read, an import and a revert. Read by the recent-files report. */
+  get sourceFromFile(): boolean {
+    return this.fromFile;
+  }
+
+  private openFrom(fromFile: boolean, name: string, bytes: Uint8Array): boolean {
+    this.fromFile = fromFile;
+    try {
+      return this.openBytes(name, bytes);
+    } finally {
+      this.fromFile = true;
+    }
+  }
+
+  private openBytes(name: string, bytes: Uint8Array): boolean {
     const loaded = loadSource(this.api, name, bytes);
     if (!loaded.ok) return this.fail(`${name}: ${loaded.error}`);
     this.undoStack = [];
@@ -362,7 +381,7 @@ export class Session implements Readable<SessionState> {
   revert(): boolean {
     const s = this.state.source;
     if (!s) return false;
-    return this.open(s.name, s.bytes);
+    return this.openFrom(false, s.name, s.bytes);
   }
 
   // --- edits (always through the edit functions) -----------------------------------------------------------------------
@@ -791,7 +810,7 @@ export class Session implements Readable<SessionState> {
     if (!built.ok) return this.fail(`${name}: ${built.error}`);
     const source = this.state.source;
     const ext = source && source.kind === 'file' ? extensionOf(source.name) : '';
-    return this.open(`${stemOf(name)}${ext}`, built.value.data);
+    return this.openFrom(false, `${stemOf(name)}${ext}`, built.value.data);
   }
 
   async importWith(platform: Platform): Promise<boolean> {
@@ -921,9 +940,9 @@ export class Session implements Readable<SessionState> {
     return { ok: true, value: this.regionCache.map };
   }
 
-  /** Open an image read from a radio like a file. */
+  /** Open an image read from a radio like a file; it does not count as a file opened (no recent entry). */
   openImage(name: string, bytes: Uint8Array): boolean {
-    return this.open(name, bytes);
+    return this.openFrom(false, name, bytes);
   }
 }
 

@@ -103,4 +103,18 @@ describe('recording', () => {
     stop();
     expect(names).toEqual(['a.bin', 'b.bin']);
   });
+
+  it('leaves out a source that was not opened from a file', () => {
+    const state = writable<{ source: { name: string; bytes: Uint8Array } | null }>({ source: null });
+    const marked = { subscribe: state.subscribe.bind(state), sourceFromFile: true };
+    const names: string[] = [];
+    const stop = recordOpens(marked, (f) => names.push(f.name));
+    marked.sourceFromFile = false;
+    state.set({ source: file('radio.img') });
+    state.set({ source: file('import.bin') });
+    marked.sourceFromFile = true;
+    state.set({ source: file('opened.bin') });
+    stop();
+    expect(names).toEqual(['opened.bin']);
+  });
 });

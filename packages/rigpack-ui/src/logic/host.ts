@@ -101,15 +101,15 @@ export function recordingPlatform(platform: Platform, record: (file: OpenedFile)
   return wrapped;
 }
 
-/** Record every file that the session opens from now on. */
+/** Record every file that the session opens from now on. A source that is no file (radio read, import, revert) is left out. */
 export function recordOpens(
-  session: Readable<{ source: { name: string; bytes: Uint8Array } | null }>,
+  session: Readable<{ source: { name: string; bytes: Uint8Array } | null }> & { readonly sourceFromFile?: boolean },
   record: (file: OpenedFile) => void,
 ): () => void {
   let first = true;
   let last: unknown = null;
   return session.subscribe(({ source }) => {
-    if (!first && source && source !== last) record({ name: source.name, bytes: source.bytes });
+    if (!first && source && source !== last && session.sourceFromFile !== false) record({ name: source.name, bytes: source.bytes });
     first = false;
     last = source;
   });
