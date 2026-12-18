@@ -47,6 +47,26 @@ export function sessionRefs(
   });
 }
 
+/**
+ * The resolved references of every column that has them, by column key, from the working document. Each target list is read
+ * once.
+ */
+export function columnRefs(
+  session: Parameters<typeof sessionRefs>[0],
+  columns: ReadonlyArray<{ key: string; references?: ColumnReference[] }>,
+): Map<string, Resolved[]> {
+  const read = new Map<string, ReturnType<typeof session.channels>>();
+  const once = {
+    lists: () => session.lists(),
+    channels: (list: string) => {
+      const got = read.get(list) ?? session.channels(list);
+      read.set(list, got);
+      return got;
+    },
+  };
+  return new Map(columns.filter((c) => c.references).map((c) => [c.key, sessionRefs(once, c.references)] as const));
+}
+
 /** The targets of each reference: the live entries of its list with their address and name. */
 export function resolveRefs(references: readonly ColumnReference[], lists: readonly ChannelList[], get: Entries): Resolved[] {
   return references.map((ref): Resolved => {
@@ -167,6 +187,30 @@ export function pointedText(p: Pointed): string {
     case 'unknown':
       return typeof p.raw === 'string' ? p.raw : JSON.stringify(p.raw);
   }
+}
+
+/**
+ * The text of a cell of a reference field: each stored number with the name of its target (`2: Beta`), the members of a
+ * collection in their stored order. A value without a target or without a name stays the stored value. `null` when no value of
+ * the cell points at a named target: the cell then shows what it shows for any field.
+ */
+export function namedCell(field: RefField, resolved: readonly Resolved[], entry: Rec): string | null {
+  const value = entry[field.key];
+  const collection = shapeOf(field, value) === 'collection';
+  const members = collection
+    ? membersOf(resolved, value, entry)
+    : [{ raw: value, pointed: pointAt(refFor(resolved, entry), storedOf(value), value) }];
+  if (!members.some((m) => m.pointed.kind === 'target' && m.pointed.target.name !== null)) return null;
+  return members
+    .map(({ raw, pointed: p }) => {
+      if (p.kind === 'target') return p.target.name === null ? String(p.stored) : `${p.stored}: ${p.target.name}`;
+      if (p.kind === 'keep' || p.kind === 'missing') return String(p.stored);
+      // a none value, or a value that no list of a tag explains
+      const key = refFor(resolved, raw)?.ref.target_key;
+      const stored = storedOf(isRec(raw) && key !== undefined ? raw[key] : raw);
+      return stored === null ? JSON.stringify(raw) : String(stored);
+    })
+    .join(', ');
 }
 
 /** The value of the field (or of a member) that names `target`; `null` is the first none value. */

@@ -14,14 +14,17 @@
     /** The entry or settings that hold the value: their tag chooses the target list. */
     holder?: Record<string, unknown> | undefined;
     blank?: string;
+    /** Take the choice back: with it the empty choice is always offered and calls this. */
+    unset?: () => void;
     disabled?: boolean;
     reason?: string | null;
     /** Store the values of the choice; the text of a refusal, or `null`. */
     commit: (value: unknown, tag: Record<string, unknown>) => string | null;
   }
-  let { resolved, name, id, value, holder, blank = 'Not set', disabled = false, reason = null, commit }: Props = $props();
+  let { resolved, name, id, value, holder, blank = 'Not set', unset, disabled = false, reason = null, commit }: Props = $props();
 
-  const own = $derived(value === undefined ? null : refFor(resolved, holder ?? {}));
+  // the list of the holder's tag, also while the value is not set or differs
+  const own = $derived(refFor(resolved, holder ?? {}));
   const pointed = $derived(value === undefined ? null : pointAt(own, storedOf(value), value));
   let chosen: number | null = $state(null);
   let refusal = $state('');
@@ -36,8 +39,20 @@
   });
   const now = $derived(selected === 'now' && pointed ? pointedText(pointed) : null);
 
+  function choose(i: number): void {
+    chosen = i;
+    // a choice that can be taken back does not outlive its target list: the empty choice is then what is shown and sent
+    if (unset && value !== undefined && resolved[i] !== own) unset();
+  }
+
   async function pick(choice: string): Promise<void> {
     const r = current;
+    if (choice === '' && unset) {
+      unset();
+      refusal = '';
+      chosen = null;
+      return;
+    }
     if (!r || choice === '' || choice === 'now') return;
     const target = choice === 'none' ? null : (r.targets.find((t) => String(t.address) === choice) ?? null);
     if (choice !== 'none' && !target) return;
@@ -58,9 +73,9 @@
     {id}
     {disabled}
     {list}
-    onlist={(i) => (chosen = i)}
+    onlist={choose}
     {selected}
-    blank={pointed === null || (selected === '' && own !== current) ? blank : null}
+    blank={unset || pointed === null || (selected === '' && own !== current) ? blank : null}
     none={(current?.ref.none.length ?? 0) > 0}
     {now}
     onpick={pick}

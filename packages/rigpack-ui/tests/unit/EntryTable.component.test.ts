@@ -8,7 +8,7 @@ import EntryTable from '../../src/shells/EntryTable.svelte';
 import AdvancedShell from '../../src/shells/AdvancedShell.svelte';
 import { createUiState } from '../../src/state/ui.js';
 import { openSession } from './component-support.js';
-import { EDITED, fakeApi, fakePlatform, file } from './support.js';
+import { DOC, EDITED, fakeApi, fakePlatform, file } from './support.js';
 
 afterEach(cleanup);
 
@@ -187,5 +187,191 @@ describe('the entry actions in the shell', () => {
     expect(session.state.dirty).toBe(false);
     await fireEvent.click(screen.getByRole('button', { name: 'Clear search, filter and sort' }));
     expect(screen.getByRole('status', { name: '' }).textContent).toBe('2 of 2 entries');
+  });
+});
+
+describe('the delete confirmation names every effect of the trial delete', () => {
+  const column = (key: string, type: string) => ({ key, type, choices: null, range: null, unit: null, read_only: false });
+  const entries = (level: number) => [
+    { slot: 0, label: 'One', level: 3 },
+    { slot: 1, label: 'Two', level },
+  ];
+
+  async function ask(after: Rec, level = 4) {
+    await shell({
+      channelsGet: (doc, list) => ({ pack: 'madeup', list, count: 2, columns: [column('label', 'text'), column('level', 'u8')], entries: entries(doc === DOC ? 4 : level) }),
+      channelsDelete: (_doc, list) => ({ document: after, list, removed: 1, slots: [0], applied: true, findings: [], data: new Uint8Array(18) }),
+    });
+    await fireEvent.click(screen.getByText('One'));
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    return screen.getByRole('dialog').textContent ?? '';
+  }
+
+  it('lists a value that the delete resets in an entry that stays', async () => {
+    const text = await ask({ ...DOC } as never, 0);
+    expect(text).not.toContain('No other value changes.');
+    expect(text).toContain('madeup.list_a slot 1 level: 4 → 0');
+  });
+
+  it('lists a value that changes outside the lists and the settings', async () => {
+    const before = DOC as unknown as Rec;
+    before['made_parts'] = [{ first: 3 }];
+    try {
+      const text = await ask({ ...DOC, made_parts: [{ first: 2 }] } as never);
+      expect(text).not.toContain('No other value changes.');
+      expect(text).toContain('made_parts.0.first: 3 → 2');
+    } finally {
+      delete before['made_parts'];
+    }
+  });
+
+  it('does not count the checksum of the source file as a value', async () => {
+    const before = DOC as unknown as Rec;
+    const was = before['source'];
+    before['source'] = { file: { sha256: 'aa' } };
+    try {
+      const text = await ask({ ...DOC, source: { file: { sha256: 'bb' } } } as never);
+      expect(text).toContain('No other value changes.');
+      expect(text).not.toContain('sha256');
+    } finally {
+      before['source'] = was;
+      if (was === undefined) delete before['source'];
+    }
+  });
+
+  it('says that no other value changes when the trial delete reports no effect', async () => {
+    expect(await ask({ ...DOC } as never)).toContain('No other value changes.');
+  });
+});
+
+describe('the new-entry form keeps offering Default', () => {
+  const column = (key: string, over: Record<string, unknown> = {}) => ({ key, type: 'u8', choices: null, range: null, unit: null, read_only: false, ...over });
+  const tagged = (list: string, value: number) => ({ list, base: 0, none: [], tag: { key: 'made_kind', value } });
+
+  async function openForm(reference: Record<string, unknown>) {
+    const added: unknown[] = [];
+    await shell({
+      channelsGet: (_doc, list) => ({
+        pack: 'madeup',
+        list,
+        count: 2,
+        columns: [column('label', { type: 'text' }), column('made_link', reference), column('made_flag', { type: 'bool' })],
+        entries: [
+          { slot: 0, label: 'One', made_link: 0, made_flag: false },
+          { slot: 1, label: 'Two', made_link: 1, made_flag: true },
+        ],
+      }),
+      channelsAdd: (_doc, list, values) => {
+        if (Object.keys(values as object).length === 0) throw Object.assign(new Error('values are needed'), { name: 'RigpackError', kind: 'request' });
+        added.push(values);
+        return { document: EDITED, list, slot: 1, changed: [], effects: [], applied: true, findings: [], data: new Uint8Array(18) } as never;
+      },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    const dialog = await screen.findByRole('dialog');
+    return { added, dialog };
+  }
+
+  it.each([
+    ['a single reference', { references: [{ list: LIST, base: 0, none: [] }] }],
+    ['a tagged reference', { references: [tagged(LIST, 0), tagged('made_other', 1)] }],
+  ])('after a target of %s is picked, and leaves the field out again', async (_name, reference) => {
+    const { added, dialog } = await openForm(reference);
+    const select = () => within(dialog).getByRole('combobox', { name: 'made_link' }) as HTMLSelectElement;
+    const offered = () => Array.from(select().options).map((o) => o.textContent);
+    expect(offered()).toContain('Default');
+    await fireEvent.change(select(), { target: { value: '1' } });
+    await waitFor(() => expect(select().value).toBe('1'));
+    expect(offered()).toContain('Default');
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'label' }), { target: { value: 'New' } });
+    expect(offered()).toContain('Default');
+    await fireEvent.change(select(), { target: { value: '' } });
+    await waitFor(() => expect(select().value).toBe(''));
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add entry' }));
+    expect(added).toEqual([{ label: 'New' }]);
+  });
+
+  it('drops the picked target when the user changes the target list', async () => {
+    const { added, dialog } = await openForm({ references: [tagged(LIST, 0), tagged('made_other', 1)] });
+    const select = () => within(dialog).getByRole('combobox', { name: 'made_link' }) as HTMLSelectElement;
+    await fireEvent.change(select(), { target: { value: '1' } });
+    await waitFor(() => expect(select().value).toBe('1'));
+    await fireEvent.change(within(dialog).getByRole('combobox', { name: 'Target list of made_link' }), { target: { value: '1' } });
+    await waitFor(() => expect(select().value).toBe(''));
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'label' }), { target: { value: 'New' } });
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add entry' }));
+    expect(added).toEqual([{ label: 'New' }]);
+  });
+});
+
+describe('the grid shows the names of the targets of a reference', () => {
+  const column = (key: string, type: string, over: Record<string, unknown> = {}) => ({ key, type, choices: null, range: null, unit: null, read_only: false, ...over });
+  const lists = [
+    { list: LIST, path: 'a', address: 'slot', fixed_size: null, create: true, delete: true },
+    { list: 'made_targets', path: 'b', address: 'position', fixed_size: null, create: true, delete: true },
+  ];
+
+  async function grid(extra: { reference: Record<string, unknown>; value: unknown; type?: string; targetColumns?: unknown[]; secret?: boolean }) {
+    const made_secret = extra.secret ? { redacted: true } : undefined;
+    const targets = [
+      { note: 'first note', title: 'Alpha', made_secret },
+      { note: 'second note', title: 'Beta', made_secret },
+    ];
+    const rename = { ...EDITED, renamed: true };
+    const made = await shell({
+      channelLists: (pack) => ({ pack, lists }) as never,
+      channelsGet: (doc, list) =>
+        (list === LIST
+          ? { pack: 'madeup', list, count: 1, columns: [column('label', 'text'), column('made_link', extra.type ?? 'u8', extra.reference)], entries: [{ slot: 0, label: 'One', made_link: extra.value }] }
+          : { pack: 'madeup', list, count: 2, columns: extra.targetColumns ?? [column('note', 'text'), column('title', 'text')], entries: (doc as unknown) === DOC ? targets : targets.map((t, i) => (i === 1 ? { ...t, title: 'Gamma', note: 'third note' } : t)) }) as never,
+      channelsSet: (_doc, list, slot) => ({ document: rename, list, slot, created: false, changed: ['title'], applied: true, findings: [], data: new Uint8Array(18) }) as never,
+    });
+    const cellOf = () => within(screen.getByRole('grid')).getAllByRole('gridcell')[1]!.textContent?.trim();
+    return { ...made, cellOf };
+  }
+  const ref = (over: Record<string, unknown> = {}) => ({ references: [{ list: 'made_targets', base: 1, none: [0], ...over }] });
+
+  it('takes the column that name_key names', async () => {
+    const { cellOf } = await grid({ reference: ref({ name_key: 'title' }), value: { index: 2, name: 'old' } });
+    expect(cellOf()).toBe('2: Beta');
+  });
+
+  it('takes the first text column without a name_key', async () => {
+    const { cellOf } = await grid({ reference: ref(), value: 2 });
+    expect(cellOf()).toBe('2: second note');
+  });
+
+  it('never takes a redacted column as the name', async () => {
+    const { cellOf } = await grid({ reference: ref({ name_key: 'made_secret' }), value: 2, targetColumns: [column('made_secret', 'text'), column('title', 'text')], secret: true });
+    expect(cellOf()).toBe('2');
+  });
+
+  it.each([
+    ['a none value', 0],
+    ['a value without an entry', 9],
+  ])('shows the stored value alone for %s', async (_name, value) => {
+    const { cellOf } = await grid({ reference: ref(), value });
+    expect(cellOf()).toBe(String(value));
+  });
+
+  it('names the members of a collection', async () => {
+    const { cellOf } = await grid({ reference: { ...ref(), limits: { capacity: 4 } }, value: [1, 2, 9] });
+    expect(cellOf()).toBe('1: first note, 2: second note, 9');
+  });
+
+  it('shows the new name after the target is renamed', async () => {
+    const { session, cellOf } = await grid({ reference: ref({ name_key: 'title' }), value: 2 });
+    expect(cellOf()).toBe('2: Beta');
+    session.setChannel('made_targets', 1, { title: 'Gamma' });
+    await waitFor(() => expect(cellOf()).toBe('2: Gamma'));
+  });
+
+  it('keeps sort and filter on the stored value and the edit in the reference picker', async () => {
+    const { cellOf } = await grid({ reference: ref(), value: 2 });
+    await fireEvent.change(screen.getByLabelText('Filter column'), { target: { value: 'made_link' } });
+    await fireEvent.input(screen.getByLabelText('Filter text'), { target: { value: '2' } });
+    expect(cellOf()).toBe('2: second note');
+    await fireEvent.click(screen.getByText('One'));
+    expect(screen.getByRole('combobox', { name: 'made_link' })).toBeTruthy();
   });
 });

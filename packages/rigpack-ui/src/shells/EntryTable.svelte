@@ -11,7 +11,7 @@
   import { headerText } from '../logic/display.js';
   import CollectionEditor from '../components/CollectionEditor.svelte';
   import ReferencePicker from '../components/ReferencePicker.svelte';
-  import { sessionRefs, shapeOf } from '../logic/refs.js';
+  import { columnRefs, namedCell, sessionRefs, shapeOf } from '../logic/refs.js';
   import type { Rec } from '../logic/doc.js';
   import { plural } from '../logic/format.js';
   import { refusal } from '../logic/session.js';
@@ -55,10 +55,20 @@
   const gridColumns = $derived(
     columns.map((c, i) => ({ id: fieldOf(i), header: headerText(c.key, c), sort: true, flexgrow: 1, width: 110 })),
   );
+  // the targets that reference cells name: read again after every change of the document, which gives new entries
+  const targets = $derived.by(() => {
+    void entries;
+    return columnRefs(session, columns);
+  });
+  // the text of a cell; search, sort and filter stay on the stored value
+  function gridText(entry: Rec, c: Column): string {
+    const resolved = c.kind === 'redacted' ? undefined : targets.get(c.key);
+    return (resolved && namedCell(c, resolved, entry)) ?? shownText(entry, c);
+  }
   const data = $derived(
     view.rows.map((m) => {
       const row: Record<string, string | number> = { id: rowId(m.index) };
-      columns.forEach((c, i) => (row[fieldOf(i)] = shownText(m.entry, c)));
+      columns.forEach((c, i) => (row[fieldOf(i)] = gridText(m.entry, c)));
       return row;
     }),
   );
@@ -507,6 +517,10 @@
                     value={refDraft[c.key]}
                     holder={tagDraft[c.key]}
                     blank="Default"
+                    unset={() => {
+                      delete refDraft[c.key];
+                      delete tagDraft[c.key];
+                    }}
                     commit={(v, tag) => {
                       refDraft[c.key] = v;
                       tagDraft[c.key] = tag;

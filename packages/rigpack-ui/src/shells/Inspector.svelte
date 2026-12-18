@@ -52,6 +52,12 @@
     columns.filter((c) => !c.readOnly && c.editable && c.kind !== 'redacted' && c.kind !== 'complex' && shapeOf(c, picked[0]?.entry[c.key]) !== 'collection' && !picked.some((p) => isRedacted(p.entry[c.key]))),
   );
   const differs = (c: Column): boolean => new Set(picked.map((p) => JSON.stringify(p.entry[c.key]))).size > 1;
+  // the tags of the entries name different target lists: then no entry's tag or value stands for the others
+  const tagsDiffer = (c: Column): boolean =>
+    (c.references ?? []).some((r) => {
+      const key = r.tag?.key;
+      return key !== undefined && new Set(picked.map((p) => JSON.stringify(p.entry[key]))).size > 1;
+    });
   const sharedText = (c: Column): string => (differs(c) || !picked[0] ? '' : inputText(picked[0].entry, c));
 
   const got = $derived(ui.view === 'settings' && st.document ? session.settings() : null);
@@ -182,9 +188,9 @@
               resolved={refsOf(c)}
               name={labelOf(c.key, c)}
               id={fieldId(c)}
-              value={differs(c) ? undefined : picked[0]?.entry[c.key]}
-              holder={picked[0]?.entry}
-              blank={differs(c) ? '(values differ)' : '(no change)'}
+              value={differs(c) || tagsDiffer(c) ? undefined : picked[0]?.entry[c.key]}
+              holder={tagsDiffer(c) ? undefined : picked[0]?.entry}
+              blank={differs(c) || tagsDiffer(c) ? '(values differ)' : '(no change)'}
               commit={(v, tag) => writeRefs(c, v, tag)}
             />
           {/key}
@@ -209,7 +215,7 @@
           {/key}
           <span class="hint">{shownRange(c)}</span>
         {/if}
-        {#if differs(c)}<span class="hint">The values of these entries differ.</span>{/if}
+        {#if differs(c) || (c.references && tagsDiffer(c))}<span class="hint">The values of these entries differ.</span>{/if}
       </div>
     {/each}
     {#if refusal}<p class="error-text" role="alert">{refusal}</p>{/if}
