@@ -4,6 +4,9 @@ import { createRawSnippet } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import AdvancedShell from '../../src/shells/AdvancedShell.svelte';
 import { createSession } from '../../src/logic/session.js';
+import type { NavigationEntry, ProductView } from '../../src/state/navigation.js';
+import Probe from './ProductViewProbe.svelte';
+import { seen } from './component-support.js';
 import { fakeApi, fakePlatform, file, finding } from './support.js';
 
 afterEach(cleanup);
@@ -226,5 +229,89 @@ describe('the link of a finding on a locked setting', () => {
     await waitFor(() => expect(document.activeElement).toBe(row()));
     expect(within(screen.getByRole('complementary', { name: 'Inspector' })).getByRole('heading', { name: setting.key })).toBeTruthy();
     if (!setting.read_only) expect(screen.getByRole('complementary', { name: 'Inspector' }).textContent).toContain('locked by made_mode');
+  });
+});
+
+describe('AdvancedShell with product navigation and views', () => {
+  const probe = (over: Partial<ProductView> = {}): ProductView => ({ id: 'probe', label: 'Probe', component: Probe, needsDocument: true, ...over });
+  const entry = (button: string): HTMLButtonElement => within(nav()).getByRole('button', { name: button }) as HTMLButtonElement;
+
+  it('shows the label of a list entry in place of the derived one, and opens the list', async () => {
+    const navigation: NavigationEntry[] = [
+      { id: 'a', label: 'Channel table', list: LIST },
+      { id: 'b', label: 'Gone', list: 'madeup.not_a_list' },
+    ];
+    await open({}, { navigation });
+    expect(within(nav()).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Findings',
+      'Overview',
+      'Channel table',
+      'Settings',
+      'Bytes',
+      'Diff',
+      'Export / import',
+      'Read',
+    ]);
+    await go('Channel table');
+    expect(entry('Channel table').getAttribute('aria-current')).toBe('page');
+    expect(rows().length).toBeGreaterThan(1);
+  });
+
+  it('disables a view that needs a document until one is open, and passes the session, the API object and the platform', async () => {
+    const api = fakeApi();
+    const platform = fakePlatform({ files: [file('made.bin')] });
+    const session = createSession(api);
+    seen.length = 0;
+    render(AdvancedShell, { props: { api, platform, session, views: [probe(), probe({ id: 'free', label: 'Free', needsDocument: false })] } });
+    expect(entry('Probe').disabled).toBe(true);
+    expect(entry('Free').disabled).toBe(false);
+    await go('Free');
+    expect(screen.getByTestId('probe')).toBeTruthy();
+    await fireEvent.click(within(screen.getByRole('toolbar', { name: 'Actions' })).getByRole('button', { name: 'Open' }));
+    await waitFor(() => expect(session.state.source).not.toBeNull());
+    expect(entry('Probe').disabled).toBe(false);
+    await go('Probe');
+    expect(entry('Probe').getAttribute('aria-current')).toBe('page');
+    const last = seen[seen.length - 1];
+    expect(last?.session).toBe(session);
+    expect(last?.api).toBe(api);
+    expect(last?.platform).toBe(platform);
+    // closing the document shows the welcome panel in place of the view that needs one
+    session.close();
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Open a codeplug file' })).toBeTruthy());
+    expect(screen.queryByTestId('probe')).toBeNull();
+  });
+
+  it('lists a view that no entry names after the list entries, and undoes an edit of the view', async () => {
+    const { session } = await open({}, { views: [probe()] });
+    expect(within(nav()).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Findings',
+      'Overview',
+      LIST,
+      'Probe',
+      'Settings',
+      'Bytes',
+      'Diff',
+      'Export / import',
+      'Read',
+    ]);
+    await go('Probe');
+    await fireEvent.click(screen.getByRole('button', { name: 'Probe edit' }));
+    expect(session.state.canUndo).toBe(true);
+    const bar = screen.getByRole('toolbar', { name: 'Actions' });
+    await fireEvent.click(within(bar).getByRole('button', { name: 'Undo' }));
+    expect(session.state.canRedo).toBe(true);
+    await fireEvent.click(within(bar).getByRole('button', { name: 'Redo' }));
+    expect(session.state.canUndo).toBe(true);
+  });
+
+  it('keeps a product view with the id of a kit view apart from the kit view', async () => {
+    await open({}, { views: [probe({ id: 'settings', label: 'Mine' })] });
+    await go('Mine');
+    expect(screen.getByTestId('probe')).toBeTruthy();
+    await go('Settings');
+    expect(screen.queryByTestId('probe')).toBeNull();
+    expect(entry('Settings').getAttribute('aria-current')).toBe('page');
+    expect(entry('Mine').getAttribute('aria-current')).toBeNull();
   });
 });

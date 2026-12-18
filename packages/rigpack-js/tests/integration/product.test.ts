@@ -109,6 +109,130 @@ function jsonFiles(dir: string): string[] {
   return readdirSync(dir).filter((n) => n.endsWith('.json')).sort();
 }
 
+const VIEW_LABEL = 'Product notes view';
+
+/** The source of the product's Svelte shell: it names only the synthetic toyclone pack. */
+function writeProductShell(product: string): void {
+  const files: Record<string, string> = {
+    'tsconfig.json': `${JSON.stringify(
+      {
+        compilerOptions: {
+          target: 'ES2022',
+          lib: ['ES2022', 'DOM', 'DOM.Iterable'],
+          module: 'ESNext',
+          moduleResolution: 'Bundler',
+          types: [],
+          strict: true,
+          verbatimModuleSyntax: true,
+          isolatedModules: true,
+          skipLibCheck: true,
+          allowImportingTsExtensions: true,
+          noEmit: true,
+        },
+        include: ['src'],
+      },
+      null,
+      2,
+    )}\n`,
+    'vite.config.ts': [
+      "import { svelte } from '@sveltejs/vite-plugin-svelte';",
+      "import { defineConfig } from 'vite';",
+      '',
+      "export default defineConfig({ plugins: [svelte()], resolve: { conditions: ['browser'] } });",
+      '',
+    ].join('\n'),
+    'index.html': '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Test product</title></head><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>\n',
+    'src/env.d.ts': '/// <reference types="vite/client" />\n',
+    'src/theme.css': [
+      "/* The product's second theme: it overrides --rp- tokens only. */",
+      ":root[data-rp-theme='product'] {",
+      '  --rp-color-accent: #7a2e8c;',
+      '  --rp-color-accent-text: #ffffff;',
+      '}',
+      '',
+    ].join('\n'),
+    'src/ProductNotes.svelte': [
+      '<script lang="ts">',
+      "  import type { ProductViewProps } from 'rigpack-ui';",
+      '',
+      '  let { session }: ProductViewProps = $props();',
+      '</script>',
+      '',
+      `<h2>${VIEW_LABEL}</h2>`,
+      "<button type=\"button\" onclick={() => session.setChannel('tc.channels', 1, { name: 'Edit 1' })}>Rename slot 1</button>",
+      '',
+    ].join('\n'),
+    'src/Shell.svelte': [
+      '<script lang="ts">',
+      "  import { onMount } from 'svelte';",
+      "  import { mount } from 'rigpack-ui';",
+      "  import type { HostStorage, NavigationEntry, Platform, ProductView, RigpackApi, TaskDefinition } from 'rigpack-ui';",
+      "  import ProductNotes from './ProductNotes.svelte';",
+      "  import './theme.css';",
+      '',
+      '  interface Props {',
+      '    api: RigpackApi;',
+      '    platform: Platform;',
+      '  }',
+      '  let { api, platform }: Props = $props();',
+      '  let advanced: HTMLElement | undefined = $state();',
+      '  let simplified: HTMLElement | undefined = $state();',
+      '',
+      '  const views: ProductView[] = [{ id: \'notes\', label: \'' + VIEW_LABEL + '\', component: ProductNotes, needsDocument: true }];',
+      "  const navigation: NavigationEntry[] = [",
+      "    { id: 'channels', label: 'Channel table', list: 'tc.channels' },",
+      "    { id: 'notes', label: 'Notes', view: 'notes' },",
+      '  ];',
+      '  const tasks: TaskDefinition[] = [',
+      "    { id: 'rename', title: 'Rename a channel', steps: [{ kind: 'edit-entries', title: 'Channel name', list: 'tc.channels' }] },",
+      '  ];',
+      '  const preferences = new Map<string, unknown>();',
+      '  const host: HostStorage = {',
+      '    getPreference: async (key) => preferences.get(key),',
+      '    setPreference: async (key, value) => void preferences.set(key, value),',
+      '  };',
+      "  document.documentElement.dataset['rpTheme'] = 'product';",
+      '',
+      '  onMount(() => {',
+      '    if (advanced) mount({ target: advanced, api, platform, shell: \'advanced\', navigation, views, labels: { simplifiedView: \'Guided view\' } });',
+      '    if (simplified) mount({ target: simplified, api, platform, shell: \'simplified\', host, tasks, labels: { advancedView: \'Expert view\' } });',
+      '  });',
+      '</script>',
+      '',
+      '<div bind:this={advanced}></div>',
+      '<div bind:this={simplified}></div>',
+      '',
+    ].join('\n'),
+    'src/main.ts': [
+      "import { mount } from 'svelte';",
+      "import * as rigpack from 'rigpack-js';",
+      "import type { Platform, RigpackApi } from 'rigpack-ui';",
+      "import Shell from './Shell.svelte';",
+      '',
+      'const api: RigpackApi = {',
+      ...[
+        'detect', 'check', 'info', 'exportDocument', 'build', 'diff', 'dump', 'regions', 'documentToYaml', 'documentFromYaml', 'channelLists', 'channelsGet',
+        'channelsSet', 'channelsDelete', 'channelsAdd', 'channelsDuplicate', 'channelsMove', 'channelsSetMany', 'settingsGet', 'settingsSet', 'radios', 'identify', 'read',
+      ].map((name) => `  ${name}: rigpack.${name},`),
+      '};',
+      'const platform: Platform = {',
+      '  openFile: async () => null,',
+      '  saveFile: async () => undefined,',
+      '  requestTransport: async () => null,',
+      '};',
+      "const target = document.getElementById('app');",
+      "if (!target) throw new Error('no #app element');",
+      'mount(Shell, { target, props: { api, platform } });',
+      '',
+    ].join('\n'),
+  };
+  for (const [name, text] of Object.entries(files)) {
+    const file = path.join(product, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text, 'utf-8');
+  }
+}
+
 describe('a product that depends on the kit packages at one commit', () => {
   it(
     'installs both packages, builds its own module, binds it through initRigpack and generates its types',
@@ -142,7 +266,19 @@ describe('a product that depends on the kit packages at one commit', () => {
       // ---- the product: its package.json names the kit only as a git dependency at that commit ---------------------------
       const product = tempDir('rigpack-product-');
       const repoUrl = pathToFileURL(repo).href;
-      const svelte = (JSON.parse(readFileSync(path.join(kitRoot, 'packages', 'rigpack-ui', 'package.json'), 'utf-8')) as { peerDependencies: Record<string, string> }).peerDependencies.svelte;
+      const uiManifest = JSON.parse(readFileSync(path.join(kitRoot, 'packages', 'rigpack-ui', 'package.json'), 'utf-8')) as {
+        peerDependencies: Record<string, string>;
+        devDependencies: Record<string, string>;
+      };
+      const svelte = uiManifest.peerDependencies.svelte;
+      // the Svelte build tools are the product's own dev tools, at the versions that the kit pins
+      const svelteTools = Object.fromEntries(
+        ['@sveltejs/vite-plugin-svelte', 'svelte-check', 'typescript', 'vite'].map((name) => {
+          const version = uiManifest.devDependencies[name];
+          if (version === undefined) throw new Error(`the kit pins no version of ${name}`);
+          return [name, version];
+        }),
+      );
       const generatorVersion = (JSON.parse(readFileSync(path.join(kitRoot, 'packages', 'rigpack-js', 'package.json'), 'utf-8')) as { devDependencies: Record<string, string> }).devDependencies['json-schema-to-typescript'];
       writeFileSync(
         path.join(product, 'package.json'),
@@ -153,7 +289,7 @@ describe('a product that depends on the kit packages at one commit', () => {
             private: true,
             type: 'module',
             // the type generator's tool is the product's own dev tool, at the version that the kit pins
-            devDependencies: { 'json-schema-to-typescript': generatorVersion },
+            devDependencies: { 'json-schema-to-typescript': generatorVersion, ...svelteTools },
             dependencies: {
               'rigpack-js': `git+${repoUrl}#${commit}&path:packages/rigpack-js`,
               'rigpack-ui': `git+${repoUrl}#${commit}&path:packages/rigpack-ui`,
@@ -266,6 +402,17 @@ describe('a product that depends on the kit packages at one commit', () => {
       const generated = readFileSync(path.join(product, 'generated', 'thing.ts'), 'utf-8');
       expect(generated).toMatch(/export interface Thing\b/);
       expect(generated).toMatch(/export interface TheJSONFormOfTheFactsOfAFileInfo\b/);
+
+      // ---- the product's own Svelte shell: it mounts both shells of the kit with its tasks, labels, host storage, a navigation
+      // entry, a product view and a second token theme. It is type-checked with svelte-check and built with Vite. -----------
+      writeProductShell(product);
+      const checked = run('pnpm', ['exec', 'svelte-check', '--tsconfig', './tsconfig.json', '--fail-on-warnings'], product);
+      expect(checked).toMatch(/0 errors and 0 warnings/);
+      run('pnpm', ['exec', 'vite', 'build'], product);
+      const assets = path.join(product, 'dist', 'assets');
+      const bundles = readdirSync(assets).filter((n) => n.endsWith('.js'));
+      expect(bundles.length).toBeGreaterThan(0);
+      expect(bundles.some((n) => readFileSync(path.join(assets, n), 'utf-8').includes(VIEW_LABEL))).toBe(true);
     },
     TIMEOUT,
   );

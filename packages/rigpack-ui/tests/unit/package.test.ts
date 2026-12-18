@@ -166,6 +166,7 @@ describe('the end-to-end tier', () => {
       'Bits.svelte',
       'Melt.svelte',
       'Own.svelte',
+      'ProductView.svelte',
       'compare.html',
       'compare.ts',
       'fakeRadio.ts',

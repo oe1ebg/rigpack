@@ -269,6 +269,11 @@ same kit commit that pins its Cargo git dependencies. Nothing is published and n
 `json-schema-to-typescript` is the type generator's tool: the product lists it at the exact version of the `devDependencies` of
 `packages/rigpack-js`, because an installed package has no dev tools.
 
+A product with its own Svelte shell (see `docs/PRODUCT-UI.md`) also lists its Svelte build tools as dev tools: `svelte-check`,
+`typescript`, `vite` and `@sveltejs/vite-plugin-svelte`, each at the exact version of the `devDependencies` of
+`packages/rigpack-ui`. An installed package has no dev tools. The product test (`packages/rigpack-js/tests/integration/product.test.ts`)
+installs them offline, type-checks a small product shell with `svelte-check` and builds it with Vite.
+
 `Cargo.toml` of the product's wasm crate, at the same `<commit>` (`wasm-bindgen` is pinned to the exact version of the kit's
 workspace manifest):
 

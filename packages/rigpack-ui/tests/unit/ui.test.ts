@@ -104,4 +104,22 @@ describe('the view state of the grid', () => {
     ui.selectList('other');
     expect(ui.state.focus).toBeNull();
   });
+
+  it('keeps a product view in a name space of its own, and any kit view or list replaces it', () => {
+    const ui = createUiState();
+    ui.selectView('settings');
+    ui.selectProductView('settings');
+    expect(ui.state).toMatchObject({ view: 'settings', product: 'settings' });
+    ui.selectView('bytes');
+    expect(ui.state.product).toBeNull();
+    ui.selectProductView('mine');
+    ui.selectList('tc.channels');
+    expect(ui.state.product).toBeNull();
+    ui.selectProductView('mine');
+    ui.openSetting('volume');
+    expect(ui.state.product).toBeNull();
+    ui.selectProductView('mine');
+    ui.reset();
+    expect(ui.state.product ?? null).toBeNull();
+  });
 });

@@ -10,6 +10,8 @@ import { createRecentList, recordingPlatform, recordOpens } from './logic/host.j
 import type { HostStorage } from './logic/host.js';
 import { createUiState } from './state/ui.js';
 import type { ShellLabels, TaskDefinition } from './state/tasks.js';
+import { checkProductOptions } from './state/navigation.js';
+import type { NavigationEntry, ProductView } from './state/navigation.js';
 import { createSession } from './logic/session.js';
 import type { Session } from './logic/session.js';
 import type { Platform, RigpackApi } from './logic/platform.js';
@@ -22,6 +24,7 @@ export { default as StatusLine } from './shells/StatusLine.svelte';
 export * from './state/find.js';
 export * from './state/ui.js';
 export * from './state/tasks.js';
+export * from './state/navigation.js';
 export { default as SimplifiedShell } from './shells/SimplifiedShell.svelte';
 export { default as BytesView } from './components/BytesView.svelte';
 export { default as ChannelGrid } from './components/ChannelGrid.svelte';
@@ -59,9 +62,18 @@ export interface MountOptions {
   taskIntro?: Snippet<[TaskDefinition]>;
   /** The product's terms for the kit's entries and the shell switch. */
   labels?: ShellLabels;
+  /**
+   * Advanced shell: navigation entries of the product, in the place of the derived list entries. The simplified shell and the
+   * App ignore them.
+   */
+  navigation?: readonly NavigationEntry[];
+  /** Advanced shell: views of the product, shown in the workspace. The simplified shell and the App ignore them. */
+  views?: readonly ProductView[];
 }
 
 export function mount(options: MountOptions): Session {
+  // a malformed option throws before anything is mounted
+  checkProductOptions(options.navigation, options.views);
   const session = options.session ?? createSession(options.api);
   const { host, target } = options;
   const recent = createRecentList(host);
@@ -86,6 +98,8 @@ export function mount(options: MountOptions): Session {
         tasks: options.tasks,
         taskIntro: options.taskIntro,
         labels: options.labels,
+        navigation: options.navigation,
+        views: options.views,
       },
     });
   }

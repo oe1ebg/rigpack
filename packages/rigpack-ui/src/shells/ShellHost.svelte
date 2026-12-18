@@ -9,6 +9,7 @@
   import type { Session } from '../logic/session.js';
   import { labelsOf } from '../state/tasks.js';
   import type { ShellLabels, TaskDefinition } from '../state/tasks.js';
+  import type { NavigationEntry, ProductView } from '../state/navigation.js';
   import type { UiStore } from '../state/ui.js';
   import AdvancedShell from './AdvancedShell.svelte';
   import SimplifiedShell from './SimplifiedShell.svelte';
@@ -28,8 +29,12 @@
     tasks?: readonly TaskDefinition[] | undefined;
     taskIntro?: Snippet<[TaskDefinition]> | undefined;
     labels?: ShellLabels | undefined;
+    /** Advanced shell only: product navigation entries. */
+    navigation?: readonly NavigationEntry[] | undefined;
+    /** Advanced shell only: product views. */
+    views?: readonly ProductView[] | undefined;
   }
-  let { api, platform, session, ui, recent, shell, host, scheme, density, header, tasks = [], taskIntro, labels }: Props = $props();
+  let { api, platform, session, ui, recent, shell, host, scheme, density, header, tasks = [], taskIntro, labels, navigation, views }: Props = $props();
 
   const names = $derived(labelsOf(labels));
   let current: 'app' | ShellChoice | null = $state(untrack(() => shell));
@@ -77,7 +82,7 @@
       onswitch={() => switchTo('advanced')}
     />
   {:else if current === 'advanced'}
-    <AdvancedShell {api} {platform} {session} {ui} {scheme} {density} {header} switchLabel={names.simplifiedView} onswitch={() => switchTo('simplified')} />
+    <AdvancedShell {api} {platform} {session} {ui} {scheme} {density} {header} {navigation} {views} switchLabel={names.simplifiedView} onswitch={() => switchTo('simplified')} />
   {:else if current === 'app'}
     <App {api} {platform} {session} />
   {/if}

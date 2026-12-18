@@ -55,6 +55,15 @@ session and UI state as the advanced shell. The product defines the tasks (`Task
 (`HostStorage`) keeps recent files and the chosen shell. The shell has no control that changes a radio. See section 7 of
 `docs/UI-EDITOR.md`.
 
+## Product navigation and views (ADR 0043, decisions 2 and 3)
+
+The advanced shell takes two more mount options: `navigation` (a list of entries, each with an `id`, a `label` and exactly one of
+`list` or `view`) and `views` (product views: `id`, `label`, a Svelte `component` and `needsDocument`). A product view gets the
+props `session`, `api` and `platform` and changes the document only through the session's edit functions, so Undo and Redo cover
+it. The simplified shell and the `App` ignore both options. `mount` throws, before it mounts anything, for a duplicate id, an
+entry that names an unknown view, or a view without a component or label. What a product supplies, with the rules and an
+example, is in [docs/PRODUCT-UI.md](../../docs/PRODUCT-UI.md).
+
 ## The advanced shell and the design tokens (ADR 0043)
 
 - `mount({ target, api, platform, shell: 'advanced' })` starts the advanced shell (toolbar, navigation, workspace, inspector, a
