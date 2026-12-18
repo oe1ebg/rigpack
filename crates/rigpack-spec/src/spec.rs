@@ -1820,7 +1820,22 @@ impl Spec {
                 return bad(format!("field {}: type union without union data", f.key));
             }
             if f.ty == "record" && f.element.is_none() {
-                return bad(format!("field {}: type record without element", f.key));
+                // an opaque record field: reserved bytes, no modelled members
+                let refused = [
+                    ("doc_key", f.doc_key.is_some()),
+                    ("count", f.count.is_some()),
+                    ("count_from", f.count_from.is_some()),
+                    ("default", f.default.is_some()),
+                    ("default_param", f.default_param.is_some()),
+                    ("enum", f.enum_key.is_some()),
+                    ("mask", f.mask.is_some()),
+                ];
+                if let Some((name, _)) = refused.iter().find(|(_, set)| *set) {
+                    return bad(format!(
+                        "field {}: opaque record field (type record without element) does not take {name}",
+                        f.key
+                    ));
+                }
             }
             if let Some(c) = &f.count_from {
                 let ok_count = f.count.is_some() && f.ty != "bitmap" && f.ty != "bytes";

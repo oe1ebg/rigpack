@@ -131,6 +131,12 @@ regions of every fixed layout tile it without a gap.
   `bcd_le`, `bcd_be`, `ascii`, `utf8`, `utf16le`, `utf16be`, `record`, `union`. Options: `mask`, `scale`, `bias`, `enum`,
   `range`, `padding`, `char_map`, `count`, `count_from`, `empty_text`, `secret`, `unit`, `default`, `default_param`.
   A record can contain another record: the layout-b channel record is the layout-a record plus new fields.
+  A field of type `record` without `element` is an **opaque record**: it reserves its bytes and the dictionary models
+  no members of it. Its bytes are undecoded bytes like any other: a range of `undecoded.json` can list them, a
+  lossless document keeps them as `unknown_hex`, a plain document leaves them out, and a build takes them from the
+  template or the region fill. The generated document schema has no property for it. The loader refuses an opaque
+  record field that carries `doc_key`, `count`, `count_from`, `default`, `default_param`, `enum` or `mask`, and names
+  the field and the option. A pack that wants the bytes as hex in the document uses type `bytes` with a `doc_key`.
 - **Defaults, fill and conversion (ADR 0018, F18, F19).** A field may have a `default` (the document value, in the form
   the field decodes to) or a `default_param` (the name of a caller parameter, for example the model code); never both.
   A region may have a `fill` (`0xNN`): the value of every byte of it that no field sets, undecoded ranges included. A

@@ -96,6 +96,50 @@ pub fn masked_spec() -> &'static Spec {
     })
 }
 
+/// A spec of one 8-byte record `toy.head` with a decoded `u16be` `magic` at offset 0 and an opaque record field
+/// `toy.head.blob` (type `record` without `element`, bytes 2 to 7, kind `unknown`). With `listed`, `undecoded.json`
+/// lists the field as an undecoded range of kind `unknown`.
+pub fn opaque_spec(listed: bool) -> &'static Spec {
+    let marks = |mut v: Value| {
+        v["evidence"] = json!("E");
+        v["source"] = json!(["capture"]);
+        v
+    };
+    let fields = json!({
+        "schema_version": "1.0.0", "spec_version": "1.0.0",
+        "formats": [marks(json!({"key": "opq_file", "name": "Opaque", "radio": "Toy",
+            "layouts": [{"name": "l", "size": 8}]}))],
+        "regions": [marks(json!({"key": "opq_file.head", "format": "opq_file", "layouts": ["l"], "offset": 0,
+            "size": 8, "kind": "structure", "name": "Head", "record": "toy.head"}))],
+        "records": [marks(json!({"key": "toy.head", "name": "Head", "size": 8}))],
+        "fields": [
+            marks(json!({"key": "toy.head.magic", "record": "toy.head", "offset": 0, "size": 2,
+                "type": "u16be", "kind": "decoded", "doc_key": "magic"})),
+            marks(json!({"key": "toy.head.blob", "record": "toy.head", "offset": 2, "size": 6,
+                "type": "record", "kind": "unknown"})),
+        ],
+    });
+    let undecoded = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "ranges": if listed {
+        vec![marks(json!({"key": "opq_file.blob_seen", "format": "opq_file", "layouts": ["l"],
+            "kind": "unknown", "seen": "x", "field": "toy.head.blob"}))]
+    } else {
+        Vec::new()
+    }});
+    let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Toy"]});
+    let leak = |v: Value| -> &'static str { Box::leak(v.to_string().into_boxed_str()) };
+    let files: &'static [(&'static str, &'static str)] = Box::leak(
+        vec![
+            ("fields.json", leak(fields)),
+            ("undecoded.json", leak(undecoded)),
+            ("version.json", leak(version)),
+        ]
+        .into_boxed_slice(),
+    );
+    Box::leak(Box::new(
+        Spec::new(files).expect("the opaque spec is valid"),
+    ))
+}
+
 /// The demo codec: the spec and the demo field type.
 pub fn demo_codec() -> Codec<'static> {
     DEMO.codec()

@@ -974,9 +974,10 @@ impl Codec<'_> {
                 }
             }
             if f.ty == "record" {
-                let el = f.element.as_deref().ok_or_else(|| {
-                    Error::Spec(format!("{}: record field without element", f.key))
-                })?;
+                // a record field without element is opaque: its bytes are undecoded bytes
+                let Some(el) = f.element.as_deref() else {
+                    continue;
+                };
                 let size = self
                     .spec
                     .record(el)
