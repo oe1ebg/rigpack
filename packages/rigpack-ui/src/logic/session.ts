@@ -200,6 +200,8 @@ export class Session implements Readable<SessionState> {
   /** The saved mark: the working document that counts as saved (the opened one, or the one last saved). `dirty` = the working document is not this one. */
   private savedDocument: RigpackDocument | null = null;
   private openedDocument: RigpackDocument | null = null;
+  /** The state as `undo` and `redo` see it inside {@link trial}. */
+  private trialState: SessionState | null = null;
 
   subscribe = this.store.subscribe.bind(this.store);
   /** The number of the request that is waited for, by kind; a cancelled request has none, so its file is ignored. */
@@ -209,7 +211,7 @@ export class Session implements Readable<SessionState> {
   constructor(private readonly api: RigpackApi) {}
 
   get state(): SessionState {
-    return this.store.get();
+    return this.trialState ?? this.store.get();
   }
 
   private patch(p: Partial<SessionState>): void {
@@ -691,10 +693,21 @@ export class Session implements Readable<SessionState> {
     return true;
   }
 
-  /** The documents that `undo` and `redo` lead to, the next one first. Nothing in the session changes. */
-  history(): { undo: RigpackDocument[]; redo: RigpackDocument[] } {
-    const nearestFirst = (stack: readonly Step[]): RigpackDocument[] => stack.map((s) => s.document).reverse();
-    return { undo: nearestFirst(this.undoStack), redo: nearestFirst(this.redoStack) };
+  /**
+   * Run `probe` to learn where `undo` and `redo` lead, without effect: inside it they move only a private copy of the state.
+   * Nothing is checked, logged or published, and the history is as before afterwards.
+   */
+  trial<T>(probe: () => T): T {
+    const undo = [...this.undoStack];
+    const redo = [...this.redoStack];
+    this.trialState = this.store.get();
+    try {
+      return probe();
+    } finally {
+      this.trialState = null;
+      this.undoStack = undo;
+      this.redoStack = redo;
+    }
   }
 
   undo(): boolean {
@@ -714,6 +727,10 @@ export class Session implements Readable<SessionState> {
   }
 
   private restore({ document: doc, structural }: Step, verb: string): void {
+    if (this.trialState) {
+      this.trialState = { ...this.trialState, document: doc, canUndo: this.undoStack.length > 0, canRedo: this.redoStack.length > 0 };
+      return;
+    }
     const report = attempt(() => this.api.check(documentBytes(doc)));
     this.patch({
       document: doc,

@@ -151,24 +151,41 @@ export interface HistoryReach {
   steps: number;
 }
 
+type Direction = 'undo' | 'redo';
+
+/** Step towards `to` until it is there or the history ends. */
+function walk(session: Session, to: RigpackDocument, direction: Direction): HistoryReach {
+  let steps = 0;
+  while (session.state.document !== to && session[direction]()) steps += 1;
+  return { found: session.state.document === to, steps };
+}
+
+/** Where `to` is, found on a trial of the history; the way back is walked too, so both ends are where they were. */
+function locate(session: Session, to: RigpackDocument): HistoryReach & { direction: Direction } {
+  return session.trial(() => {
+    const look = (direction: Direction, back: Direction): HistoryReach & { direction: Direction } => {
+      const reach = walk(session, to, direction);
+      for (let i = 0; i < reach.steps; i += 1) session[back]();
+      return { ...reach, direction };
+    };
+    const before = look('undo', 'redo');
+    if (before.found) return before;
+    const after = look('redo', 'undo');
+    return after.found ? after : before;
+  });
+}
+
 /** How far the history is from `to`. Nothing is moved: the session and its log stay as they are. */
 export function reachOf(session: Session, to: RigpackDocument): HistoryReach {
-  if (session.state.document === to) return { found: true, steps: 0 };
-  const { undo, redo } = session.history();
-  for (const side of [undo, redo]) {
-    const at = side.indexOf(to);
-    if (at >= 0) return { found: true, steps: at + 1 };
-  }
-  return { found: false, steps: undo.length };
+  const { found, steps } = locate(session, to);
+  return { found, steps };
 }
 
 /** Go to `to` through the history. When the history does not lead there, the document is left as it was. */
 export function returnTo(session: Session, to: RigpackDocument): HistoryReach {
-  const reach = reachOf(session, to);
-  if (!reach.found) return reach;
-  const direction = session.history().redo.includes(to) ? 'redo' : 'undo';
-  for (let i = 0; i < reach.steps; i += 1) session[direction]();
-  return reach;
+  const { found, steps, direction } = locate(session, to);
+  if (found) walk(session, to, direction);
+  return { found, steps };
 }
 
 /** The session as an editor of some settings sees it: `settings()` lists only those. Every edit goes to the session. */

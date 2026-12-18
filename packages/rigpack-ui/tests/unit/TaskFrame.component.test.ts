@@ -123,7 +123,12 @@ describe('the task frame', () => {
     // a history of depth one, after two edits
     session.setSetting('volume', 6);
     const now = session.state.document;
-    (session as unknown as { undoStack: unknown[] }).undoStack.splice(0, 1);
+    let left = 1;
+    let undone = 0;
+    const undo = session.undo.bind(session);
+    const redo = session.redo.bind(session);
+    session.undo = () => left > 0 && undo() && (left--, undone++, true);
+    session.redo = () => undone > 0 && redo() && (left++, undone--, true);
     const log = session.state.log;
     await fireEvent.click(button('Cancel'));
     expect(screen.getByRole('alertdialog').textContent).toMatch(/goes back only 1 edit /);
@@ -138,10 +143,16 @@ describe('the task frame', () => {
     const { session } = start();
     await toSettings();
     await setVolume('5');
-    const log = session.state.log;
+    const before = session.state;
+    let published = 0;
+    const stop = session.subscribe(() => (published += 1));
     await fireEvent.click(button('Cancel'));
     expect(screen.getByRole('alertdialog')).toBeTruthy();
-    expect(session.state.log).toBe(log);
+    // no step is logged or published, so nothing is checked again and the selection stays
+    expect(session.state).toBe(before);
+    expect(published).toBe(1);
+    expect(session.state.canUndo).toBe(true);
+    stop();
   });
 
   it('does not hold the step for a notice of a command', async () => {

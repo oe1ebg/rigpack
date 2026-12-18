@@ -54,14 +54,15 @@
     if (name !== null && untrack(() => store.state.list) !== name) untrack(() => store.selectList(name));
   });
 
-  // an editor that refused an input says so next to it: the step does not go on until the input is good. A notice about a
-  // command (`data-notice`) refuses no input and does not hold the step
+  // an editor that refused an input says so next to it: the step does not go on until the input is good. A notice of the
+  // entry table about a command refuses no input and does not hold the step
   let body: HTMLElement | undefined = $state();
   let refused = $state(false);
   $effect(() => {
     const node = body;
     if (!node) return;
-    const read = (): void => void (refused = node.querySelector('.error-text:not([data-notice])') !== null);
+    const read = (): void =>
+      void (refused = [...node.querySelectorAll('.error-text')].some((e) => !e.matches('.entries > section > .error-text')));
     const observer = new MutationObserver(read);
     observer.observe(node, { childList: true, subtree: true });
     read();
@@ -150,7 +151,9 @@
         {:else if list}
           <Willow fonts={false}>
             <div class="editor">
-              <EntryTable {session} {store} {list} {columns} {entries} {ui} />
+              <div class="entries">
+                <EntryTable {session} {store} {list} {columns} {entries} {ui} />
+              </div>
               <Inspector {st} {session} {ui} {list} {result} {columns} {entries} />
             </div>
           </Willow>
