@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Integration tier: which session sources reach the host's recent-files list (the real session over the real rigpack-js).
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';

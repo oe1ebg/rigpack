@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import RadioPanel from '../../src/components/RadioPanel.svelte';
+import { recordOpens } from '../../src/logic/host.js';
 import { createSession } from '../../src/logic/session.js';
 import { BLE_RADIOS, fakeApi, fakePlatform } from './support.js';
 
@@ -43,6 +44,18 @@ describe('RadioPanel', () => {
     expect(api.calls['read']?.[0]?.[0]).toMatchObject({ radio: 'made-a', model: 'ma2', transport });
     expect(session.state.source?.bytes).toEqual(new Uint8Array([9, 8, 7, 6]));
     expect(session.state.inputReport?.findings).toHaveLength(2);
+  });
+
+  it('opens the read image without adding it to the recent-files list', async () => {
+    const onopened = vi.fn();
+    const { session } = mount({}, fakePlatform({ transport: { kind: 'stream' } }), onopened);
+    const names: string[] = [];
+    const stop = recordOpens(session, (f) => names.push(f.name));
+    await fireEvent.click(screen.getByRole('button', { name: /Read from the radio/ }));
+    await waitFor(() => expect(onopened).toHaveBeenCalledOnce());
+    expect(session.state.source).not.toBeNull();
+    expect(names).toEqual([]);
+    stop();
   });
 
   it('offers a Bluetooth entry and hands the chosen way to the Platform', async () => {
