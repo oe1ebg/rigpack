@@ -9,6 +9,18 @@ default:
 ci *ARGS:
     tools/ci.sh {{ARGS}}
 
+# build the warm target copy named by RIGPACK_WARM_TARGET from this clean checkout of main (local trial; run by hand)
+warm-refresh:
+    uv run tools/warm_target.py refresh
+
+# remove the warm target copy named by RIGPACK_WARM_TARGET
+warm-clear:
+    uv run tools/warm_target.py clear
+
+# benchmark today against the warm clone in a dedicated worktree (deletes its target; needs an idle machine)
+bench-cache WORKDIR *ARGS:
+    uv run tools/bench_cache.py --workdir {{WORKDIR}} {{ARGS}}
+
 # bump the workspace version and write the CHANGELOG section (commits nothing; see docs/RELEASING.md)
 release-bump VERSION *ARGS:
     uv run tools/release.py bump {{VERSION}} {{ARGS}}

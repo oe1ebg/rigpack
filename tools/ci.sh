@@ -235,6 +235,12 @@ elif ! command -v rustup >/dev/null; then skip_step "rustup not installed (the R
 else rustup toolchain install --no-self-update </dev/null; fi
 end
 
+# Opt-in local trial (docs/DEVELOPMENT.md "Warm target"): with RIGPACK_WARM_TARGET set and no target folder yet, clone the
+# read-only warm copy into it. It prints why when it builds cold instead. Unset: nothing happens, no step is added.
+if [ -n "${RIGPACK_WARM_TARGET:-}" ] && [ ! -e target ] && [ ! -L target ]; then
+  uv run tools/warm_target.py seed || echo "warm target: the seeding failed, building cold"
+fi
+
 # The later steps run in parallel (see the registrations at the end). Each is one function
 
 step_tool_tests() {

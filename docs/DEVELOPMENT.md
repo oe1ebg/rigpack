@@ -58,6 +58,26 @@ folder (a fresh CI runner has no toolchain yet). It does not install the target 
 (`just dev-tools` does). It is skipped with a note without `Cargo.toml`, without `rust-toolchain.toml` or without rustup
 on `PATH` (a Rust from a package manager).
 
+**Warm target (local trial, off by default).** A new worktree has no `target` folder and compiles every dependency
+again. With `RIGPACK_WARM_TARGET` set to a folder outside the repository, `tools/ci.sh` seeds a missing `target` from a
+read-only warm copy. Unset, `tools/ci.sh` and GitHub CI work as before.
+- Refresh, by hand and outside any sandbox, from a clean checkout whose HEAD is on `main`: `just warm-refresh`. It
+  builds into the folder, writes `warm-stamp.json` (commit, sha256 of `Cargo.lock`, toolchain of `rust-toolchain.toml`)
+  and removes every write bit. A refresh refuses a dirty checkout, a commit that is not on `main`, an unset variable and
+  a folder inside the repository. It makes the old copy writable first so that it can replace it.
+- Seed: only when `target` does not exist, the stamp matches the worktree's `Cargo.lock` hash and toolchain, and the
+  platform is macOS (APFS `cp -c`). The clone gets its write bits back; the warm copy is never changed and takes no
+  lock, so two worktrees can seed at the same time. A note names the reason when the run builds cold: no warm copy, no
+  stamp, a different `Cargo.lock` hash or toolchain, an existing `target`, no clone support or a failed clone command.
+- Clear: `just warm-clear`. Switch off: unset `RIGPACK_WARM_TARGET`.
+- Benchmark: `just bench-cache WORKDIR` (a dedicated worktree; its `target` is deleted before each run) measures today
+  and the warm clone, three runs each of the cold unit check and the cold coverage check, the compile time (the sum of
+  cargo's `Finished` lines) and the disk use. It prints a table, says that B (sccache) was not measured, and says whether
+  A halves the median cold compile time of the unit check. It refuses to start when the 1-minute load average is above
+  `--max-load` (default 2.0).
+- The read-only folder is not a sandbox guarantee. The real block on writes from a sandboxed run is a sandbox rule,
+  which is not part of this trial.
+
 **Output and failure.** The heading and the whole output (stdout and stderr, both on stdout) of a later step are printed
 as one block when it ends. The blocks always come in the order of the script, so a block can wait for an earlier, slower
 step. A failure in an opening check ends the run at once. When a later step fails, no further step starts, the running

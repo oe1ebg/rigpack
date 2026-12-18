@@ -451,3 +451,33 @@ def test_a_gate_run_takes_the_factory_cap_and_the_own_setting_wins(repo):
 def test_the_factory_cap_alone_outside_a_gate_run_changes_nothing(repo):
     done, _ = repo.run(RCF_CHECK_JOBS="3")
     assert "load cap" not in done.stdout
+
+
+def test_warm_target_unset_adds_no_call_and_no_step(repo):
+    done, calls = repo.run()
+    assert done.returncode == 0
+    assert not [c for c in calls if "warm_target" in c]
+    assert headings(done.stdout) == OPENING + LATER
+
+
+def test_warm_target_set_seeds_once_before_the_later_steps_when_there_is_no_target(repo):
+    done, calls = repo.run(RIGPACK_WARM_TARGET="/nowhere/warm")
+    assert done.returncode == 0, done.stdout + done.stderr
+    seeds = [i for i, c in enumerate(calls) if "warm_target.py seed" in c]
+    assert len(seeds) == 1
+    assert calls.index(TOOLCHAIN) < seeds[0] < calls.index(next(c for c in calls if "pytest tools/tests" in c))
+    assert headings(done.stdout) == OPENING + LATER
+
+
+def test_warm_target_set_leaves_an_existing_target_alone(repo):
+    (repo.root / "target").mkdir()
+    done, calls = repo.run(RIGPACK_WARM_TARGET="/nowhere/warm")
+    assert done.returncode == 0
+    assert not [c for c in calls if "warm_target" in c]
+
+
+def test_a_failing_seeding_does_not_fail_the_run(repo):
+    repo.hook('case "$line" in *warm_target*) exit 5 ;; esac\n')
+    done, _ = repo.run(RIGPACK_WARM_TARGET="/nowhere/warm")
+    assert done.returncode == 0
+    assert "the seeding failed, building cold" in done.stdout
