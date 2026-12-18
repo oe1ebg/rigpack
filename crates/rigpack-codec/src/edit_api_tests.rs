@@ -1126,3 +1126,66 @@ fn a_locked_companion_refuses_the_delete_that_would_change_it() {
     assert!(done.outcome.applied);
     assert_eq!(done.effects.len(), 1);
 }
+
+/// A list referrer with `on_delete: gap` fires its record's effects when one element of the list is cleared, and only
+/// then (F41, R6): a list that keeps its live elements, or that changed its length, clears nothing.
+#[test]
+fn a_cleared_list_element_fires_the_referrers_effects() {
+    use crate::edit::Locator;
+    use crate::testkit::mini;
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    let mark = json!({"evidence": "E", "source": ["capture"]});
+    let marked = |mut v: Value| {
+        for (k, x) in mark.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    };
+    f["records"]
+        .as_array_mut()
+        .unwrap()
+        .push(marked(json!({"key": "mini.fixed", "name": "R", "size": 4})));
+    f["fields"].as_array_mut().unwrap().extend([
+        marked(
+            json!({"key": "mini.fixed.slots", "record": "mini.fixed", "offset": 0, "size": 3,
+            "type": "u8", "kind": "decoded", "doc_key": "slots", "count": 3}),
+        ),
+        marked(
+            json!({"key": "mini.fixed.flag", "record": "mini.fixed", "offset": 3, "size": 1,
+            "type": "u8", "kind": "decoded", "doc_key": "flag", "default": 0}),
+        ),
+    ]);
+    f["tables"] = json!([marked(
+        json!({"key": "t.items", "path": "items", "record": "mini.row", "identity": "position"})
+    )]);
+    f["references"] = json!([marked(
+        json!({"key": "r.slots", "field": "mini.fixed.slots",
+        "path": "fixed.slots", "table": "t.items", "base": 1, "none": [0], "on_delete": "gap"})
+    )]);
+    f["dependencies"] = json!([marked(json!({"key": "d.slots", "record": "mini.fixed",
+        "field": "mini.fixed.slots", "effects": [{"target": "mini.fixed.flag", "set": 7}]}))]);
+    let spec = mini::spec(files).expect("the dictionary loads");
+    let t = spec.tables.iter().find(|t| t.key == "t.items").unwrap();
+    let loc = Locator::new(spec, &[]);
+    let doc = |slots: Value| json!({"items": [{}, {}, {}], "fixed": {"slots": slots, "flag": 0}});
+    let run = |before: Value, after: Value| {
+        let mut after = doc(after);
+        let r = super::clearing_effects(spec, &loc, t, &doc(before), &mut after, &[1]);
+        (r, after)
+    };
+    // the element that named the deleted entry is now the `none` value, the others only shift
+    let (done, after) = run(json!([1, 2, 3]), json!([1, 0, 2]));
+    let done = done.expect("no lock");
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert_eq!(done[0].target, "flag");
+    assert_eq!(after["fixed"]["flag"], json!(7));
+    // an element that was `none` before and stays so is not cleared
+    let (done, after) = run(json!([1, 0, 3]), json!([1, 0, 2]));
+    assert!(done.expect("no lock").is_empty());
+    assert_eq!(after["fixed"]["flag"], json!(0));
+    // nothing became `none`
+    let (done, _) = run(json!([1, 3, 3]), json!([1, 2, 2]));
+    assert!(done.expect("no lock").is_empty());
+}
