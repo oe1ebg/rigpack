@@ -16,6 +16,7 @@ mod events;
 mod extension;
 mod interrupt;
 mod mcp;
+mod options;
 mod radio;
 mod read;
 mod schema;

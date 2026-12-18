@@ -1215,3 +1215,21 @@ fn a_non_boolean_include_private_is_a_tool_error_and_opens_nothing() {
     }
     assert_eq!(c.opens.get(), 0);
 }
+
+#[test]
+fn the_options_argument_becomes_option_words() {
+    let args = |options: serde_json::Value| {
+        serde_json::from_value(json!({"path": "f", "document": "d", "options": options})).unwrap()
+    };
+    let a = args(json!({"region": "b"}));
+    for words in [
+        crate::mcp::export_argv(&a, None).unwrap(),
+        crate::mcp::import_argv(&a, "o").unwrap(),
+    ] {
+        assert!(words.contains(&"--option=region=b".to_owned()), "{words:?}");
+    }
+    for bad in [json!({"region": 2}), json!({"region=b": "a"})] {
+        let e = crate::mcp::export_argv(&args(bad), None).unwrap_err();
+        assert!(e.contains("region"), "{e}");
+    }
+}

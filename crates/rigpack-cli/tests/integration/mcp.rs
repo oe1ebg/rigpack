@@ -2299,3 +2299,76 @@ fn the_doc_get_tools_give_the_references_of_a_column_and_a_setting() {
     });
     assert_eq!(e.code, 0, "{}", e.err);
 }
+
+/// ADR 0047: `file_export` and `file_import` take the pack options.
+#[test]
+fn the_file_tools_pass_the_pack_options() {
+    let work = Dir::new("mcp-options");
+    let (image, doc, out, bad) = (
+        s(&crate::common::root("toyclone").join("files/banner_a.tcb")),
+        work.path("b.json"),
+        work.path("b.tcb"),
+        work.path("bad.tcb"),
+    );
+    let want = std::fs::read(&image).unwrap();
+    let secrets = work.path("b.secrets");
+    let rig = Rig::none();
+    let written = out.clone();
+    let refused = bad.clone();
+    let e = session(&rig, &[], move |c| {
+        let tools = c.request("tools/list", json!({}));
+        for name in ["file_export", "file_import"] {
+            let tool = tools["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == name)
+                .unwrap()
+                .clone();
+            assert!(
+                tool["inputSchema"]["properties"]["options"].is_object(),
+                "{name}"
+            );
+        }
+        let b = json!({"region": "b"});
+        for (options, shifted) in [
+            (json!({}), false),
+            (json!({"region": "a"}), false),
+            (b.clone(), true),
+        ] {
+            let v = c.ok("file_export", json!({"path": image, "options": options}));
+            assert_result(MCP_SCHEMA, Some("file_export"), &v, "yaml");
+            assert_eq!(v["text"].as_str().unwrap().contains("tx_hz"), shifted);
+        }
+        let v = c.ok(
+            "file_export",
+            json!({"path": image, "output": doc, "lossless": true, "secrets": secrets, "options": b}),
+        );
+        assert_result(MCP_SCHEMA, Some("file_export"), &v, "file");
+        // the banner fixture has secrets: they come from the original file
+        let v = c.ok(
+            "file_import",
+            json!({"document": doc, "output": written, "secrets_from": image, "options": b}),
+        );
+        assert_result(MCP_SCHEMA, Some("file_import"), &v, "file");
+        for (options, named) in [
+            (json!({"colour": "red"}), "colour"),
+            (json!({"region": "c"}), "region"),
+            (json!({"region": 2}), "region"),
+        ] {
+            let e = c.err(
+                "file_export",
+                json!({"path": image, "output": refused, "options": options}),
+            );
+            assert!(e.contains(named), "{e}");
+            let e = c.err(
+                "file_import",
+                json!({"document": doc, "output": refused, "secrets_from": image, "options": options}),
+            );
+            assert!(e.contains(named), "{e}");
+        }
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert_eq!(std::fs::read(&out).unwrap(), want);
+    assert!(!std::path::Path::new(&bad).exists());
+}
