@@ -104,4 +104,5 @@ Tests of these parts:
 ## Membership, order and reference editors
 
 A column or setting with `references` is edited with a membership editor, an order editor or a reference picker, in the advanced
-shell and, for settings, in the `App`. `docs/UI-EDITOR.md` section 6 names what each one does and what stays open.
+shell and, for settings, in the `App`. A grid cell of a reference shows the name of its target next to the stored number.
+`docs/UI-EDITOR.md` section 6 names what each one does and what stays open.

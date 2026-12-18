@@ -116,3 +116,48 @@ describe('Inspector', () => {
     expect(screen.getByText('This setting is read only.')).toBeTruthy();
   });
 });
+
+describe('a bulk edit of a tagged reference', () => {
+  const column = (key: string, over: Record<string, unknown> = {}) => ({ key, type: 'u8', choices: null, range: null, unit: null, read_only: false, ...over });
+  const tagged = (list: string, value: number) => ({ list, base: 0, none: [], tag: { key: 'made_kind', value } });
+  const targets: Record<string, unknown[]> = { 'made.a': [{ name: 'A0' }, { name: 'A1' }], 'made.b': [{ name: 'B0' }, { name: 'B1' }] };
+
+  function bulk(kinds: [number, number], links: [number, number]) {
+    const made = openSession({
+      channelLists: (pack) => ({
+        pack,
+        lists: ['madeup.list_a', 'made.a', 'made.b'].map((list) => ({ list, path: list, address: 'position', fixed_size: null, create: true, delete: true })),
+      }) as never,
+      channelsGet: (_doc, list) =>
+        (list === 'madeup.list_a'
+          ? { pack: 'madeup', list, count: 2, columns: [column('made_kind'), column('made_link', { references: [tagged('made.a', 0), tagged('made.b', 1)] })], entries: kinds.map((k, i) => ({ made_kind: k, made_link: links[i] })) }
+          : { pack: 'madeup', list, count: 2, columns: [column('name', { type: 'text' })], entries: targets[list as string] }) as never,
+    });
+    render(Inspector, { props: props(made.session, ui({ entry: 0, selection: [0, 1] })) });
+    return made;
+  }
+  const link = () => screen.getByRole('combobox', { name: 'made_link' }) as HTMLSelectElement;
+  const tagList = () => screen.getByRole('combobox', { name: 'Target list of made_link' }) as HTMLSelectElement;
+  const offered = () => Array.from(link().options).map((o) => o.textContent).filter((t) => /: /.test(t ?? ''));
+  const written = (api: ReturnType<typeof bulk>['api']) => (api.calls['channelsSetMany']![0]![2] as Array<{ values: unknown }>).map((i) => i.values);
+
+  it('offers the list of the chosen tag, not the list of the first entry, when the tags differ', async () => {
+    const { api } = bulk([1, 0], [1, 1]);
+    expect(tagList().value).toBe('0');
+    expect(offered()).toEqual(['0: A0', '1: A1']);
+    expect(link().value).toBe('');
+    expect(screen.queryByText(/Current:/)).toBeNull();
+    await fireEvent.change(tagList(), { target: { value: '1' } });
+    expect(offered()).toEqual(['0: B0', '1: B1']);
+    await fireEvent.change(link(), { target: { value: '1' } });
+    expect(written(api)).toEqual([{ made_link: 1, made_kind: 1 }, { made_link: 1, made_kind: 1 }]);
+  });
+
+  it('starts with the list of a tag that the entries share, also when their values differ', async () => {
+    const { api } = bulk([1, 1], [0, 1]);
+    expect(tagList().value).toBe('1');
+    expect(offered()).toEqual(['0: B0', '1: B1']);
+    await fireEvent.change(link(), { target: { value: '0' } });
+    expect(written(api)).toEqual([{ made_link: 0, made_kind: 1 }, { made_link: 0, made_kind: 1 }]);
+  });
+});

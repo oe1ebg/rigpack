@@ -234,4 +234,27 @@ describe('editors over the real core', () => {
     session.undo();
     expect(entries(session, list)).toHaveLength(count);
   });
+
+  it('names the targets in the grid cells of a toypacket list', async () => {
+    const { session } = open('toypacket', 'image_d_teams.tpimg');
+    shell(session);
+    await openList('tp.teams');
+    const marks = entries(session, 'tp.marks');
+    const lead = entries(session, 'tp.teams')[0]!['lead'] as number;
+    const cells = () => within(screen.getByRole('grid')).getAllByRole('gridcell').map((c) => c.textContent?.trim() ?? '');
+    const columns = session.channels('tp.teams');
+    const at = columns.ok ? columns.value.columns.findIndex((c) => c.key === 'lead') : -1;
+    expect(cells()[at]).toBe(`${lead}: ${marks[lead]!['name'] as string}`);
+  });
+
+  it('reports a delete that renumbers a reference outside the lists and the settings', async () => {
+    const { session } = open('toypacket', 'image_a_basic.tpimg');
+    shell(session);
+    await openList('tp.channels');
+    await fireEvent.click(cell(1));
+    await fireEvent.click(button('Delete'));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).not.toContain('No other value changes.');
+    expect(dialog.textContent).toContain('zones.1.first_channel: 3 → 2');
+  });
 });

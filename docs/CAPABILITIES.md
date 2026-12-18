@@ -135,6 +135,9 @@ hook and a pack implements the mechanism).
 This table lists what the editors must offer. It is not part of the matrix status. Row names the matrix rows that the
 need builds on ("none" for no row, "open" for not yet known); Slice names the planned UI slice, or "not assigned".
 
+Not built, see `docs/UI-EDITOR.md` section 6: N4 waits for F48, the companion fields of N6 wait for F41, and N13 waits for a
+schema change.
+
 | # | Need | Families | Row | Slice |
 | --- | --- | --- | --- | --- |
 | N1 | Membership editor for member lists; an entry can be in several collections | one | F13 | #351 |

@@ -46,15 +46,24 @@
   const shown = $derived(searchSettings(fields, search));
   const groups = $derived(settingGroups(shown));
 
-  // the control of the requested setting takes the focus; its row when the control cannot
+  // the control of the requested setting takes the focus; the row of a setting that is locked or has no usable control
   $effect(() => {
     const request = focus;
     if (!request || !root) return;
     void tick().then(() => {
-      const el = root?.querySelector<HTMLElement>(`[id="s-${CSS.escape(request.key)}"]`);
-      if (!el) return;
-      if (el.matches('input:not(:disabled), select:not(:disabled)')) el.focus();
-      else (el.closest<HTMLElement>('.setting')?.querySelector<HTMLElement>('[data-remove]') ?? el.closest<HTMLElement>('.setting'))?.focus();
+      // by the row: a locked collection has no control with the id of the setting
+      const row = root?.querySelector<HTMLElement>(`[data-setting="${CSS.escape(request.key)}"]`);
+      if (!row) return;
+      const control = row.hasAttribute('tabindex')
+        ? null
+        : (row.querySelector<HTMLElement>(`input[id="s-${CSS.escape(request.key)}"]:not(:disabled), select[id="s-${CSS.escape(request.key)}"]:not(:disabled)`) ??
+          row.querySelector<HTMLElement>('[data-remove]'));
+      if (control) control.focus();
+      else {
+        // a row that is no Tab stop still takes the focus of a link
+        if (!row.hasAttribute('tabindex')) row.tabIndex = -1;
+        row.focus();
+      }
       onfocused?.();
     });
   });
@@ -128,6 +137,7 @@
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div
           class="setting"
+          data-setting={f.key}
           class:bad={errors[f.key]}
           class:locked={!f.editable && !f.readOnly}
           role={rowFocus ? 'group' : undefined}
