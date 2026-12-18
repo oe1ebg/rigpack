@@ -1,12 +1,12 @@
 //! `import DOCUMENT -o OUT [--to FORMAT] [--pack ID] [--template FILE | --model MODEL [--param KEY=VALUE]...]
-//! [--secrets SECRETS_DOC | --secrets-from ORIGINAL] [--force]`.
+//! [--secrets SECRETS_DOC | --secrets-from ORIGINAL] [--force] [--option NAME=VALUE]...`.
 
 use rigpack_codec::notes::build_json;
 use rigpack_codec::secrets::{fill, SecretsSource};
 use rigpack_codec::yaml::read_document;
 use rigpack_codec::{Document, ImportOptions, Note};
 
-use crate::util::{failed, known_pack, line, pack_ids, params, read};
+use crate::util::{failed, known_pack, line, pack_ids, pack_options, params, read};
 use crate::verify::finish;
 use crate::{Call, FAILED, NOT_IMPLEMENTED};
 
@@ -63,6 +63,10 @@ pub(crate) fn import(call: &mut Call) -> u8 {
         Ok(p) => p,
         Err(c) => return c,
     };
+    let options = match pack_options(call) {
+        Ok(o) => o,
+        Err(c) => return c,
+    };
     let source = match secrets_source(call) {
         Ok(s) => s,
         Err(c) => return c,
@@ -86,7 +90,7 @@ pub(crate) fn import(call: &mut Call) -> u8 {
             }
         }
         call.kit
-            .merge_into_template(&parsed, &doc)
+            .merge_into_template_with(&parsed, &doc, &options)
             .map_err(|e| e.to_string())
     } else if let Some(model) = model {
         let pack = match pack.or_else(|| match call.kit.packs() {
@@ -118,7 +122,7 @@ pub(crate) fn import(call: &mut Call) -> u8 {
             }
         }
         call.kit
-            .build_from_defaults(&pack, &format, &model, &params, &doc)
+            .build_from_defaults_with(&pack, &format, &model, &params, &doc, &options)
             .map_err(|e| e.to_string())
     } else {
         let options = ImportOptions {
@@ -126,6 +130,7 @@ pub(crate) fn import(call: &mut Call) -> u8 {
             to,
             template: None,
             secrets: source,
+            options,
         };
         call.kit
             .import(&doc, &options)

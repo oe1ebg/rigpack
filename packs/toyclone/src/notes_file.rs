@@ -11,7 +11,7 @@ use rigpack_codec::attributes;
 use rigpack_codec::doc_schema::SchemaCtx;
 use rigpack_codec::dump::View;
 use rigpack_codec::format::{apply_copies, Format};
-use rigpack_codec::{Detected, Document, ImportOptions, Parsed};
+use rigpack_codec::{Detected, Document, ExportOptions, ImportOptions, PackOptions, Parsed};
 use rigpack_spec::{AttributeDef, Error, Result, Spec};
 
 use crate::formats::{
@@ -60,6 +60,15 @@ impl TcNotes {
 impl Format for TcNotes {
     fn key(&self) -> &'static str {
         NOTES
+    }
+
+    fn export_with_options(
+        &self,
+        parsed: &Parsed,
+        export: ExportOptions,
+        options: &PackOptions,
+    ) -> Result<Document> {
+        crate::region::export(parsed, export, options)
     }
 
     fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
@@ -114,7 +123,8 @@ impl Format for TcNotes {
         Ok(parsed_part(d, bytes, part))
     }
 
-    fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+    fn import(&self, doc: &Document, options: &ImportOptions) -> Result<Vec<u8>> {
+        crate::region::check(doc, &options.options)?;
         Self::encode(doc)
     }
 

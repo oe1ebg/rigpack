@@ -45,7 +45,9 @@ fn schema_section(record: &str) -> String {
 pub fn document_schema(ctx: &SchemaCtx, format: &str, layout: &str) -> Result<serde_json::Value> {
     let mut sections = doc_schema::region_sections(ctx, format, layout, &schema_section)?;
     doc_schema::attribute_sections(ctx, format, &mut sections);
-    doc_schema::document(ctx, format, layout, sections, Vec::new())
+    let mut schema = doc_schema::document(ctx, format, layout, sections, Vec::new())?;
+    crate::region::extend_schema(&mut schema);
+    Ok(schema)
 }
 
 /// What decoding a part of a file produced.

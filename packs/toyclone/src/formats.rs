@@ -14,7 +14,7 @@ use rigpack_codec::format::copies::{
 };
 use rigpack_codec::format::walker::{At, Codec, EncodeOptions};
 use rigpack_codec::format::{apply_copies, decoded_parse, Format};
-use rigpack_codec::{Detected, Document, ImportOptions, Parsed};
+use rigpack_codec::{Detected, Document, ExportOptions, ImportOptions, PackOptions, Parsed};
 use rigpack_spec::{Error, Layout, Result, Spec};
 
 use crate::image::{decode_part, encode_part, encode_unknown, Part};
@@ -158,6 +158,15 @@ impl Format for TcImage {
         IMAGE
     }
 
+    fn export_with_options(
+        &self,
+        parsed: &Parsed,
+        export: ExportOptions,
+        options: &PackOptions,
+    ) -> Result<Document> {
+        crate::region::export(parsed, export, options)
+    }
+
     fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
         crate::image::document_schema(ctx, self.key(), layout)
     }
@@ -177,7 +186,8 @@ impl Format for TcImage {
         Ok(parsed_part(d, bytes, part))
     }
 
-    fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+    fn import(&self, doc: &Document, options: &ImportOptions) -> Result<Vec<u8>> {
+        crate::region::check(doc, &options.options)?;
         Self::encode(doc)
     }
 }
@@ -229,6 +239,15 @@ impl Format for TcContainer {
         CONTAINER
     }
 
+    fn export_with_options(
+        &self,
+        parsed: &Parsed,
+        export: ExportOptions,
+        options: &PackOptions,
+    ) -> Result<Document> {
+        crate::region::export(parsed, export, options)
+    }
+
     fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
         crate::image::document_schema(ctx, self.key(), layout)
     }
@@ -258,7 +277,8 @@ impl Format for TcContainer {
         Ok(parsed_part(d, bytes, part))
     }
 
-    fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+    fn import(&self, doc: &Document, options: &ImportOptions) -> Result<Vec<u8>> {
+        crate::region::check(doc, &options.options)?;
         Self::encode(doc)
     }
 
@@ -352,6 +372,15 @@ impl Format for TcBanner {
         BANNER
     }
 
+    fn export_with_options(
+        &self,
+        parsed: &Parsed,
+        export: ExportOptions,
+        options: &PackOptions,
+    ) -> Result<Document> {
+        crate::region::export(parsed, export, options)
+    }
+
     fn document_schema(&self, ctx: &SchemaCtx, layout: &str) -> Result<serde_json::Value> {
         crate::image::document_schema(ctx, self.key(), layout)
     }
@@ -406,7 +435,8 @@ impl Format for TcBanner {
         Ok(parsed_part(d, bytes, part))
     }
 
-    fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
+    fn import(&self, doc: &Document, options: &ImportOptions) -> Result<Vec<u8>> {
+        crate::region::check(doc, &options.options)?;
         Self::encode(doc)
     }
 

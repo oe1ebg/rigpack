@@ -31,7 +31,7 @@ pub use radio::RadioEntry;
 
 use api::{BindError, ConvertOptions, Source};
 use js_sys::{Object, Reflect, Uint8Array};
-use rigpack_codec::Kit;
+use rigpack_codec::{Kit, PackOptions};
 use serde::Serialize;
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
@@ -80,6 +80,25 @@ fn value_of(v: JsValue, what: &str) -> Result<Value, JsValue> {
         .map_err(|e| thrown(BindError::request(format!("{what}: {e}"))))
 }
 
+/// The `options` argument: an object of pack option names and string values, or undefined (ADR 0047).
+fn pack_options(v: JsValue) -> Result<PackOptions, JsValue> {
+    if v.is_undefined() || v.is_null() {
+        return Ok(PackOptions::new());
+    }
+    let refuse = |why: String| thrown(BindError::request(why));
+    let Value::Object(map) = value_of(v, "options")? else {
+        return Err(refuse("options: expected an object".into()));
+    };
+    map.into_iter()
+        .map(|(name, value)| match value {
+            Value::String(s) => Ok((name, s)),
+            _ => Err(refuse(format!(
+                "options: the value of {name:?} is not a string"
+            ))),
+        })
+        .collect()
+}
+
 /// A file argument: a `Uint8Array`, or a document (a plain object) when `documents` is true.
 fn source_of(v: &JsValue, what: &str) -> Result<Source, JsValue> {
     if v.is_instance_of::<Uint8Array>() {
@@ -117,8 +136,9 @@ pub fn info(data: &[u8]) -> Result<JsValue, JsValue> {
 }
 
 #[wasm_bindgen(js_name = exportDocument)]
-pub fn export_document(data: &[u8], lossless: bool) -> Result<JsValue, JsValue> {
-    plain(&run(api::export(data, lossless))?)
+pub fn export_document(data: &[u8], lossless: bool, options: JsValue) -> Result<JsValue, JsValue> {
+    let options = pack_options(options)?;
+    plain(&run(api::export(data, lossless, &options))?)
 }
 
 /// `template` is a `Uint8Array`, a document, or undefined; `to` is a format key or undefined.
@@ -128,7 +148,9 @@ pub fn build(
     template: JsValue,
     to: Option<String>,
     force: bool,
+    options: JsValue,
 ) -> Result<JsValue, JsValue> {
+    let options = pack_options(options)?;
     let document = value_of(document, "document")?;
     let template = if template.is_undefined() || template.is_null() {
         None
@@ -140,6 +162,7 @@ pub fn build(
         template.as_ref(),
         to.as_deref(),
         force,
+        &options,
     ))?)
 }
 

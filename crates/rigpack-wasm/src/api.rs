@@ -14,7 +14,7 @@ use rigpack_codec::lookup;
 use rigpack_codec::notes::{build_json, convert_json};
 use rigpack_codec::yaml::{document_from_yaml, document_to_yaml};
 use rigpack_codec::{
-    ConvertBase, Document, ExportMode, ExportOptions, ImportOptions, Kit, Note, Parsed,
+    ConvertBase, Document, ExportMode, ExportOptions, ImportOptions, Kit, Note, PackOptions, Parsed,
 };
 use rigpack_spec::Error;
 use serde_json::{json, Value};
@@ -173,23 +173,25 @@ pub fn info(data: &[u8]) -> Result<Value> {
 }
 
 /// The radio document of a file; `lossless` keeps every byte the document can express.
-pub fn export(data: &[u8], lossless: bool) -> Result<Value> {
-    let parsed = parse(kit()?, data)?;
+pub fn export(data: &[u8], lossless: bool, options: &PackOptions) -> Result<Value> {
+    let kit = kit()?;
+    let parsed = parse(kit, data)?;
     let mode = if lossless {
         ExportMode::Lossless
     } else {
         ExportMode::Plain
     };
-    Ok(parsed.export(ExportOptions { mode })?)
+    Ok(kit.export(&parsed, ExportOptions { mode }, options)?)
 }
 
 /// A file as a parsed value: bytes, or a document built first.
-fn parsed_of(kit: &Kit, source: &Source, to: Option<&str>) -> Result<Parsed> {
+fn parsed_of(kit: &Kit, source: &Source, to: Option<&str>, given: &PackOptions) -> Result<Parsed> {
     match source {
         Source::Bytes(b) => parse(kit, b),
         Source::Document(doc) => {
             let options = ImportOptions {
                 to: to.map(str::to_owned),
+                options: given.clone(),
                 ..ImportOptions::default()
             };
             let built = kit.import(doc, &options)?;
@@ -237,16 +239,18 @@ pub fn build(
     template: Option<&Source>,
     to: Option<&str>,
     force: bool,
+    options: &PackOptions,
 ) -> Result<Built> {
     let kit = kit()?;
     let (bytes, notes): (Vec<u8>, Vec<Note>) = match template {
         Some(t) => {
-            let parsed = parsed_of(kit, t, to)?;
-            kit.merge_into_template(&parsed, document)?
+            let parsed = parsed_of(kit, t, to, options)?;
+            kit.merge_into_template_with(&parsed, document, options)?
         }
         None => {
             let options = ImportOptions {
                 to: to.map(str::to_owned),
+                options: options.clone(),
                 ..ImportOptions::default()
             };
             (kit.import(document, &options)?, Vec::new())
@@ -264,14 +268,14 @@ pub fn convert(
     options: &ConvertOptions,
 ) -> Result<Built> {
     let kit = kit()?;
-    let source = parsed_of(kit, document, None)?;
+    let source = parsed_of(kit, document, None, &PackOptions::new())?;
     let params: Params = match options.params.as_ref().filter(|p| !p.is_null()) {
         Some(Value::Object(m)) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         Some(_) => return Err(BindError::request("params must be an object")),
         None => Params::default(),
     };
     let template = match &options.template {
-        Some(t) => Some(parsed_of(kit, t, Some(to))?),
+        Some(t) => Some(parsed_of(kit, t, Some(to), &PackOptions::new())?),
         None => None,
     };
     let base = match (&template, options.model.as_deref()) {

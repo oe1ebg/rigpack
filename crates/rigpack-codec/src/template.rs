@@ -16,6 +16,7 @@ use rigpack_spec::{Error, Result, Spec};
 use crate::document::{Document, ExportMode, ExportOptions, ImportOptions, Parsed};
 use crate::names;
 use crate::notes::Note;
+use crate::options::{self, PackOptions};
 use crate::pack::Kit;
 use crate::secrets::{self, SecretsSource};
 
@@ -139,9 +140,23 @@ impl Kit {
         template: &Parsed,
         doc: &Document,
     ) -> Result<(Vec<u8>, Vec<Note>)> {
+        self.merge_into_template_with(template, doc, &PackOptions::new())
+    }
+
+    /// [`Kit::merge_into_template`] with pack options (ADR 0047).
+    pub fn merge_into_template_with(
+        &self,
+        template: &Parsed,
+        doc: &Document,
+        given: &PackOptions,
+    ) -> Result<(Vec<u8>, Vec<Note>)> {
         let (p, f) = self.format_of(template)?;
+        let import = ImportOptions {
+            options: options::resolve(p.id(), p.options(), given)?,
+            ..ImportOptions::default()
+        };
         let merged = merged_document(p.spec(), template, doc)?;
-        let bytes = f.import(&merged, &ImportOptions::default())?;
+        let bytes = f.import(&merged, &import)?;
         Ok((bytes, Vec::new()))
     }
 }

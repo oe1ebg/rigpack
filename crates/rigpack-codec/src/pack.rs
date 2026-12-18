@@ -11,13 +11,14 @@ use serde_json::{json, Value};
 use crate::check::{self, CheckInput, CheckRule, Ctx, Report};
 use crate::detect::{decide, Detected};
 use crate::diff::{self, DiffOptions, DiffReport};
-use crate::document::{Document, ImportOptions, Parsed};
+use crate::document::{Document, ExportOptions, ImportOptions, Parsed};
 use crate::dump::View;
 use crate::edit::{Applied, Edit, EditOutcome, Engine, Locator};
 use crate::field_type::{FieldType, FieldTypes};
 use crate::format::walker::Codec;
 use crate::format::Format;
 use crate::mask::{self, SeedSource};
+use crate::options::{self, PackOption, PackOptions};
 use crate::secrets;
 use crate::yaml;
 
@@ -45,6 +46,11 @@ pub trait Pack: Send + Sync {
 
     /// The check rules of the pack, in the order they run. Default: none.
     fn check_rules(&self) -> &'static [&'static dyn CheckRule] {
+        &[]
+    }
+
+    /// The options of export and import that the pack declares (ADR 0047). Default: none.
+    fn options(&self) -> &'static [PackOption] {
         &[]
     }
 
@@ -131,6 +137,26 @@ impl Kit {
         self.packs.iter().copied().find(|p| p.id() == id)
     }
 
+    /// The options that the pack `id` declares (ADR 0047).
+    pub fn pack_options(&self, id: &str) -> Result<&'static [PackOption]> {
+        self.pack(id)
+            .map(|p| p.options())
+            .ok_or_else(|| Error::Request(format!("no pack {id:?} in this kit")))
+    }
+
+    /// The document of a parsed file under `given` pack options. They are checked against the pack that owns the
+    /// file, and the defaults fill what the caller left out.
+    pub fn export(
+        &self,
+        parsed: &Parsed,
+        export: ExportOptions,
+        given: &PackOptions,
+    ) -> Result<Document> {
+        let (p, f) = self.format_of(parsed)?;
+        let resolved = options::resolve(p.id(), p.options(), given)?;
+        f.export_with_options(parsed, export, &resolved)
+    }
+
     /// Check the whole list: pack ids are unique, every pack's field types are registered once and well formed, every
     /// field type of every spec is built in or registered, every format of a pack is in its spec (and the other way
     /// round), the extra field types and check rules are consistent and every descriptor follows its schema.
@@ -203,6 +229,7 @@ impl Kit {
                     )));
                 }
             }
+            options::check_declarations(p.id(), p.options())?;
             self.validate_defaults(*p)?;
             self.validate_conversions(*p)?;
             schema::validate(
@@ -381,10 +408,14 @@ impl Kit {
                 )))
             }
         };
+        let options = ImportOptions {
+            options: options::resolve(p.id(), p.options(), &options.options)?,
+            ..options.clone()
+        };
         let mut doc = doc.clone();
         secrets::fill(&mut doc, &options.secrets)?;
         crate::names::resolve(p.spec(), &mut doc)?;
-        f.import_with_seeds(&doc, options, self.seeds)
+        f.import_with_seeds(&doc, &options, self.seeds)
     }
 
     /// The views of a parsed file for `dump` and `diff`.
