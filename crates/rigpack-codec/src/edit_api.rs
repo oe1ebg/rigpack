@@ -2013,7 +2013,17 @@ fn clearing_effects(
                 continue;
             };
             let (now_n, was_n) = (named_by(now), named_by(was_v));
-            if now_n != [none] || was_n.len() != 1 || r.none.contains(&was_n[0]) {
+            let cleared = if matches!(now, Value::Array(_)) {
+                // a list: per element, a live entry that is now the `none` value
+                now_n.len() == was_n.len()
+                    && now_n
+                        .iter()
+                        .zip(&was_n)
+                        .any(|(n, w)| *n == none && !r.none.contains(w))
+            } else {
+                now_n == [none] && was_n.len() == 1 && !r.none.contains(&was_n[0])
+            };
+            if !cleared {
                 continue;
             }
             if p.len() < depth {
