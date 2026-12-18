@@ -133,17 +133,25 @@ setting data (`type`, `references`, `limits`) and from the entries of the target
 - The name of a target is the column that the reference's `name_key` names. Without one it is the first text column of the target
   list, and the editor says which column it uses. The address is always shown. A redacted column is never a name.
 - A target that is a member already is not offered again. Repeats that a file holds are shown and kept.
+- A grid cell of a reference shows each stored number with the name of its target (`2: Beta`), by the same rule as the picker;
+  a collection cell lists its members. A value without a target or a name, and a `none` value, stay the stored value. Search,
+  sort and filter work on the stored value, so a filter does not match a target's name.
+- In a bulk set of a tagged reference, the picker offers the list of the tag that the entries share. When their tags differ it
+  offers the list chosen in "Target list" (the first one until then), and each write carries that tag.
 - The delete confirmation lists each reference to a deleted entry and what it becomes, from the trial delete of the core.
-  References that only get another number are counted. A refused delete lists its referrers, with a button for each field that the
-  UI can edit.
+  References that only get another number are counted. Every other value that differs is listed: in the lists, in the settings
+  and in the rest of the document. A list of the document that only gets shorter or longer is not walked (it follows the
+  entries that exist). "No other value changes" shows only when there is none. A refused delete lists its referrers, with a
+  button for each field that the UI can edit.
 
-Open:
+Open points, with the owner's decisions of 2026-12-18:
 
-- groups of fixed slots (N4, the capability row F48 is not built)
-- companion resets (the rest of N6, the capability row F41 is not built)
-- declared substitute names (N13)
-- collections in a bulk set
-- target names in the grid cells
-- a dictionary property for the name field of a list and for the meaning of a member order; both need a schema change
-- a change of the target list of a tagged setting: `settingsSet` takes one setting, so a tagged single reference and a setting
-  collection with one tag offer the list of the stored tag only, and nothing for a tag that no reference names
+| Point | Decision | Reason |
+|---|---|---|
+| Groups of fixed slots (N4) | blocked | the core row F48 is not built |
+| Companion resets (the rest of N6) | blocked | the core row F41 is not built |
+| Declared substitute names (N13) | blocked | needs a schema change of the dictionary |
+| A dictionary property for the name field of a list and for the meaning of a member order | blocked | needs a schema change |
+| Target names in the grid cells | built | from the existing `name_key` data, a change of the UI only |
+| Collections in a bulk set | later work | not built here |
+| A change of the target list of a tagged setting | open | `settingsSet` takes one setting, so a tagged single reference and a setting collection with one tag offer the list of the stored tag only, and nothing for a tag that no reference names |
