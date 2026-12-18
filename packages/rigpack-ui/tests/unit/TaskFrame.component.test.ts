@@ -123,18 +123,37 @@ describe('the task frame', () => {
     // a history of depth one, after two edits
     session.setSetting('volume', 6);
     const now = session.state.document;
-    let left = 1;
-    let undone = 0;
-    const undo = session.undo.bind(session);
-    const redo = session.redo.bind(session);
-    session.undo = () => left > 0 && undo() && (left--, undone++, true);
-    session.redo = () => undone > 0 && redo() && (left++, undone--, true);
+    (session as unknown as { undoStack: unknown[] }).undoStack.splice(0, 1);
+    const log = session.state.log;
     await fireEvent.click(button('Cancel'));
     expect(screen.getByRole('alertdialog').textContent).toMatch(/goes back only 1 edit /);
     expect(screen.queryByRole('button', { name: 'Undo the edits' })).toBeNull();
     expect(session.state.document).toBe(now);
+    expect(session.state.log).toBe(log);
     await fireEvent.click(button('Keep the edits'));
     expect(ui.state.task).toBeNull();
+  });
+
+  it('asks on Cancel without a step in the history', async () => {
+    const { session } = start();
+    await toSettings();
+    await setVolume('5');
+    const log = session.state.log;
+    await fireEvent.click(button('Cancel'));
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    expect(session.state.log).toBe(log);
+  });
+
+  it('does not hold the step for a notice of a command', async () => {
+    start();
+    await fireEvent.click(button('Made task'));
+    await fireEvent.click(screen.getByRole('radio', { name: 'madeup.list_a' }));
+    await fireEvent.click(button('Next'));
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Place (optional)' }), { target: { value: 'x' } });
+    await fireEvent.click(button('Add'));
+    expect(screen.getByRole('alert').textContent).toContain('whole number');
+    await new Promise((done) => setTimeout(done));
+    expect(button('Next').disabled).toBe(false);
   });
 
   it('says when the changes cannot be listed', async () => {

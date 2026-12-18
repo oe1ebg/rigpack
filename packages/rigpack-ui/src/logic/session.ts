@@ -691,6 +691,12 @@ export class Session implements Readable<SessionState> {
     return true;
   }
 
+  /** The documents that `undo` and `redo` lead to, the next one first. Nothing in the session changes. */
+  history(): { undo: RigpackDocument[]; redo: RigpackDocument[] } {
+    const nearestFirst = (stack: readonly Step[]): RigpackDocument[] => stack.map((s) => s.document).reverse();
+    return { undo: nearestFirst(this.undoStack), redo: nearestFirst(this.redoStack) };
+  }
+
   undo(): boolean {
     const step = this.undoStack.pop();
     if (!step) return false;

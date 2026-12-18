@@ -54,13 +54,14 @@
     if (name !== null && untrack(() => store.state.list) !== name) untrack(() => store.selectList(name));
   });
 
-  // an editor that refused an input says so next to it: the step does not go on until the input is good
+  // an editor that refused an input says so next to it: the step does not go on until the input is good. A notice about a
+  // command (`data-notice`) refuses no input and does not hold the step
   let body: HTMLElement | undefined = $state();
   let refused = $state(false);
   $effect(() => {
     const node = body;
     if (!node) return;
-    const read = (): void => void (refused = node.querySelector('.error-text') !== null);
+    const read = (): void => void (refused = node.querySelector('.error-text:not([data-notice])') !== null);
     const observer = new MutationObserver(read);
     observer.observe(node, { childList: true, subtree: true });
     read();

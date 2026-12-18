@@ -405,7 +405,7 @@
     {/if}
   </div>
   {#if can.move && rule.reason}<p class="hint" data-testid="move-reason">{rule.reason}</p>{/if}
-  {#if notice}<p class="error-text" role="alert">{notice}</p>{/if}
+  {#if notice}<p class="error-text" role="alert" data-notice>{notice}</p>{/if}
 
   <div class="filters">
     <label>

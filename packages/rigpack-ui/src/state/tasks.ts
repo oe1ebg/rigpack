@@ -151,34 +151,24 @@ export interface HistoryReach {
   steps: number;
 }
 
-function walk(session: Session, to: RigpackDocument, direction: 'undo' | 'redo'): HistoryReach {
-  let steps = 0;
-  while (session.state.document !== to && session[direction]()) steps += 1;
-  return { found: session.state.document === to, steps };
-}
-
-function rewind(session: Session, direction: 'undo' | 'redo', steps: number): void {
-  for (let i = 0; i < steps; i += 1) session[direction === 'undo' ? 'redo' : 'undo']();
+/** How far the history is from `to`. Nothing is moved: the session and its log stay as they are. */
+export function reachOf(session: Session, to: RigpackDocument): HistoryReach {
+  if (session.state.document === to) return { found: true, steps: 0 };
+  const { undo, redo } = session.history();
+  for (const side of [undo, redo]) {
+    const at = side.indexOf(to);
+    if (at >= 0) return { found: true, steps: at + 1 };
+  }
+  return { found: false, steps: undo.length };
 }
 
 /** Go to `to` through the history. When the history does not lead there, the document is left as it was. */
 export function returnTo(session: Session, to: RigpackDocument): HistoryReach {
-  const back = walk(session, to, 'undo');
-  if (back.found) return back;
-  rewind(session, 'undo', back.steps);
-  const forward = walk(session, to, 'redo');
-  if (!forward.found) rewind(session, 'redo', forward.steps);
-  return forward.found ? forward : back;
-}
-
-/** As {@link returnTo}, but the document stays as it is: it tells how far the history goes. */
-export function reachOf(session: Session, to: RigpackDocument): HistoryReach {
-  const back = walk(session, to, 'undo');
-  rewind(session, 'undo', back.steps);
-  if (back.found) return back;
-  const forward = walk(session, to, 'redo');
-  rewind(session, 'redo', forward.steps);
-  return forward.found ? forward : back;
+  const reach = reachOf(session, to);
+  if (!reach.found) return reach;
+  const direction = session.history().redo.includes(to) ? 'redo' : 'undo';
+  for (let i = 0; i < reach.steps; i += 1) session[direction]();
+  return reach;
 }
 
 /** The session as an editor of some settings sees it: `settings()` lists only those. Every edit goes to the session. */
