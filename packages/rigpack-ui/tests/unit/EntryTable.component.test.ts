@@ -290,6 +290,18 @@ describe('the new-entry form keeps offering Default', () => {
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Add entry' }));
     expect(added).toEqual([{ label: 'New' }]);
   });
+
+  it('drops the picked target when the user changes the target list', async () => {
+    const { added, dialog } = await openForm({ references: [tagged(LIST, 0), tagged('made_other', 1)] });
+    const select = () => within(dialog).getByRole('combobox', { name: 'made_link' }) as HTMLSelectElement;
+    await fireEvent.change(select(), { target: { value: '1' } });
+    await waitFor(() => expect(select().value).toBe('1'));
+    await fireEvent.change(within(dialog).getByRole('combobox', { name: 'Target list of made_link' }), { target: { value: '1' } });
+    await waitFor(() => expect(select().value).toBe(''));
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'label' }), { target: { value: 'New' } });
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Add entry' }));
+    expect(added).toEqual([{ label: 'New' }]);
+  });
 });
 
 describe('the grid shows the names of the targets of a reference', () => {

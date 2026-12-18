@@ -39,6 +39,12 @@
   });
   const now = $derived(selected === 'now' && pointed ? pointedText(pointed) : null);
 
+  function choose(i: number): void {
+    chosen = i;
+    // a choice that can be taken back does not outlive its target list: the empty choice is then what is shown and sent
+    if (unset && value !== undefined && resolved[i] !== own) unset();
+  }
+
   async function pick(choice: string): Promise<void> {
     const r = current;
     if (choice === '' && unset) {
@@ -67,7 +73,7 @@
     {id}
     {disabled}
     {list}
-    onlist={(i) => (chosen = i)}
+    onlist={choose}
     {selected}
     blank={unset || pointed === null || (selected === '' && own !== current) ? blank : null}
     none={(current?.ref.none.length ?? 0) > 0}
