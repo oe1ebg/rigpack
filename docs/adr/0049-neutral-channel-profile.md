@@ -23,7 +23,7 @@ This has three costs:
 Frequencies, bandwidth, CTCSS and DCS tones, and the DMR colour code, timeslot and talkgroup come from public standards
 and common practice. They are not facts of one radio. The mapping from those terms to a pack's fields is a radio fact,
 and it stays in the pack. Today no kit schema uses such domain terms. Whether a kit schema may name them is a new
-question for the owner (open point A).
+question for the owner (section 8, point A).
 
 The kit schemas are frozen (ADR 0041). A new schema or a new optional property is an additive change with a minor
 bump, and the owner approves each one in the frozen record.
@@ -59,7 +59,8 @@ bump, and the owner approves each one in the frozen record.
 
 ## Decision
 
-Option 2 (**recommended**). The owner settles it and the open points of section 8 when accepting this ADR.
+Option 2 (**recommended**). The owner settled the points of section 8 on 2026-12-18 and decides on option 2 when
+accepting this ADR.
 
 ### 1. The profile document
 
@@ -78,12 +79,13 @@ A **channel** has a common core and one block per mode:
 
 | Part | Values |
 |---|---|
-| core | `name` (text), `rx_hz` and `tx_hz` (integers, Hz), `tx_inhibit` (boolean), `bandwidth_hz` (integer), `power` (open point C), `mode` (the primary mode) |
+| core | `name` (text), `rx_hz` and `tx_hz` (integers, Hz), `tx_inhibit` (boolean), `bandwidth_hz` (integer), `power` (section 8, point C), `mode` (the primary mode) |
 | `analog` | `rx_tone` and `tx_tone`, each `{type, value, polarity}`: type `none`, `ctcss` (value in 0.1 Hz) or `dcs` (value as octal digits, polarity `n` or `i`) |
 | `dmr` | `color_code` (0 to 15), `timeslot` (1 or 2), `tx_contact` (a contact id), `rx_group` (an RX group id) |
+| `c4fm` | `dg_id_tx` and `dg_id_rx` (0 to 99) |
 
-`mode` takes `fm`, `am`, `usb`, `lsb`, `cw` or `dmr`. A channel that can use more than one mode carries the block of
-each mode it can use (open point D). A value that the source cannot give is absent, never null.
+`mode` takes `fm`, `am`, `usb`, `lsb`, `cw`, `dmr` or `c4fm`. A channel that can use more than one mode carries the
+block of each mode it can use (section 8, point D). A value that the source cannot give is absent, never null.
 
 A **contact** has `name`, `mode`, `kind` (`group`, `private` or `all`) and `number`. An **RX group** has `name` and
 `members` (contact ids). A **zone** and a **scan list** have `name` and `channels` (channel ids).
@@ -148,7 +150,7 @@ not rebuild the table:
 4. It sets the references through the declared `references`, so that renumbering and the derived values follow
    ADR 0016.
 5. It deletes the base entries that no profile entry names, in reverse reference order: a table that refers to others
-   loses its entries first.
+   loses its entries first. With the option `keep_unlisted`, the import skips this step (section 8, point E).
 
 The table edits keep all their rules. A sorted table keeps its sort, so the profile order applies only to unsorted
 tables. An add beyond the capacity of a table (F50) is left out with an `entry-dropped` note. A refusal of a table edit
@@ -187,16 +189,20 @@ other product's packs.
 The shells get the two functions in every shell, as the binding API requires (ADR 0031):
 
 - CLI: `profile export FILE [-o OUT] [--format json|yaml]` and `profile import PROFILE --pack P --to FORMAT
-  (--template FILE | --model M [--param KEY=VALUE]...) [--option NAME=VALUE]... -o OUT`, with `--json`
+  (--template FILE | --model M [--param KEY=VALUE]...) [--option NAME=VALUE]... [--keep-unlisted] -o OUT`, with
+  `--json`
 - MCP: `profile_export` and `profile_import` in the files group and in the read-only tier, with the tier text of a tool
-  that writes a new output file (`force` to overwrite), like `file_export` and `file_import`
-- Python and wasm/JS: `export_profile` and `import_profile` (`exportProfile`, `importProfile`)
+  that writes a new output file (`force` to overwrite), like `file_export` and `file_import`. `profile_import` takes
+  `keep_unlisted`.
+- Python and wasm/JS: `export_profile` and `import_profile` (`exportProfile`, `importProfile`), with `keep_unlisted`
+  (`keepUnlisted`)
 
 ### 6. Scope and growth
 
-The first schema version has the core, the analog block and the DMR block. Other mode blocks, for example C4FM,
-D-STAR, NXDN, P25, dPMR or TETRA, enter the schema only with a capability row that a delivery run derives (ADR 0042),
-a pack that maps the block, and a toy test (SPEC R19). Each block is an additive minor bump of `profile.schema.json`.
+The first schema version has the core and the analog, DMR and C4FM blocks (section 8, point B). Each of the three
+blocks still needs its capability row from a delivery run (ADR 0042), a toy pack that maps it, and a toy test
+(SPEC R19). Other mode blocks, for example D-STAR, NXDN, P25, dPMR or TETRA, enter the schema in the same way. Each
+such block is an additive minor bump of `profile.schema.json`.
 
 The new capability rows get a milestone after 1.0, because SPEC R19 requires every row to be covered at 1.0.
 
@@ -217,20 +223,22 @@ takes the next minor at the time it merges.
 - Registries: `DICTIONARY_SCHEMAS` in `rigpack-spec`, the dictionary files of the lookup, and the binding dictionary
   `spec/dictionary/binding_api.json`.
 
-### 8. Open points for the owner
+### 8. Points the owner settled
+
+The owner settled these points on 2026-12-18. The ADR itself stays `proposed` until the owner accepts it.
 
 - **A. Domain terms in a kit schema.** This is the first kit schema that names terms of radio standards (CTCSS, DCS,
-  DMR). Recommended: allow terms of public standards, never a vendor's product term, and keep every mapping in the
-  packs.
-- **B. First scope.** Recommended: the core, analog (with `am`, `usb`, `lsb` and `cw`) and DMR. C4FM and the other
-  modes wait for their capability rows. Their blocks then need neutral names, not vendor terms.
-- **C. Power.** Option C1: an ordered level name (`low`, `mid` or `high`) with an optional `power_w`. Option C2: watts
-  only, with a per-pack table from levels to watts. Recommended: C1, because many radios store levels and not watts.
-- **D. Channels with more than one mode.** Option D1: `mode` names the primary mode, and the channel carries every
-  block it can use. Option D2: a separate `mixed` mode value. Recommended: D1, because it needs no new value per mode
-  pair.
-- **E. Unlisted entries on import.** Step 5 of the import deletes base entries that the profile does not name.
-  Recommended: keep this as the default, and add an option that keeps them.
+  DMR). A kit schema may use terms of public standards, but no vendor's product term. Every mapping stays in the
+  packs. The one exception is the DG-ID of point B.
+- **B. First scope.** The core and the analog (with `am`, `usb`, `lsb` and `cw`), DMR and C4FM blocks. The C4FM block
+  uses the field names `dg_id_tx` and `dg_id_rx`, by the owner's explicit exception to point A, because the term is
+  the one in common use. Other modes wait for their capability rows.
+- **C. Power.** An ordered level name (`low`, `mid` or `high`) with an optional `power_w`. Many radios store levels
+  and not watts. The rejected option was watts only, with a per-pack table from levels to watts.
+- **D. Channels with more than one mode.** `mode` names the primary mode, and the channel carries every block it can
+  use. This needs no new value per mode pair. The rejected option was a separate `mixed` mode value.
+- **E. Unlisted entries on import.** By default, step 5 of the import deletes the base entries that the profile does
+  not name. The option `keep_unlisted` (CLI `--keep-unlisted`) skips step 5.
 
 ### 9. Work packages
 
@@ -258,5 +266,5 @@ takes the next minor at the time it merges.
   in the profile or in the base first.
 - Bad: two new schemas, minor bumps of five existing ones, each with an owner approval, and a new dictionary for every
   pack that wants the profile.
-- Follow-ups: the open points of section 8, the work packages, and a later decision on profile-level edit tools
+- Follow-ups: the work packages, and a later decision on profile-level edit tools
   (`doc_channels_*` in profile terms) once export and import are in use.
