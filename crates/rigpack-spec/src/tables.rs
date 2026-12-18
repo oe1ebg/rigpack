@@ -90,6 +90,23 @@ pub struct ModelCapacity {
     pub capacity: usize,
 }
 
+/// A place where a layout holds the records of a list.
+struct Place<'a> {
+    /// `None`: stored without a count.
+    count: Option<usize>,
+    /// The record of the region that holds it.
+    root: &'a str,
+    /// The document keys from that record to the list; empty for a region of the record itself.
+    chain: Vec<&'a str>,
+}
+
+/// The count when every place has the same one.
+fn common_count<'a>(places: impl Iterator<Item = Place<'a>>) -> Option<usize> {
+    let all: Vec<Option<usize>> = places.map(|p| p.count).collect();
+    let first = *all.first()?;
+    first.filter(|n| all.iter().all(|c| *c == Some(*n)))
+}
+
 impl Capacity {
     /// The capacity of a file that reports `model`; `None` when nothing is declared for it.
     pub fn for_model(&self, model: Option<&str>) -> Option<usize> {
@@ -699,14 +716,14 @@ impl Spec {
                 f.layouts.iter().any(|l| {
                     self.places(&f.key, &l.name, record)
                         .iter()
-                        .any(Option::is_some)
+                        .any(|p| p.count.is_some())
                 })
             })
     }
 
-    /// The places of the list of `record` in one layout, with the count of each (`None`: stored without a count).
-    /// A record that another record holds once has the count of that holder.
-    fn places(&self, format: &str, layout: &str, record: &str) -> Vec<Option<usize>> {
+    /// The places of the list of `record` in one layout. A record that another record holds once has the count of
+    /// that holder.
+    fn places<'a>(&'a self, format: &str, layout: &str, record: &str) -> Vec<Place<'a>> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         let mut todo = Vec::new();
@@ -718,45 +735,99 @@ impl Spec {
                 continue;
             };
             if rec == record {
-                out.push(r.count);
+                out.push(Place {
+                    count: r.count,
+                    root: rec,
+                    chain: Vec::new(),
+                });
             }
-            todo.push((rec, r.count));
+            todo.push((rec, r.count, rec, Vec::new(), 0));
         }
-        while let Some((rec, held)) = todo.pop() {
-            if !seen.insert((rec, held)) {
+        while let Some((rec, held, root, chain, depth)) = todo.pop() {
+            // a record that holds itself would never end
+            if depth > self.records.len() || !seen.insert((rec, held, root, chain.clone())) {
                 continue;
             }
             for f in self.fields_of(rec) {
                 if let Some(el) = f.element.as_deref() {
                     let count = f.count.or(held);
+                    let mut chain: Vec<&str> = chain.clone();
+                    chain.extend(f.doc_key.as_deref());
                     if el == record {
-                        out.push(count);
+                        out.push(Place {
+                            count,
+                            root,
+                            chain: chain.clone(),
+                        });
                     }
-                    todo.push((el, count));
+                    todo.push((el, count, root, chain, depth + 1));
                 }
             }
         }
         out
     }
 
-    /// The count that `layout` of `format` stores the list of `record` with, from the dictionary's regions.
+    /// The places of `places` that are the list of the table `t`: the field whose document path is the table's path,
+    /// else the regions of the record, else every place.
+    fn places_of_table<'a>(&self, places: Vec<Place<'a>>, t: &TableDef) -> Vec<Place<'a>> {
+        let path: Vec<&str> = t.path.split('.').filter(|s| *s != "*").collect();
+        let at_path = |p: &Place| {
+            if p.chain.is_empty() {
+                return false;
+            }
+            // from a table record the whole document path is known; else the section of the record is not
+            let mut roots = self.tables.iter().filter(|o| o.record == p.root).peekable();
+            if roots.peek().is_none() {
+                return path.len() > p.chain.len() && path.ends_with(&p.chain);
+            }
+            roots.any(|o| {
+                let head = o.path.split('.').filter(|s| *s != "*");
+                head.chain(p.chain.iter().copied()).eq(path.iter().copied())
+            })
+        };
+        for keep in [&at_path as &dyn Fn(&Place) -> bool, &|p: &Place| {
+            p.chain.is_empty()
+        }] {
+            if places.iter().any(keep) {
+                return places.into_iter().filter(|p| keep(p)).collect();
+            }
+        }
+        places
+    }
+
+    /// The count that `layout` of `format` stores the list of `record` with, from the dictionary's regions: the
+    /// smallest count of all places.
     pub fn stored_count(&self, format: &str, layout: &str, record: &str) -> Option<usize> {
         self.places(format, layout, record)
             .into_iter()
-            .flatten()
+            .filter_map(|p| p.count)
+            .min()
+    }
+
+    /// The count that `layout` of `format` stores the list of the table `t` with: that of the table's own place.
+    pub fn stored_count_of_table(&self, format: &str, layout: &str, t: &TableDef) -> Option<usize> {
+        self.places_of_table(self.places(format, layout, &t.record), t)
+            .into_iter()
+            .filter_map(|p| p.count)
             .min()
     }
 
     /// The count of the list of `record` when every layout that places it stores it with the same count.
     pub fn common_stored_count(&self, record: &str) -> Option<usize> {
-        let mut all = Vec::new();
-        for f in &self.formats {
-            for l in &f.layouts {
-                all.extend(self.places(&f.key, &l.name, record));
-            }
-        }
-        let first = *all.first()?;
-        first.filter(|n| all.iter().all(|c| *c == Some(*n)))
+        common_count(self.formats.iter().flat_map(|f| {
+            f.layouts
+                .iter()
+                .flat_map(|l| self.places(&f.key, &l.name, record))
+        }))
+    }
+
+    /// [`Spec::common_stored_count`] of the table's own place in every layout.
+    pub fn common_stored_count_of_table(&self, t: &TableDef) -> Option<usize> {
+        common_count(self.formats.iter().flat_map(|f| {
+            f.layouts
+                .iter()
+                .flat_map(|l| self.places_of_table(self.places(&f.key, &l.name, &t.record), t))
+        }))
     }
 
     fn check_reference(&self, r: &RefDef) -> Result<()> {
@@ -827,6 +898,10 @@ impl Spec {
                     return bad("the tag field takes no value_select")
                 }
                 Some(t) if t.doc_key.is_none() => return bad("the tag field has no doc_key"),
+                Some(t) if t.secret => return bad(&format!("the tag field {} is secret", t.key)),
+                Some(t) if t.doc_part.is_some() => {
+                    return bad(&format!("the tag field {} is a part of a value", t.key))
+                }
                 Some(t) => {
                     let (lo, hi) = if t.ty == "flag" {
                         (0, 1)

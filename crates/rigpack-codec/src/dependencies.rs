@@ -98,7 +98,7 @@ pub fn blocked_by(
         let Some(ck) = doc_key(spec, &c.field) else {
             continue;
         };
-        let holds = values.get(ck).is_some_and(|v| c.comparison.holds(v));
+        let holds = held(values, ck).is_some_and(|v| c.comparison.holds(v));
         if !holds {
             return Some(Blocked {
                 rule: d.key.clone(),

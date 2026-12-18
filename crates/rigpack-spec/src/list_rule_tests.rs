@@ -587,3 +587,52 @@ fn drop_of_a_single_value_is_refused() {
         &["demo.r_members", "drop needs a counted list"],
     );
 }
+
+#[test]
+fn a_secret_or_a_part_of_a_value_is_no_tag_field() {
+    refused_tag(
+        |f| kind_field(f)["secret"] = json!(true),
+        &["demo.r_members", "demo.list.kind", "secret"],
+    );
+    refused_tag(
+        |f| kind_field(f)["doc_part"] = json!(1),
+        &["demo.r_members", "demo.list.kind", "part of a value"],
+    );
+}
+
+/// A record with two lists of `demo.item` (`inner` of 2, `spare` of 1) in a counted region: a table takes the count of
+/// the list at its own path.
+#[test]
+fn a_table_takes_the_count_of_the_list_at_its_path() {
+    let s = build(with(with_rules(), "fields.json", |f| {
+        f["records"]
+            .as_array_mut()
+            .unwrap()
+            .push(marks(json!({"key": "demo.outer", "name": "O", "size": 12})));
+        for (key, offset, count) in [("inner", 0, 2), ("spare", 8, 1)] {
+            f["fields"].as_array_mut().unwrap().push(marks(
+                json!({"key": format!("demo.outer.{key}"), "record": "demo.outer", "offset": offset,
+                    "size": 4 * count, "count": count, "type": "record", "element": "demo.item",
+                    "kind": "decoded", "doc_key": key}),
+            ));
+        }
+        f["regions"][1]["record"] = json!("demo.outer");
+        f["regions"][1]["count"] = json!(5);
+    }))
+    .unwrap();
+    let r = &s.regions[1];
+    let count = |path: &str| {
+        let mut t = s.table("demo.items").unwrap().clone();
+        t.path = path.into();
+        (
+            s.stored_count_of_table(&r.format, &r.layouts[0], &t),
+            s.common_stored_count_of_table(&t),
+        )
+    };
+    // the record of the region is in no table: its section of the document is not known
+    assert_eq!(count("head.inner"), (Some(2), Some(2)));
+    assert_eq!(count("head.spare"), (Some(1), Some(1)));
+    // no list at the path: the smallest count of all places
+    assert_eq!(count("other"), (Some(1), None));
+    assert_eq!(count("inner"), (Some(1), None));
+}

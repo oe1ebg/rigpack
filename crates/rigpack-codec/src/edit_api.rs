@@ -690,7 +690,8 @@ fn matches_pattern(pattern: &str, path: &str) -> bool {
             .all(|(p, c)| p == "*" || p == c)
 }
 
-/// The values that name no live entry of the table a reference points to, the targets of member records included.
+/// The values that name no live entry of the table a reference points to, the targets of member records included. A
+/// member record whose tag chooses a table and that has no target is a request error.
 /// `element` is the index of the entry that holds the value in its record's region, `path` the document path of the
 /// entry (or of the settings section), `resulting` the entry as the edit leaves it: its tags choose the tables.
 #[allow(clippy::too_many_arguments)]
@@ -761,7 +762,16 @@ fn dangling(
                 if !tag::applies(spec, l.reference, Some(m)) {
                     continue;
                 }
-                let Some(n) = m.get(target).map(named_by).and_then(|n| n.first().copied()) else {
+                // the encoder must never see a tag without its target: one that keeps missing keys would write 0
+                let given = get_path(m, target).filter(|v| !v.is_null());
+                if let (Some(t), None) = (&l.reference.tag, given) {
+                    let tag_key = spec.field(&t.field).and_then(|f| f.doc_key.as_deref());
+                    return Err(request(format!(
+                        "{here}: a member with the tag field {} needs the target field {target}",
+                        tag_key.unwrap_or_default()
+                    )));
+                }
+                let Some(n) = given.map(named_by).and_then(|n| n.first().copied()) else {
                     continue;
                 };
                 if names_no_live_entry(spec, doc, l.reference, n)? {
@@ -848,7 +858,11 @@ fn finish(kit: &Kit, parsed: &Parsed, spec: &Spec, doc: Document, what: &str) ->
         return Ok(Outcome::refused(engine.findings));
     }
     engine.recompute()?;
-    engine.eligible_rules(&before);
+    if engine.has_eligible_rules() {
+        // judged on recomputed values: a stale stored derived value is not a change that this call makes
+        let before = Engine::new(spec, before, &loc).recomputed()?;
+        engine.eligible_rules(&before);
+    }
     if !engine.findings.is_empty() {
         return Ok(Outcome::refused(engine.findings));
     }
@@ -1015,7 +1029,7 @@ pub fn channel_lists(kit: &Kit, pack_id: &str) -> Result<Vec<ChannelList>> {
 /// The capacity of a list that holds in every file of the pack.
 fn pack_capacity(spec: &Spec, t: &TableDef) -> Option<usize> {
     match &t.capacity {
-        None => spec.common_stored_count(&t.record),
+        None => spec.common_stored_count_of_table(t),
         Some(c) => {
             let models = &spec.info.models;
             let first = c.for_model(models.first().map(|m| m.code.as_str()))?;

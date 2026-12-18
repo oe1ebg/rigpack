@@ -27,14 +27,24 @@ pub(crate) fn judge(spec: &Spec, doc: &Value, r: &RefDef, n: i64) -> Option<bool
         .into_iter()
         .find(|(_, k)| *k == key)?;
     let entry = get(doc, &split(&t.path))?.get(index)?.as_object()?;
-    // the value counts as it is after the build: an edit holds a text as the caller gave it
+    // both sides count as they are after the build: an edit holds a text as the caller gave it, and the dictionary may
+    // name a text with padding that the field does not keep
     let codec = Codec::new(spec, FieldTypes::NONE);
     Some(r.eligible.iter().all(|c| {
         spec.field(&c.field).is_some_and(|f| {
             f.doc_key
                 .as_deref()
                 .and_then(|k| held(entry, k))
-                .is_some_and(|v| c.comparison.holds(&codec.as_built(f, v)))
+                .is_some_and(|v| {
+                    let mut comparison = c.comparison.clone();
+                    if matches!(f.ty.as_str(), "ascii" | "utf8" | "utf16be" | "utf16le") {
+                        let named = comparison.value.iter_mut();
+                        for x in named.chain(comparison.values.iter_mut().flatten()) {
+                            *x = codec.as_built(f, x);
+                        }
+                    }
+                    comparison.holds(&codec.as_built(f, v))
+                })
         })
     }))
 }

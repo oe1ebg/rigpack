@@ -20,7 +20,7 @@ use rigpack_spec::{
 use crate::check::{codes, Finding, Severity};
 use crate::document::Document;
 use crate::dump::{resolve_all, View};
-use crate::edit_limits::Change;
+use crate::edit_limits::{member_lists_in_file, Change};
 use crate::eligible;
 use crate::format::walker::stored_index;
 use crate::tag;
@@ -126,6 +126,21 @@ impl Locator {
             ));
         }
         Locator { regions }
+    }
+
+    /// Whether a region of the file holds `record`, as its record or through the fields of its record.
+    pub(crate) fn holds(&self, spec: &Spec, record: &str) -> bool {
+        let mut seen: Vec<&str> = self.regions.iter().map(|r| r.0.as_str()).collect();
+        let mut next = 0;
+        while let Some(&r) = seen.get(next) {
+            next += 1;
+            for el in spec.fields_of(r).filter_map(|f| f.element.as_deref()) {
+                if !seen.contains(&el) {
+                    seen.push(el);
+                }
+            }
+        }
+        seen.contains(&record)
     }
 
     /// (offset, region key) of a field of `record` in the element `index` of its region.
@@ -263,9 +278,13 @@ type RecordPlace = (usize, Path, usize);
 
 /// The member record that holds the value at the concrete path `p` of `r`, the
 /// document key of the list with the bytes of one element.
-fn member_record(spec: &Spec, r: &RefDef, p: &[String]) -> Option<(RecordPlace, (String, usize))> {
-    let l = spec
-        .member_lists()
+fn member_record(
+    spec: &Spec,
+    loc: &Locator,
+    r: &RefDef,
+    p: &[String],
+) -> Option<(RecordPlace, (String, usize))> {
+    let l = member_lists_in_file(spec, loc)
         .into_iter()
         .find(|l| l.reference.key == r.key && l.target.is_some())?;
     let n = l.path.split('.').count();
@@ -576,7 +595,7 @@ impl<'a> Engine<'a> {
                                 && r.on_delete == OnDelete::Drop
                                 && f.count.is_none()
                             {
-                                if let Some((key, list)) = member_record(spec, r, &p) {
+                                if let Some((key, list)) = member_record(spec, self.loc, r, &p) {
                                     dropped.insert(key, list);
                                 }
                                 continue;
@@ -632,6 +651,10 @@ impl<'a> Engine<'a> {
         self.last_table = edit.table().to_owned();
         self.added = None;
         self.fallbacks.clear();
+        // a stale stored derived value must not count as a change that this edit makes
+        if self.has_eligible_rules() {
+            self.recompute()?;
+        }
         match edit {
             Edit::Add { table, at, entry } => self.add(table, *at, entry),
             Edit::Delete { table, index } => self.delete(table, *index),
@@ -643,13 +666,17 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    pub(crate) fn has_eligible_rules(&self) -> bool {
+        self.spec.references.iter().any(|r| !r.eligible.is_empty())
+    }
+
     /// The `eligible` rules after one add, delete or move. The document holds the renumbered references and, not yet,
-    /// the derived values: what was eligible before the edit is judged on it.
+    /// the derived values of this edit: what was eligible before it is judged on it.
     fn eligible_after_step(&mut self) -> Result<()> {
-        let spec: &'a Spec = self.spec;
-        if spec.references.iter().all(|r| r.eligible.is_empty()) {
+        if !self.has_eligible_rules() {
             return Ok(());
         }
+        let spec: &'a Spec = self.spec;
         let after = self.recomputed()?;
         let mut found = eligible::broken(spec, &self.doc, &after);
         // every value of a new entry is newly named
@@ -937,9 +964,7 @@ impl<'a> Engine<'a> {
         let rec = f.map(|f| f.record.as_str()).unwrap_or_default();
         let el = p.iter().find_map(|s| s.parse::<usize>().ok()).unwrap_or(0);
         // a value of a member record lies where its member list is
-        let list = self
-            .spec
-            .member_lists()
+        let list = member_lists_in_file(self.spec, self.loc)
             .into_iter()
             .find(|l| l.reference.key == r.key && l.target.is_some());
         match list {

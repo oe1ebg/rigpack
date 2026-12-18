@@ -787,3 +787,16 @@ fn a_team_column_returns_the_references_of_its_members_and_its_lead() {
     assert_eq!(column("members")["type"], "bitmap");
     assert_eq!(got["entries"][0]["members"], serde_json::json!([0, 1, 3]));
 }
+
+/// ADR 0046 D4: a member record with a tag and no target is a request error that names both fields, and the file is
+/// not changed.
+#[test]
+fn a_tagged_member_without_its_target_is_refused() {
+    let base = std::fs::read(root().join("files/image_d_tagged.tpimg")).unwrap();
+    let parsed = KIT.parse(&base).unwrap();
+    let values = json!({"crew": [{"kind": 1}]});
+    let e = rigpack_codec::edit_api::channels_set(&KIT, &parsed, "tp.crews", 0, &values)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("kind") && e.contains("target"), "{e}");
+}

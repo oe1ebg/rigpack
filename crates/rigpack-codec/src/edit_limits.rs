@@ -11,7 +11,7 @@ use rigpack_spec::{Below, Identity, MemberList, Result, Spec, TableDef};
 
 use crate::check::codes;
 use crate::document::Parsed;
-use crate::edit::{expand, get, get_mut, split, Engine, Path};
+use crate::edit::{expand, get, get_mut, split, Engine, Locator, Path};
 use crate::eligible;
 use crate::format::walker::set_path;
 use crate::pack::Kit;
@@ -52,7 +52,7 @@ pub(crate) fn file_capacity(
     Ok(kit
         .views(parsed)?
         .iter()
-        .filter_map(|v| spec.stored_count(&v.format, &v.layout, &t.record))
+        .filter_map(|v| spec.stored_count_of_table(&v.format, &v.layout, t))
         .min())
 }
 
@@ -67,9 +67,9 @@ impl<'a> Group<'a> {
     }
 
     /// The member lists of the dictionary, each once.
-    fn all(spec: &'a Spec) -> Vec<Group<'a>> {
+    fn all(spec: &'a Spec, loc: &Locator) -> Vec<Group<'a>> {
         let mut out: Vec<Group> = Vec::new();
-        for l in spec.member_lists() {
+        for l in member_lists_in_file(spec, loc) {
             let same = |g: &&mut Group| {
                 let o = g.list();
                 o.field.key == l.field.key
@@ -83,6 +83,28 @@ impl<'a> Group<'a> {
         }
         out
     }
+}
+
+/// The member lists as the file holds them. A list that layouts declare with different holder records keeps the
+/// holders of the file's layout; a list with no holder in the file keeps them all.
+pub(crate) fn member_lists_in_file<'a>(spec: &'a Spec, loc: &Locator) -> Vec<MemberList<'a>> {
+    let all = spec.member_lists();
+    let held: Vec<bool> = all.iter().map(|l| loc.holds(spec, l.place.0)).collect();
+    let target = |l: &MemberList<'a>| l.target.map(|t| &t.key);
+    let keep: Vec<bool> = all
+        .iter()
+        .zip(&held)
+        .map(|(l, &h)| {
+            h || !all
+                .iter()
+                .zip(&held)
+                .any(|(o, &oh)| oh && o.path == l.path && target(o) == target(l))
+        })
+        .collect();
+    all.into_iter()
+        .zip(keep)
+        .filter_map(|(l, k)| k.then_some(l))
+        .collect()
 }
 
 /// The elements of the list at `path` that are members.
@@ -147,7 +169,7 @@ impl<'a> Engine<'a> {
     /// `table-full`, a list below its minimum with `min-members`, or the fallback member is set.
     pub(crate) fn member_rules(&mut self, change: &Change) {
         let spec: &'a Spec = self.spec;
-        for g in Group::all(spec) {
+        for g in Group::all(spec, self.loc) {
             for path in expand(&self.doc, g.list().path) {
                 if self.in_dead_slot(&path) {
                     continue;
