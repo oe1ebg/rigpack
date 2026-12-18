@@ -1,7 +1,7 @@
 //! Unit tests of the walker against the synthetic demo pack and against fields built in the test.
 
 use super::*;
-use crate::testkit::{demo_codec, demo_spec};
+use crate::testkit::{demo_codec, demo_spec, hx};
 use serde_json::json;
 
 fn field(v: Value) -> Field {
@@ -1239,4 +1239,39 @@ fn a_region_without_a_record_order_maps_every_position_to_itself() {
     let r = ordered(6, None);
     assert!((0..6).all(|i| stored_index(&r, i) == i && logical_index(&r, i) == i));
     assert_eq!(record_offset(&r, 5, 2), 10);
+}
+
+#[test]
+fn an_opaque_record_field_is_skipped_and_its_bytes_are_undecoded() {
+    let spec = crate::testkit::opaque_spec(true);
+    let c = Codec::new(spec, FieldTypes::NONE);
+    let image = hx("0001deadbeef0042");
+    // the decoder gives no value for the opaque field
+    let mut out = Map::new();
+    c.decode_record("toy.head", &image, At::new(0, "r"), &mut out)
+        .unwrap();
+    assert_eq!(Value::Object(out), json!({"magic": 1}));
+    // its bytes are the residual: the lossless document keeps them as unknown_hex
+    let mask = c.residual_mask_sized("toy.head", 8).unwrap();
+    assert_eq!(mask, [0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+    let entry = unknown_entry("blob", 2, &image[2..], false);
+    assert_eq!(entry["unknown_hex"], "deadbeef0042");
+    // build from the document and the entry is byte-identical, also after a byte of the range changed
+    for img in [image.clone(), hx("0001deadbeef0043")] {
+        let mut doc = Map::new();
+        c.decode_record("toy.head", &img, At::new(0, "r"), &mut doc)
+            .unwrap();
+        let entry = unknown_entry("blob", 2, &img[2..], false);
+        let mut buf = vec![0u8; 8];
+        c.encode_record(
+            "toy.head",
+            &Value::Object(doc),
+            &mut buf,
+            0,
+            EncodeOptions::STRICT,
+        )
+        .unwrap();
+        apply_unknown_hex(&mut buf, Some(&json!([entry])), 0).unwrap();
+        assert_eq!(buf, img);
+    }
 }
