@@ -334,3 +334,20 @@ fn a_violation_names_path_and_keyword_and_never_a_value() {
     assert_eq!(r["violations"].as_array().unwrap().len(), MAX_VIOLATIONS);
     assert_eq!(r["truncated"], true);
 }
+
+#[test]
+fn an_opaque_record_field_has_no_property_in_the_document_schema() {
+    for lossless in [false, true] {
+        let ctx = SchemaCtx {
+            spec: crate::testkit::opaque_spec(true),
+            types: FieldTypes::NONE,
+            pack: "toy",
+            lossless,
+        };
+        let schema = record_obj(&ctx, "toy.head").unwrap().schema();
+        let props = schema["properties"].as_object().unwrap();
+        assert!(props.contains_key("magic"), "{schema}");
+        assert!(!props.contains_key("blob"), "{schema}");
+        assert!(!props.keys().any(|k| k.contains("blob")), "{schema}");
+    }
+}

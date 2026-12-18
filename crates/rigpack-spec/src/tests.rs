@@ -371,6 +371,46 @@ fn references_must_resolve() {
     }
 }
 
+fn with_opaque(extra: Value) -> Vec<(&'static str, Value)> {
+    with(demo(), "fields.json", |v| {
+        v["records"].as_array_mut().unwrap().push(marks(
+            json!({"key": "demo.blob", "name": "Blob", "size": 4}),
+        ));
+        let mut f = marks(
+            json!({"key": "demo.blob.raw", "record": "demo.blob", "offset": 0,
+            "size": 4, "type": "record", "kind": "unknown"}),
+        );
+        for (k, x) in extra.as_object().unwrap() {
+            f[k] = x.clone();
+        }
+        v["fields"].as_array_mut().unwrap().push(f);
+    })
+}
+
+#[test]
+fn an_opaque_record_field_loads() {
+    let s = build(with_opaque(json!({}))).expect("loads");
+    assert!(s.field("demo.blob.raw").unwrap().element.is_none());
+}
+
+#[test]
+fn an_opaque_record_field_refuses_modelled_options() {
+    let cases = [
+        ("doc_key", json!("raw")),
+        ("count", json!(2)),
+        ("count_from", json!("demo.head.count")),
+        ("default", json!(0)),
+        ("default_param", json!("p")),
+        ("enum", json!("demo.magic")),
+        ("mask", json!("0xFF")),
+    ];
+    for (name, value) in cases {
+        let e = err(build(with_opaque(json!({ name: value }))));
+        assert!(e.contains("demo.blob.raw"), "{name}: {e}");
+        assert!(e.contains(name), "{name}: {e}");
+    }
+}
+
 #[test]
 fn union_fields_are_checked() {
     let union = |tag: &'static str, rec: &'static str, size: u64| {
