@@ -476,10 +476,10 @@ pub fn record_obj(ctx: &SchemaCtx, record: &str) -> Result<Obj> {
     let mut parts: BTreeSet<String> = BTreeSet::new();
     for f in ctx.spec.record_fields(record) {
         if f.ty == "record" {
-            let el = f
-                .element
-                .as_deref()
-                .ok_or_else(|| Error::Spec(format!("{}: record field without element", f.key)))?;
+            // a record field without element is opaque: its bytes are undecoded, the document has no property
+            let Some(el) = f.element.as_deref() else {
+                continue;
+            };
             let inner = record_obj(ctx, el)?;
             match &f.doc_key {
                 None => obj.merge(inner),

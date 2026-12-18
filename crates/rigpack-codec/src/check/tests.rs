@@ -434,3 +434,36 @@ fn malformed_reports_fail_the_check_report_schema() {
     bad["findings"][0]["severity"] = json!("fatal");
     assert!(check(&bad).is_err());
 }
+
+#[test]
+fn the_bytes_of_an_opaque_record_field_are_accounted_like_any_undecoded_range() {
+    use crate::detect::Detected;
+    use crate::field_type::FieldTypes;
+    use crate::format::walker::Codec;
+    let run = |listed: bool, bytes: &[u8]| {
+        let spec = crate::testkit::opaque_spec(listed);
+        let d = Detected::new("opq_file", "l", "Toy", bytes.len());
+        let ctx = Ctx {
+            spec,
+            codec: Codec::new(spec, FieldTypes::NONE),
+            bytes,
+            detected: Some(&d),
+            document: None,
+            format: None,
+        };
+        accounting::ByteAccounting
+            .run(&ctx)
+            .into_iter()
+            .map(|f| (f.code, f.offset))
+            .collect::<Vec<_>>()
+    };
+    let image = hx("0001deadbeef0042");
+    // listed as unknown: its content is not a finding of the field kind "decoded"; no finding for the bytes of
+    // the field beyond the generic one of a listed range with content not seen before
+    let listed = run(true, &image);
+    assert_eq!(listed, [("known-undecoded".to_owned(), Some(2))]);
+    // all-zero bytes of a listed range are no finding
+    assert!(run(true, &hx("0001000000000000")).is_empty());
+    // not listed: the bytes are reported like any other undecoded bytes that nobody listed
+    assert!(run(false, &image).is_empty());
+}
