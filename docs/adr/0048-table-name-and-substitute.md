@@ -52,8 +52,9 @@ decodes it. A substitute value shown in place of a name is always marked as a su
   `substitute` (optional), both of type `key`. `name` allows no other property.
 - `cli_results.schema.json` goes from 1.2.0 to 1.3.0: an optional `substitute_key` in `column_reference`, and `name_key`
   is also given for a member list of plain values.
-- `mcp_results.schema.json` follows `cli_results`.
-- `binding_api.schema.json` gets a description-only minor bump that names the new keys, as in ADR 0046.
+- `mcp_results.schema.json` does not change: its document tools refer to the `cli_results` definitions, as in ADR 0046.
+- `binding_api.schema.json` goes from 1.2.0 to 1.3.0: a description-only minor bump that names the new keys, as in
+  ADR 0046.
 
 **Relation to `name_field`.** `name_field` stays valid and frozen. The F34 export and import by name do not change. When
 a reference has a `name_field` and its target table declares `name`, a `name_field` that differs from `name.field` is
@@ -64,7 +65,7 @@ bytes.
 
 1. it is not a field of the table's record;
 2. it has the wrong type (`field` is not text, or `substitute` is neither text nor number);
-3. it is secret or redacted;
+3. it is secret;
 4. it has a `count`;
 5. `field` and `substitute` are the same key.
 
@@ -80,7 +81,8 @@ bytes.
   path stays tested, and gets a matching made-up table `name` in the code follow-up.
 - **Condition for use.** No pack declares `name` until the loader refuses or implements it.
 - **Follow-ups.** Both are filed after this ADR merges.
-  - (a) The schema change: the schema files and `spec/schema/frozen.json`, with the owner's approval line per schema in
-    the same commit (ADR 0041). These paths are protected, and the owner makes the change.
+  - (a) The schema change for `fields`, `cli_results` and `binding_api`: the schema files, `spec/schema/frozen.json`
+    and `spec/schema/versions.json` (version and sha256 bump, checked by `tools/spec_check.py`), with the owner's
+    approval line per schema in the same commit (ADR 0041). These paths are protected, and the owner makes the change.
   - (b) A code issue: the loader, the results in every shell, the toypacket declaration, the UI, and the docs PACKS,
     UI-EDITOR section 6 and CAPABILITIES N13.
