@@ -2265,6 +2265,18 @@
    "sha256": "e6d92e57dcad5100f50b535307c186b3de89a525f9645ca4885d275a41825c2c",
    "size": 470
   },
+  "toypacket/api_edits/delete_clear_effects.json": {
+   "sha256": "ce6bc2e47c447564c0cec0376d8b4b99856769cae5a743accc809ad855650eb1",
+   "size": 611
+  },
+  "toypacket/api_edits/delete_clear_effects.tpimg": {
+   "sha256": "de4c6c9fb9d9412438332dd2bc853b127f975f571c513a871cabca1bf2f962bd",
+   "size": 289
+  },
+  "toypacket/api_edits/delete_clear_locked.json": {
+   "sha256": "3a6e5093ff20bb42b5b9b4ff6b943b308bb36d2d04a57fd653220adc8533e2c2",
+   "size": 553
+  },
   "toypacket/api_edits/delete_fallback.json": {
    "sha256": "8d8d8c62a5ec89ed5e1e820d3f8e3500993b5d390c29d7ead15c919b872c3b69",
    "size": 398
@@ -2280,6 +2292,14 @@
   "toypacket/api_edits/delete_min_members.json": {
    "sha256": "ccafa98faf42859e737a856e95483eb6ae3f14bc3c2061e6aba3a2718b833a62",
    "size": 482
+  },
+  "toypacket/api_edits/delete_no_effects.json": {
+   "sha256": "600115989fe1e72ab430e6e4e2e2b567ac3b1b1b40e5b396cdc3c6972f17168f",
+   "size": 435
+  },
+  "toypacket/api_edits/delete_no_effects.tpimg": {
+   "sha256": "b7d67e00d955610c16d0319de00237692650c681603758c1d3a312a63857f596",
+   "size": 289
   },
   "toypacket/api_edits/delete_refused.json": {
    "sha256": "01ef26e7e5038eeb72f2bc4449af1b44574984775c22e2c9181742148a52b9ba",
@@ -3529,6 +3549,30 @@
    "sha256": "5a0470537ec55038b567a7e63fc44916191a28c194d3d25cf64133337041fe77",
    "size": 310
   },
+  "toypacket/files/image_d_lock.detect.json": {
+   "sha256": "dae860123a2df405eebb29f2aa0d71f60080bb3ab30a8268206b32ff136871ef",
+   "size": 146
+  },
+  "toypacket/files/image_d_lock.findings.json": {
+   "sha256": "df3e6e5ad407f76cc8bc5da4265ccee4ba321cbe1ac045db5e840001262ebbf9",
+   "size": 160
+  },
+  "toypacket/files/image_d_lock.lossless.json": {
+   "sha256": "11230c5f10d2b8005b540ae7c153310379924f1c8b00f7282d910ecc27f05225",
+   "size": 2790
+  },
+  "toypacket/files/image_d_lock.plain.json": {
+   "sha256": "11230c5f10d2b8005b540ae7c153310379924f1c8b00f7282d910ecc27f05225",
+   "size": 2790
+  },
+  "toypacket/files/image_d_lock.secrets.json": {
+   "sha256": "3bb13e5f05477bf9aeb9826c0fff6a93e2af16018cff82bf4aec0ca67c7a6db4",
+   "size": 215
+  },
+  "toypacket/files/image_d_lock.tpimg": {
+   "sha256": "efb698d70ae93bf62b79200ff6f37e58f0add515e895d0390b3feaff7e7df43c",
+   "size": 326
+  },
   "toypacket/files/image_d_min.detect.json": {
    "sha256": "87833bf7719cce154f3df19d829363908ff662c8d284e194158ce782dfc44df9",
    "size": 146
@@ -4034,8 +4078,8 @@
    "size": 348
   },
   "toypacket/lookup/search_limit_clamp.json": {
-   "sha256": "faa3417f51065b5caa420384801343dbc3e5865e38517e9b90c5719b984f1232",
-   "size": 26676
+   "sha256": "10279d3417235d1c581a74be7b6f18dbd45af0c1550047077e6189fd62c1cf55",
+   "size": 27127
   },
   "toypacket/lookup/search_no_words.json": {
    "sha256": "b684dbff95dd02def71c2b6b8cd0b3f74642603335797d53644464f380c1b476",

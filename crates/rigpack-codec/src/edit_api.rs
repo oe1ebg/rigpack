@@ -21,7 +21,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use rigpack_spec::{
-    AttributeDef, DisplayFormat, Error, Field, Identity, RefDef, Result, Spec, TableDef,
+    AttributeDef, DisplayFormat, Error, Field, Identity, OnDelete, RefDef, Result, Spec, TableDef,
 };
 
 use crate::attributes;
@@ -320,6 +320,10 @@ pub struct ChannelsDelete {
     /// How many entries were removed (0 when refused).
     pub removed: usize,
     pub slots: Vec<i64>,
+    /// The dependency effects of the referrers that the delete cleared. Not part of the JSON form of the CLI and the
+    /// MCP result (ADR 0048 follow-up): the bindings add it.
+    #[serde(skip)]
+    pub effects: Vec<AppliedEffect>,
     #[serde(flatten)]
     pub outcome: Outcome,
 }
@@ -1902,6 +1906,7 @@ pub fn channels_delete(
     }
     // from the back, so that the indexes of the entries still to remove stay valid
     indexes.sort_unstable_by(|a, b| b.cmp(a));
+    let removed_at = indexes.clone();
     let edits: Vec<Edit> = indexes
         .into_iter()
         .map(|index| Edit::Delete {
@@ -1912,7 +1917,26 @@ pub fn channels_delete(
     let mut outcome = from_edit(kit.edit(parsed, &edits)?);
     // a deleted slot loses its file-only values
     let attrs = attributes_of(spec, parsed, t);
-    if outcome.applied && !attrs.is_empty() {
+    // the dependency effects of the referrers that the delete cleared (no cascade)
+    let mut effects = Vec::new();
+    if outcome.applied {
+        let loc = kit.locator(parsed)?;
+        if let Some(after) = outcome.document.as_mut() {
+            match clearing_effects(spec, &loc, t, &doc, after, &removed_at) {
+                Ok(done) => effects = done,
+                Err(found) => {
+                    return Ok(ChannelsDelete {
+                        list: list.into(),
+                        removed: 0,
+                        slots: slots.to_vec(),
+                        effects: Vec::new(),
+                        outcome: Outcome::refused(found),
+                    });
+                }
+            }
+        }
+    }
+    if outcome.applied && (!attrs.is_empty() || !effects.is_empty()) {
         if let Some(doc) = outcome.document.as_mut() {
             for a in &attrs {
                 for s in slots {
@@ -1926,8 +1950,130 @@ pub fn channels_delete(
         list: list.into(),
         removed: if outcome.applied { slots.len() } else { 0 },
         slots: slots.to_vec(),
+        effects,
         outcome,
     })
+}
+
+/// The effects that the referrers cleared by a delete fire, applied to `after` (the document the delete made). A
+/// referrer is cleared when its value was a live entry before and is its `none` value after, by `on_delete` clear or gap.
+/// Each referrer record gets its own effects; they do not cascade. A companion that a lock forbids to change refuses the
+/// delete: the findings come back as the error side.
+fn clearing_effects(
+    spec: &Spec,
+    loc: &Locator,
+    t: &TableDef,
+    before: &Value,
+    after: &mut Value,
+    removed_at: &[usize],
+) -> std::result::Result<Vec<AppliedEffect>, Vec<Finding>> {
+    use crate::edit::{expand, get, get_mut};
+    let table_path: Vec<&str> = t.path.split('.').collect();
+    // the place that a path of the edited document had before: the entries of a removed index shift
+    let was = |p: &[String]| -> Vec<String> {
+        let mut q = p.to_vec();
+        if t.identity != Identity::Slot
+            && q.len() > table_path.len()
+            && q.iter().zip(&table_path).all(|(a, b)| a == b)
+        {
+            if let Ok(i) = q[table_path.len()].parse::<usize>() {
+                let mut sorted = removed_at.to_vec();
+                sorted.sort_unstable();
+                let mut before_i = i;
+                for r in sorted {
+                    if r <= before_i {
+                        before_i += 1;
+                    }
+                }
+                q[table_path.len()] = before_i.to_string();
+            }
+        }
+        q
+    };
+    // (record path, record, [(document key, new value)])
+    type Group = (Vec<String>, String, Vec<(String, Value)>);
+    let mut groups: Vec<Group> = Vec::new();
+    for r in spec
+        .references
+        .iter()
+        .filter(|r| r.table == t.key && matches!(r.on_delete, OnDelete::Clear | OnDelete::Gap))
+    {
+        let Some(f) = spec.field(&r.field) else {
+            continue;
+        };
+        let Some(key) = f.doc_key.as_deref() else {
+            continue;
+        };
+        let Some(&none) = r.none.first() else {
+            continue;
+        };
+        let depth = key.split('.').count();
+        for p in expand(after, &r.path) {
+            let (Some(now), Some(was_v)) = (get(after, &p), get(before, &was(&p))) else {
+                continue;
+            };
+            let (now_n, was_n) = (named_by(now), named_by(was_v));
+            let cleared = if matches!(now, Value::Array(_)) {
+                // a list: per element, a live entry that is now the `none` value
+                now_n.len() == was_n.len()
+                    && now_n
+                        .iter()
+                        .zip(&was_n)
+                        .any(|(n, w)| *n == none && !r.none.contains(w))
+            } else {
+                now_n == [none] && was_n.len() == 1 && !r.none.contains(&was_n[0])
+            };
+            if !cleared {
+                continue;
+            }
+            if p.len() < depth {
+                continue;
+            }
+            let rp = p[..p.len() - depth].to_vec();
+            let new = now.clone();
+            match groups.iter_mut().find(|g| g.0 == rp) {
+                Some(g) => g.2.push((key.to_owned(), new)),
+                None => groups.push((rp, f.record.clone(), vec![(key.to_owned(), new)])),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut found = Vec::new();
+    for (rp, record, pairs) in groups {
+        let Some(Value::Object(entry)) = get_mut(after, &rp) else {
+            continue;
+        };
+        let applied = dependencies::side_effects(spec, &record, &pairs, &Map::new(), entry);
+        if applied.is_empty() {
+            continue;
+        }
+        let mut next = entry.clone();
+        for a in &applied {
+            set_path(&mut next, &a.target, a.new.clone());
+        }
+        let targets: Vec<String> = applied.iter().map(|a| a.target.clone()).collect();
+        let element = rp
+            .iter()
+            .rev()
+            .find_map(|s| s.parse::<usize>().ok())
+            .unwrap_or(0);
+        found.extend(not_editable(
+            spec,
+            loc,
+            &record,
+            element,
+            &rp.join("."),
+            &targets,
+            &next,
+        ));
+        *entry = next;
+        out.extend(applied);
+    }
+    if found.is_empty() {
+        Ok(out)
+    } else {
+        Err(found)
+    }
 }
 
 /// The settings of the document (or the one named `setting`) with their field data and values.

@@ -86,7 +86,7 @@ fn call(kit: &Kit, base: &[u8], c: &Value) -> Result<(Outcome, Value), rigpack_s
                 .map(|s| s.as_i64().unwrap())
                 .collect();
             edit_api::channels_delete(kit, &parsed, list, &slots)
-                .map(|r| (r.outcome, Value::Array(Vec::new())))
+                .map(|r| (r.outcome, serde_json::to_value(r.effects).unwrap()))
         }
         "settings_set" => {
             edit_api::settings_set(kit, &parsed, c["setting"].as_str().unwrap(), &c["value"])

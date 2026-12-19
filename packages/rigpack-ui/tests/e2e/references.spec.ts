@@ -142,6 +142,20 @@ test('toypacket: membership, order, a reference, the delete preview and save, wi
   expect(await save(page)).toBeGreaterThan(0);
 });
 
+test('toypacket: the delete of the home list shows the companion that its cleared reference changes, before it is confirmed', async ({ page }) => {
+  await open(page, 'toypacket', 'image_d_lists.tpimg');
+  await section(page, 'tp.lists').press('Enter');
+  // the lists are sorted by name: the second one (Beta) has the id 2, which the index names as its home list
+  await openEntry(page, 1);
+  await askDelete(page);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('A cleared reference also changes these fields of its record');
+  await expect(dialog).toContainText('home: 3 → 255');
+  await expect(dialog).toContainText('home_list is cleared');
+  await dialog.getByRole('button', { name: 'Cancel' }).press('Enter');
+  await expect(dialog).toHaveCount(0);
+});
+
 test('toypacket: a member moves by keyboard, keeps the focus and is announced', async ({ page }) => {
   await open(page, 'toypacket', 'image_d_lists.tpimg');
   await section(page, 'tp.lists').click();

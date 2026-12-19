@@ -354,7 +354,10 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
                 _ => "settings_set",
             };
             assert_result(CLI_SCHEMA, Some(def), &j, &format!("{pack} {name}"));
-            if let Some(effects) = case["outcome"].get("effects") {
+            if case["call"]["fn"] == "channels_delete" {
+                // the effects of a delete are in the Rust, Python, wasm and JS results only (ADR 0048 follow-up)
+                assert!(j.get("effects").is_none(), "{pack} {name}: no effects key");
+            } else if let Some(effects) = case["outcome"].get("effects") {
                 assert_eq!(&effects_of(&j), effects, "{pack} {name}: the side effects");
             }
             assert_eq!(
@@ -363,7 +366,7 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
             );
         }
     }
-    assert_eq!(n, 68, "every case ran");
+    assert_eq!(n, 71, "every case ran");
 }
 
 #[test]

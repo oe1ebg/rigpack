@@ -567,6 +567,27 @@ fn channels_delete_removes_and_refuses_by_the_rules() {
     assert!(refused.data.is_none());
     assert_eq!(refused.facts["findings"][0]["code"], "dangling-reference");
     assert_eq!(refused.facts["removed"], 0);
+    assert_eq!(refused.facts["effects"], json!([]));
+    assert_eq!(r.facts["effects"], json!([]));
+    // a delete that clears the home list of the index fires the made-up rule of its referrer (F41)
+    let del = channels_delete(&tdoc, Some(&img), "tp.lists", &[2]).unwrap();
+    assert_eq!(del.facts["applied"], true);
+    assert_eq!(
+        del.facts["effects"],
+        json!([{"target": "home", "action": "set", "old": 3, "new": 255, "cause": "home_list"}])
+    );
+    assert!(del.data.is_some());
+    // the delete of a list that no clearing reference names fires nothing
+    let plain = channels_delete(&tdoc, Some(&img), "tp.lists", &[7]).unwrap();
+    assert_eq!(plain.facts["effects"], json!([]));
+    // the home channel is locked while the file holds 7 channels: the delete is refused with a finding
+    let lock = fixture("toypacket/files/image_d_lock.tpimg");
+    let ldoc = export(&lock, true, &Default::default()).unwrap();
+    let locked = channels_delete(&ldoc, Some(&lock), "tp.lists", &[2]).unwrap();
+    assert_eq!(locked.facts["applied"], false);
+    assert_eq!(locked.facts["effects"], json!([]));
+    assert_eq!(locked.facts["findings"][0]["code"], "field-not-editable");
+    assert!(locked.data.is_none());
 }
 
 #[test]

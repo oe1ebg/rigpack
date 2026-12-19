@@ -197,10 +197,10 @@ describe('the delete confirmation names every effect of the trial delete', () =>
     { slot: 1, label: 'Two', level },
   ];
 
-  async function ask(after: Rec, level = 4) {
+  async function ask(after: Rec, level = 4, result: Record<string, unknown> = {}) {
     await shell({
       channelsGet: (doc, list) => ({ pack: 'madeup', list, count: 2, columns: [column('label', 'text'), column('level', 'u8')], entries: entries(doc === DOC ? 4 : level) }),
-      channelsDelete: (_doc, list) => ({ document: after, list, removed: 1, slots: [0], applied: true, findings: [], data: new Uint8Array(18) }),
+      channelsDelete: (_doc, list) => ({ document: after, list, removed: 1, slots: [0], applied: true, findings: [], data: new Uint8Array(18), ...result }) as never,
     });
     await fireEvent.click(screen.getByText('One'));
     await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
@@ -237,6 +237,26 @@ describe('the delete confirmation names every effect of the trial delete', () =>
       before['source'] = was;
       if (was === undefined) delete before['source'];
     }
+  });
+
+  it('shows a companion field that a cleared reference changes, with its place, old and new value, once', async () => {
+    const effects = [{ target: 'level', action: 'reset', old: 4, new: 0, cause: 'label' }];
+    const text = await ask({ ...DOC } as never, 0, { effects });
+    expect(text).toContain('A cleared reference also changes these fields of its record:');
+    expect(text).toContain('madeup.list_a slot 1 level: 4 → 0 (reset because label is cleared)');
+    expect(text.split('madeup.list_a slot 1 level').length - 1).toBe(1);
+    expect(text).not.toContain('No other value changes.');
+    expect(screen.getByRole('dialog').querySelector('button')).toBeTruthy();
+  });
+
+  it('shows the refusal of a lock on the companion field and offers no delete', async () => {
+    const findings = [{ code: 'field-not-editable', message: 'index.home is not editable: the condition on channel_total does not hold' }];
+    const text = await ask(null as never, 4, { document: null, applied: false, removed: 0, findings });
+    expect(text).toContain('The delete is refused');
+    expect(text).toContain('index.home is not editable');
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).queryByRole('button', { name: 'Delete' })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeTruthy();
   });
 
   it('says that no other value changes when the trial delete reports no effect', async () => {

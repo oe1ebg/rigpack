@@ -323,8 +323,12 @@
     changes: string[];
     references: string[];
     renumbered: number;
+    /** The companion fields that a cleared reference changes: place, old and new value. */
+    effects: string[];
     /** The referrers of a refused delete; empty for a delete that the core takes. */
     referrers: Referrer[];
+    /** The findings of a delete that a lock on a companion field refuses (no referrer names an entry then). */
+    locked: string[];
   }
   let confirm: Confirm | null = $state(null);
 
@@ -334,12 +338,13 @@
     if (slots.length === 0) return void (notice = 'Select the entries to delete.');
     const trial = session.previewDelete(list.list, slots);
     if (!trial.ok) return void (notice = trial.error);
-    const { document, findings, referrers, references, renumbered, changes } = trial.value;
+    const { document, findings, referrers, references, renumbered, changes, effects } = trial.value;
+    const locked = findings.filter((f) => f.code === 'field-not-editable').map((f) => f.message);
     if (document === null) {
-      if (referrers.length === 0) return void (notice = refusal(findings));
+      if (referrers.length === 0 && locked.length === 0) return void (notice = refusal(findings));
       notice = '';
     }
-    confirm = { slots, changes, references, renumbered, referrers };
+    confirm = { slots, changes, references, renumbered, effects, referrers, locked };
   }
 
   function focusToolbar(): void {
@@ -562,7 +567,14 @@
   {#if confirm}
     <Modal title="" buttons={false} oncancel={cancelDelete}>
       <div class="dialog" bind:this={dialogBody}>
-        {#if confirm.referrers.length > 0}
+        {#if confirm.referrers.length === 0 && confirm.locked.length > 0}
+          <h3 id="rp-delete-title">The delete is refused</h3>
+          <p>A field that the delete would change is locked:</p>
+          <ul class="changes">
+            {#each confirm.locked as m, i (i)}<li>{m}</li>{/each}
+          </ul>
+          <div class="buttons"><Button text="Cancel" onclick={cancelDelete} /></div>
+        {:else if confirm.referrers.length > 0}
           <h3 id="rp-delete-title">The delete is refused</h3>
           <p>These references name an entry that would be deleted:</p>
           <ul class="changes">
@@ -592,12 +604,18 @@
           {#if confirm.renumbered > 0}
             <p>{plural(confirm.renumbered, 'reference')} {confirm.renumbered === 1 ? 'gets another number and keeps its target' : 'get another number and keep their target'}.</p>
           {/if}
+          {#if confirm.effects.length > 0}
+            <p>A cleared reference also changes these fields of its record:</p>
+            <ul class="changes">
+              {#each confirm.effects as c, i (i)}<li>{c}</li>{/each}
+            </ul>
+          {/if}
           {#if confirm.changes.length > 0}
             <p>These values in other lists and in the settings change:</p>
             <ul class="changes">
               {#each confirm.changes as c (c)}<li>{c}</li>{/each}
             </ul>
-          {:else if confirm.references.length === 0 && confirm.renumbered === 0}
+          {:else if confirm.references.length === 0 && confirm.renumbered === 0 && confirm.effects.length === 0}
             <p>No other value changes.</p>
           {/if}
           <div class="buttons">

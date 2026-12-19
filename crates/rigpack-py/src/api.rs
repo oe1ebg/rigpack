@@ -633,7 +633,10 @@ pub fn channels_delete<'py>(
         let parsed = document_parsed(py, kit, document, template)?;
         let mut r = run(py, edit_api::channels_delete(kit, &parsed, list, &slots))?;
         let bytes = r.outcome.bytes.take();
-        edited(py, json_of(py, &r)?, bytes)
+        // the applied dependency effects of the referrers that the delete cleared (not in the CLI and MCP result)
+        let mut facts = json_of(py, &r)?;
+        facts["effects"] = json_of(py, &r.effects)?;
+        edited(py, facts, bytes)
     })
 }
 

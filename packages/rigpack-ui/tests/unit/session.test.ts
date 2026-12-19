@@ -173,6 +173,31 @@ describe('session: edits', () => {
     expect(session.state.error).toBeNull();
   });
 
+  it('shows a companion field that a cleared reference changes in the trial delete, and the refusal of a lock', () => {
+    const effects = [{ target: 'level', action: 'reset', old: 4, new: 0, cause: 'label' }];
+    const { session } = opened({
+      channelsDelete: (_d, list) => ({ document: EDITED, list, removed: 1, slots: [0], applied: true, findings: [], effects, data: new Uint8Array(18) }) as never,
+    });
+    const got = session.previewDelete('madeup.list_a', [0]);
+    expect(got.ok && got.value.effects).toEqual(['level: 4 → 0 (reset because label is cleared)']);
+    const none = opened().session.previewDelete('madeup.list_a', [0]);
+    expect(none.ok && none.value.effects).toEqual([]);
+    const lock = { code: 'field-not-editable', message: 'index.home is not editable: the condition on channel_total does not hold' };
+    const locked = opened({ channelsDelete: () => ({ document: null, applied: false, findings: [lock], removed: 0, slots: [], effects: [] }) as never }).session.previewDelete('madeup.list_a', [0]);
+    expect(locked.ok && locked.value.document).toBeNull();
+    expect(locked.ok && locked.value.findings).toEqual([lock]);
+    expect(locked.ok && locked.value.effects).toEqual([]);
+  });
+
+  it('shows the effects of a committed delete in the status', () => {
+    const effects = [{ target: 'level', action: 'reset', old: 4, new: 0, cause: 'label' }];
+    const { session } = opened({
+      channelsDelete: (_d, list) => ({ document: EDITED, list, removed: 1, slots: [0], applied: true, findings: [], effects, data: new Uint8Array(18) }) as never,
+    });
+    expect(session.deleteChannels('madeup.list_a', [0])).toBe(true);
+    expect(session.state.effects).toEqual(['reset level: 4 → 0, caused by label']);
+  });
+
   it('has no lists for a document without a pack, and reads settings', () => {
     const { session } = opened({ exportDocument: () => ({ radio: 'x' }) });
     expect(session.lists()).toEqual([]);

@@ -1431,7 +1431,7 @@ fn the_lookup_tools_return_what_the_subcommands_print_and_open_nothing() {
 #[test]
 fn the_doc_tools_give_the_documents_that_the_cli_turns_into_the_expected_bytes() {
     let cases = crate::shells::doc_cases();
-    assert_eq!(cases.len(), 68);
+    assert_eq!(cases.len(), 71);
     let d = Dir::new("mcp-doc");
     let work = d.path("");
     let rig = Rig::none();
@@ -1445,7 +1445,14 @@ fn the_doc_tools_give_the_documents_that_the_cli_turns_into_the_expected_bytes()
             let got = c.ok(case.tool, case.args.clone());
             assert_result(MCP_SCHEMA, Some(case.tool), &got, &case.name);
             assert_eq!(got, case.cli, "{}", case.name);
-            if let Some(effects) = &case.effects {
+            if case.tool == "doc_channels_delete" {
+                // the effects of a delete are in the Rust, Python, wasm and JS results only (ADR 0048 follow-up)
+                assert!(
+                    got.get("effects").is_none(),
+                    "{}: no effects key",
+                    case.name
+                );
+            } else if let Some(effects) = &case.effects {
                 assert_eq!(
                     &crate::shells::effects_of(&got),
                     effects,

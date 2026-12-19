@@ -54,6 +54,8 @@ export interface DeletePreview {
   renumbered: number;
   /** The other values that change. */
   changes: string[];
+  /** One line per companion field that a cleared reference changes (a dependency effect of its referrer): the place, old and new value. */
+  effects: string[];
 }
 
 export interface SourceFile {
@@ -470,7 +472,7 @@ export class Session implements Readable<SessionState> {
     if (!r.ok) return this.fail(r.error);
     if (!r.value.applied || !r.value.document) return this.fail(refusal(r.value.findings));
     if (r.value.removed === 0) return this.fail(`no entry in ${list} slot ${slots.join(', ')}`);
-    this.commit(r.value.document, `removed ${r.value.removed} from ${list}: slot ${r.value.slots.join(', ')}`, r.value.data, [], new Set(), true);
+    this.commit(r.value.document, `removed ${r.value.removed} from ${list}: slot ${r.value.slots.join(', ')}`, r.value.data, effectsOf(r.value as { effects?: AppliedEffect[] }), new Set(), true);
     return true;
   }
 
@@ -579,7 +581,7 @@ export class Session implements Readable<SessionState> {
     const r = attempt(() => this.api.channelsDelete(doc, list, slots, this.template()));
     if (!r.ok) return r;
     const value = r.value;
-    const none = { references: [], renumbered: 0, changes: [], referrers: [] };
+    const none = { references: [], renumbered: 0, changes: [], effects: [], referrers: [] };
     if (!value.applied || !value.document) {
       const referrers = this.referrersOf(value.findings);
       return { ok: true, value: { ...none, document: null, findings: value.findings, removed: 0, referrers } };
@@ -593,7 +595,7 @@ export class Session implements Readable<SessionState> {
     for (const k of secretKeys(sg.ok ? sg.value : null)) secrets.add(k);
     return {
       ok: true,
-      value: { ...none, document: value.document, findings: [], removed: value.removed, ...this.changesOf(doc, value.document, list, slots, secrets) },
+      value: { ...none, document: value.document, findings: [], removed: value.removed, ...this.changesOf(doc, value.document, list, slots, secrets, effectsOf(value as { effects?: AppliedEffect[] })) },
     };
   }
 
@@ -632,8 +634,17 @@ export class Session implements Readable<SessionState> {
    * The values in the lists and settings that differ between two documents (a secret value shows as its placeholder).
    * References are reported by their targets; the other values of the other lists and of the settings as before.
    */
-  private changesOf(before: RigpackDocument, after: RigpackDocument, deleted: string, slots: number[], secrets: ReadonlySet<string>): Pick<DeletePreview, 'references' | 'renumbered' | 'changes'> {
+  private changesOf(
+    before: RigpackDocument,
+    after: RigpackDocument,
+    deleted: string,
+    slots: number[],
+    secrets: ReadonlySet<string>,
+    applied: readonly AppliedEffect[] = [],
+  ): Pick<DeletePreview, 'references' | 'renumbered' | 'changes' | 'effects'> {
     const changes: string[] = [];
+    const effects: string[] = [];
+    const shownEffects = new Set<AppliedEffect>();
     const references: string[] = [];
     let renumbered = 0;
     const lists = this.lists();
@@ -650,6 +661,14 @@ export class Session implements Readable<SessionState> {
     const getBefore = reader(before);
     const getAfter = reader(after);
     const plain = (where: string, key: string, a: unknown, b: unknown): void => {
+      // a value that a dependency effect of a cleared reference changed is shown once, as that effect, with its place
+      const effect = applied.find((e) => key.split('.').pop() === e.target && JSON.stringify(e.old) === JSON.stringify(a) && JSON.stringify(e.new) === JSON.stringify(b));
+      if (effect) {
+        shownEffects.add(effect);
+        const secret = secrets.has(key);
+        effects.push(`${where}: ${displayValue(a, secret, Infinity)} → ${displayValue(b, secret, Infinity)} (${effect.action} because ${effect.cause} is cleared)`);
+        return;
+      }
       changes.push(`${where}: ${displayValue(a, secrets.has(key), Infinity)} → ${displayValue(b, secrets.has(key), Infinity)}`);
     };
     const compare = (where: string, label: string, field: RefField, a: unknown, b: unknown, holderA: Rec, holderB: Rec): void => {
@@ -701,7 +720,14 @@ export class Session implements Readable<SessionState> {
     // the file the document was read from (its checksum follows every edit) and holds no value of the radio
     const shown = [...lists.map((l) => l.path), 'settings', 'source'];
     for (const [path, a, b] of documentChanges(before, after, shown)) plain(path, path, a, b);
-    return { references, renumbered, changes };
+    // an effect that no difference of a list, a setting or the document showed is listed by its field
+    for (const e of applied) {
+      if (!shownEffects.has(e)) {
+        const secret = secrets.has(e.target);
+        effects.push(`${e.target}: ${displayValue(e.old, secret, Infinity)} → ${displayValue(e.new, secret, Infinity)} (${e.action} because ${e.cause} is cleared)`);
+      }
+    }
+    return { references, renumbered, changes, effects };
   }
 
   /** The settings of the working document with their field data and values. */

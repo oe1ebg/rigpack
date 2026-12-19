@@ -72,7 +72,7 @@ VERDICT_CLAIM = ('capability rows F1-F23, P1-P20, F24, F25, F26, F27, F28, F29, 
                  'ADR 0037 (the Bluetooth transport) accepted')
 NEXT_CLAIM = ('next: the milestone check after ADR 0033, the schema review before 1.0, the 1.0 schema freeze, '
               'the switchovers in jayt (owner), and 1.0')
-PLANNED_COUNT = 8
+PLANNED_COUNT = 7
 
 
 def test_verdict_pins_the_capability_row_claim():
@@ -721,7 +721,7 @@ def test_every_planned_row_is_in_the_adr_0033_rows_table_once():
         assert len([line for line in table if line.startswith('| %s |' % ident)]) == 1, ident
     caps = read('docs/CAPABILITIES.md').splitlines()
     planned = [line.split(' | ')[0][2:] for line in caps if line.endswith('| planned |')]
-    survey = ['F%d' % n for n in range(39, 51) if n not in (40, 42, 44, 50)]
+    survey = ['F%d' % n for n in range(39, 51) if n not in (40, 41, 42, 44, 50)]
     assert planned == survey + [i for i in NEW_ROWS if i not in COVERED_ROWS]
     approvals = {line.split(' | ')[0][2:] for line in table if ' | yes: approval (' in line}
     assert approvals == {'P38', 'P39', 'P43', 'P44', 'P45'}

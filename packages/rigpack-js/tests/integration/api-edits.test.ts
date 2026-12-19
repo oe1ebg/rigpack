@@ -135,6 +135,34 @@ describe('api edit cases', () => {
   });
 });
 
+describe('a delete that clears a reference (F41)', () => {
+  // `effects` is in the delete result at run time; its typed key follows with the ADR 0048 schema follow-up
+  const del = (name: string, slots: number[]) => {
+    const base = readBytes('toypacket', 'files', name);
+    const document = rigpack.exportDocument(base, { lossless: true });
+    return rigpack.channelsDelete(document, 'tp.lists', slots, { template: base }) as unknown as {
+      applied: boolean;
+      removed: number;
+      effects: unknown[];
+      document: unknown;
+      findings: { code: string }[];
+    };
+  };
+
+  it('reports the effects of the referrer, none for a delete that clears nothing, and a refusal for a lock', () => {
+    const done = del('image_d_lists.tpimg', [2]);
+    expect(done.applied).toBe(true);
+    expect(done.effects).toEqual([{ target: 'home', action: 'set', old: 3, new: 255, cause: 'home_list' }]);
+    expect(del('image_d_lists.tpimg', [7]).effects).toEqual([]);
+    const locked = del('image_d_lock.tpimg', [2]);
+    expect(locked.applied).toBe(false);
+    expect(locked.removed).toBe(0);
+    expect(locked.document).toBeNull();
+    expect(locked.effects).toEqual([]);
+    expect(locked.findings.map((f) => f.code)).toEqual(['field-not-editable']);
+  });
+});
+
 describe('the read side of the edit functions', () => {
   it.each(Object.keys(PACKS))('%s: lists, entries and settings agree with the dictionary', (pack) => {
     const lists = rigpack.channelLists(pack);

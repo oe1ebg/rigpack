@@ -1,0 +1,23 @@
+{
+ "base": "files/image_d_lists.tpimg",
+ "call": {
+  "fn": "channels_delete",
+  "list": "tp.lists",
+  "slots": [
+   7
+  ]
+ },
+ "covers": [
+  "delete",
+  "id",
+  "dependency-effects"
+ ],
+ "description": "Deleting the list with id 7, which no clearing reference names, fires no effect.",
+ "name": "delete_no_effects",
+ "outcome": {
+  "effects": [],
+  "file": "delete_no_effects.tpimg",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}
