@@ -249,13 +249,22 @@ def test_a_parallel_step_keeps_the_default_handling_of_ctrl_c(repo):
 
 
 def test_a_failing_parallel_step_fails_the_run_and_stops_new_steps(repo):
+    # no fixed sleep decides the order: the failing step waits until the other steps have started, and the tool
+    # tests end only once the run's failure marker exists; each wait has a time limit (10 s)
     repo.hook("""
+waitfor() { n=0; while ! "$@" 2>/dev/null; do sleep 0.05; n=$((n + 1)); [ $n -lt 200 ] || exit 9; done; }
+started() { grep -q -e "$1" "$STUB_DIR/log"; }
+marked() { ls "$TMPDIR"/rigpack-ci.*/failed >/dev/null; }
 case "$line" in
-  "cargo fmt"*) echo "first line"; echo "error: rust broke" >&2; exit 5 ;;
-  *"pytest tools/tests"*) sleep 1; echo "tools finished" ;;
+  "cargo fmt"*)
+    for word in "pytest tools/tests" "spec_check.py" "make_fixtures.py" "cargo deny --version"; do waitfor started "$word"; done
+    echo "first line"; echo "error: rust broke" >&2; exit 5 ;;
+  *"pytest tools/tests"*) waitfor marked; echo "tools finished" ;;
 esac
 """)
-    done, calls = repo.run()
+    scratch = repo.root.parent / "scratch"
+    scratch.mkdir()
+    done, calls = repo.run(TMPDIR=str(scratch))
     assert done.returncode == 5
     assert "all steps done" not in done.stdout
     assert "first line\nerror: rust broke" in block(done.stdout, "rust")
