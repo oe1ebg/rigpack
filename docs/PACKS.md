@@ -1749,9 +1749,9 @@ a pack holds no rule in code.
   field that an effect changes fires no more effects, and an effect never deletes or changes a reference. A companion that
   would not change is not listed. When a lock (a condition on the companion field) is not met on the record after the
   effects, the whole delete is refused with `field-not-editable`; nothing is deleted. The Rust result, the Python, wasm and
-  JS delete results list the effects in `effects` (`target`, `action`, `old`, `new`, `cause`; an empty list for a refused
-  delete or one that clears nothing). The CLI `channels delete` and the MCP `doc_channels_delete` results do not carry the
-  key yet (the ADR 0048 schema follow-up). No new dictionary property is needed.
+  JS delete results, the CLI `channels delete` result and the MCP `doc_channels_delete` result list the effects in
+  `effects` (`target`, `action`, `old`, `new`, `cause`; an empty list for a refused delete or one that clears nothing).
+  No new dictionary property is needed.
 - **Field info.** Every field info (`channels_get` columns, `settings_get` settings) adds `editable`, `blocked_by` (the
   condition field when it is not editable, else null), `condition` and `effects` (the declared rule, null and an empty
   list without one). For a setting `editable` reflects the document; for a column it is false only for a read-only field,
