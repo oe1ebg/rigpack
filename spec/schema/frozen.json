@@ -18,8 +18,8 @@
       "sha256": "98f570a782cd269cb408875b8b4ead0c1fa898a5dcf9f6c28e8749ca7857bd0f"
     },
     "binding_api.schema.json": {
-      "version": "1.2.0",
-      "sha256": "8996d5c155e0dcfa4be14c9c83c1e123f8e912c89bc1cf87249a8358510ea329"
+      "version": "1.3.0",
+      "sha256": "0e680587b8b6ae5be7711b05d10a551d2de120f69904354ad03f01412acf3bfa"
     },
     "build_result.schema.json": {
       "version": "1.0.0",
@@ -38,8 +38,8 @@
       "sha256": "7567bd98d9a939a3acfcde20cbd90e16bd35ec2bbf26b003bc01e988d8c9aa39"
     },
     "cli_results.schema.json": {
-      "version": "1.2.0",
-      "sha256": "c046ed8fefbde36cc124894b3aff542fd9c4ee2e20bc2afeeae42246b1292227"
+      "version": "1.3.0",
+      "sha256": "ff6b1ac86806a31527bd2f93fdb81a67d134735de27eec8ca176ee28177e3c99"
     },
     "common.schema.json": {
       "version": "1.0.0",
@@ -82,8 +82,8 @@
       "sha256": "ee2a05d520ae76a4f2c3684085d8de01c5ee08e80b7388011e4cc39a46cab661"
     },
     "fields.schema.json": {
-      "version": "1.2.0",
-      "sha256": "accb429cd6850588045f99fde6d6b0e12a1b4867c51e61c8623a426af7200ec3"
+      "version": "1.3.0",
+      "sha256": "d2ea27a7e419ac66cc8dc6d05c610a95277a8ee35be80d3d7395085934a1f163"
     },
     "findings.schema.json": {
       "version": "1.0.0",
@@ -212,6 +212,24 @@
       "date": "2026-12-16",
       "schema": "binding_api.schema.json",
       "change": "1.2.0: the minor version of the binding API with the result keys limits and references; description only (ADR 0046)"
+    },
+    {
+      "owner": "owner",
+      "date": "2026-12-19",
+      "schema": "fields.schema.json",
+      "change": "1.3.0 additive: the optional name of a table, with field and an optional substitute (ADR 0048)"
+    },
+    {
+      "owner": "owner",
+      "date": "2026-12-19",
+      "schema": "cli_results.schema.json",
+      "change": "1.3.0 additive: substitute_key of a column reference, name_key also for a member list of plain values, and effects of channels_delete (ADR 0048, issue 433)"
+    },
+    {
+      "owner": "owner",
+      "date": "2026-12-19",
+      "schema": "binding_api.schema.json",
+      "change": "1.3.0: the minor version of the binding API with the result keys substitute_key and the effects of a delete; description only (ADR 0048, issue 433)"
     }
   ]
 }
