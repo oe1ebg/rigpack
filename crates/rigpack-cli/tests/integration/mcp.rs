@@ -1446,10 +1446,11 @@ fn the_doc_tools_give_the_documents_that_the_cli_turns_into_the_expected_bytes()
             assert_result(MCP_SCHEMA, Some(case.tool), &got, &case.name);
             assert_eq!(got, case.cli, "{}", case.name);
             if case.tool == "doc_channels_delete" {
-                // the effects of a delete are in the Rust, Python, wasm and JS results only (ADR 0048 follow-up)
-                assert!(
-                    got.get("effects").is_none(),
-                    "{}: no effects key",
+                // a delete always reports its effects: those of the case, or none
+                assert_eq!(
+                    got["effects"],
+                    case.effects.clone().unwrap_or_else(|| json!([])),
+                    "{}: the side effects",
                     case.name
                 );
             } else if let Some(effects) = &case.effects {

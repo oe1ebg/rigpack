@@ -209,7 +209,8 @@
         "removed": "int",
         "slots": "int[]",
         "applied": "bool",
-        "findings": "finding[]"
+        "findings": "finding[]",
+        "effects": "$AppliedEffect[]"
       }
     },
     "SettingsGetResult": {

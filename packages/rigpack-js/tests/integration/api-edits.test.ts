@@ -136,17 +136,10 @@ describe('api edit cases', () => {
 });
 
 describe('a delete that clears a reference (F41)', () => {
-  // `effects` is in the delete result at run time; its typed key follows with the ADR 0048 schema follow-up
   const del = (name: string, slots: number[]) => {
     const base = readBytes('toypacket', 'files', name);
     const document = rigpack.exportDocument(base, { lossless: true });
-    return rigpack.channelsDelete(document, 'tp.lists', slots, { template: base }) as unknown as {
-      applied: boolean;
-      removed: number;
-      effects: unknown[];
-      document: unknown;
-      findings: { code: string }[];
-    };
+    return rigpack.channelsDelete(document, 'tp.lists', slots, { template: base });
   };
 
   it('reports the effects of the referrer, none for a delete that clears nothing, and a refusal for a lock', () => {
