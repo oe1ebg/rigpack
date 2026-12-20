@@ -1,6 +1,6 @@
 # 0048. Table name declaration with a substitute
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-12-20)
 **Date:** 2026-12-18
 
 ## Context
