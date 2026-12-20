@@ -317,6 +317,19 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
                 continue;
             }
             assert_eq!(o.code, 0, "{pack} {name}: {}", o.err);
+            if case["call"]["fn"] == "channels_delete" {
+                // the text output prints one line per side effect (to stdout, as the document goes to -o)
+                let n = case["outcome"]
+                    .get("effects")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                let got = o
+                    .out
+                    .lines()
+                    .filter(|l| l.starts_with("side effect: "))
+                    .count();
+                assert_eq!(got, n, "{pack} {name}: the side effect lines: {}", o.out);
+            }
             // the document, built with the secrets of the base file, is the expected file; over the base file as a
             // template too, where the pack's tables are fixed in size
             let expected = fs::read(
@@ -355,8 +368,12 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
             };
             assert_result(CLI_SCHEMA, Some(def), &j, &format!("{pack} {name}"));
             if case["call"]["fn"] == "channels_delete" {
-                // the effects of a delete are in the Rust, Python, wasm and JS results only (ADR 0048 follow-up)
-                assert!(j.get("effects").is_none(), "{pack} {name}: no effects key");
+                // a delete always reports its effects: those of the case, or none
+                let want = case["outcome"]
+                    .get("effects")
+                    .cloned()
+                    .unwrap_or_else(|| json!([]));
+                assert_eq!(j["effects"], want, "{pack} {name}: the side effects");
             } else if let Some(effects) = case["outcome"].get("effects") {
                 assert_eq!(&effects_of(&j), effects, "{pack} {name}: the side effects");
             }

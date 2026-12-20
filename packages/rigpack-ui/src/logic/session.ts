@@ -472,7 +472,7 @@ export class Session implements Readable<SessionState> {
     if (!r.ok) return this.fail(r.error);
     if (!r.value.applied || !r.value.document) return this.fail(refusal(r.value.findings));
     if (r.value.removed === 0) return this.fail(`no entry in ${list} slot ${slots.join(', ')}`);
-    this.commit(r.value.document, `removed ${r.value.removed} from ${list}: slot ${r.value.slots.join(', ')}`, r.value.data, effectsOf(r.value as { effects?: AppliedEffect[] }), new Set(), true);
+    this.commit(r.value.document, `removed ${r.value.removed} from ${list}: slot ${r.value.slots.join(', ')}`, r.value.data, effectsOf(r.value), new Set(), true);
     return true;
   }
 
@@ -595,7 +595,7 @@ export class Session implements Readable<SessionState> {
     for (const k of secretKeys(sg.ok ? sg.value : null)) secrets.add(k);
     return {
       ok: true,
-      value: { ...none, document: value.document, findings: [], removed: value.removed, ...this.changesOf(doc, value.document, list, slots, secrets, effectsOf(value as { effects?: AppliedEffect[] })) },
+      value: { ...none, document: value.document, findings: [], removed: value.removed, ...this.changesOf(doc, value.document, list, slots, secrets, effectsOf(value)) },
     };
   }
 

@@ -320,9 +320,7 @@ pub struct ChannelsDelete {
     /// How many entries were removed (0 when refused).
     pub removed: usize,
     pub slots: Vec<i64>,
-    /// The dependency effects of the referrers that the delete cleared. Not part of the JSON form of the CLI and the
-    /// MCP result (ADR 0048 follow-up): the bindings add it.
-    #[serde(skip)]
+    /// The dependency effects of the referrers that the delete cleared (empty when refused or when nothing was cleared).
     pub effects: Vec<AppliedEffect>,
     #[serde(flatten)]
     pub outcome: Outcome,
