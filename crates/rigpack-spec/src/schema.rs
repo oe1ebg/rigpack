@@ -302,7 +302,9 @@ mod tests {
                 "transcript.schema.json" => "1.0.1",
                 "machine_results.schema.json" | "api_edit_case.schema.json" => "1.1.0",
                 "mcp_results.schema.json" => "1.2.0",
-                "fields.schema.json" | "binding_api.schema.json" | "cli_results.schema.json" => "1.3.0",
+                "fields.schema.json" | "binding_api.schema.json" | "cli_results.schema.json" => {
+                    "1.3.0"
+                }
                 _ => "1.0.0",
             };
             assert_eq!(schema_version(name).unwrap(), kit, "{name}");
