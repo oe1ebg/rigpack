@@ -56,6 +56,12 @@ describe('labels, ranges and groups', () => {
     expect(displayRange(undefined, undefined, undefined)).toBe('');
   });
 
+  it('shows the document unit only for a range without a display format', () => {
+    expect(displayRange(1_000_000, 2_000_000, { display_format: MHZ }, 'Hz')).toBe('1.0000 to 2.0000');
+    expect(displayRange(1, 5, { display_unit: 'dB' }, 'Hz')).toBe('1 to 5 dB');
+    expect(displayRange(1, 5, {}, 'Hz')).toBe('1 to 5 Hz');
+  });
+
   it('groups declared groups first, the rest in one group of their own, and orders within a group', () => {
     const fields = [
       { key: 'a' },
