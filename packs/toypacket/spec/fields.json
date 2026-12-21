@@ -1,5 +1,5 @@
 {
- "schema_version": "1.2.0",
+ "schema_version": "1.3.0",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -1782,6 +1782,10 @@
      "capacity": 3
     }
    ],
+   "name": {
+    "field": "tp.channel.name",
+    "substitute": "tp.channel.freq_khz"
+   },
    "doc": "Channels, named by position.",
    "evidence": "E",
    "source": [
@@ -1810,6 +1814,9 @@
    "path": "groups",
    "record": "tp.group",
    "identity": "position",
+   "name": {
+    "field": "tp.group.name"
+   },
    "doc": "Groups, named by position.",
    "evidence": "E",
    "source": [

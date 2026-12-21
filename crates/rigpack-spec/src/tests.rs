@@ -2927,3 +2927,6 @@ fn a_dictionary_without_the_list_rules_loads_as_before() {
 
 #[path = "list_rule_tests.rs"]
 mod list_rule_tests;
+
+#[path = "table_name_tests.rs"]
+mod table_name_tests;

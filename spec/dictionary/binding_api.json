@@ -80,7 +80,7 @@
       }
     },
     "ColumnReference": {
-      "doc": "One reference of a column or a setting (`column_reference` of `cli_results` 1.2.0): the list that holds the targets, the number that the stored value adds to a target's address (`base`) and the values that name no target (`none`). Optional keys: values with a meaning of their own (`keep`), the key of the reference inside a member record (`target_key`), the tag (`tag`), the key of the target's name (`name_key`) and the conditions that a target must meet to be set (`eligible`, on document keys of the target entry).",
+      "doc": "One reference of a column or a setting (`column_reference` of `cli_results` 1.2.0): the list that holds the targets, the number that the stored value adds to a target's address (`base`) and the values that name no target (`none`). Optional keys: values with a meaning of their own (`keep`), the key of the reference inside a member record (`target_key`), the tag (`tag`), the key of the target's name (`name_key`, from the target table's `name`, also for a member list of plain values), the key of its substitute (`substitute_key`) and the conditions that a target must meet to be set (`eligible`, on document keys of the target entry).",
       "keys": {
         "list": "string",
         "base": "int",
@@ -91,6 +91,7 @@
         "target_key": "string",
         "tag": "$ReferenceTag",
         "name_key": "string",
+        "substitute_key": "string",
         "eligible": "$FieldCondition[]"
       }
     },

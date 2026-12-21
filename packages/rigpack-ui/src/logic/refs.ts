@@ -3,7 +3,8 @@
 // of any pack is named here.
 import type { ChannelList, ChannelsGetResult, ColumnReference, FieldCondition, ListLimits } from 'rigpack-js';
 import { columnsOf, slotOf } from './channels.js';
-import { labelOf } from './display.js';
+import { labelOf, toDisplay } from './display.js';
+import type { Presentation } from './display.js';
 import type { Rec } from './doc.js';
 import { plural } from './format.js';
 
@@ -22,15 +23,30 @@ export function shapeOf(field: RefField, sample?: unknown): 'collection' | 'sing
 
 export interface Target {
   address: number;
+  /** The shown name; `null` when the name is empty (see {@link isEmptyName}). */
   name: string | null;
+  /** The name as the document holds it, for the value a write names the target by; `null` when it has none. */
+  stored: string | null;
+  /** The text of the declared substitute, shown (and marked) when the name is empty; `null` when there is none to show. */
+  substitute: string | null;
   entry: Rec;
 }
+
+/** The only judgement of an empty name: no text, or text that is empty or only whitespace. */
+export function isEmptyName(value: unknown): boolean {
+  return typeof value !== 'string' || value.trim() === '';
+}
+
+/** The mark that tells a substitute from a name. It is text, so it is part of every accessible name. */
+export const SUBSTITUTE_MARK = '(substitute)';
 
 export interface Resolved {
   ref: ColumnReference;
   addressKind: ChannelList['address'];
   /** The label of the column the names come from; `null` when the targets are shown by address. */
   nameLabel: string | null;
+  /** The label of the column of the substitute; `null` when none is declared or shown. */
+  substituteLabel: string | null;
   targets: Target[];
 }
 
@@ -72,19 +88,36 @@ export function resolveRefs(references: readonly ColumnReference[], lists: reado
   return references.map((ref): Resolved => {
     const meta = lists.find((l) => l.list === ref.list);
     const got = meta ? get(ref.list) : null;
-    if (!meta || !got) return { ref, addressKind: meta?.address ?? 'position', nameLabel: null, targets: [] };
+    if (!meta || !got) return { ref, addressKind: meta?.address ?? 'position', nameLabel: null, substituteLabel: null, targets: [] };
     const columns = columnsOf(got);
     // a declared name column wins; else the first text column. A redacted column is never a name.
     const column = ref.name_key === undefined ? columns.find((c) => c.kind === 'text') : columns.find((c) => c.key === ref.name_key && c.kind !== 'redacted');
+    // a substitute is only declared beside a name column; a redacted column is never one
+    const sub = ref.substitute_key === undefined || ref.name_key === undefined ? undefined : columns.find((c) => c.key === ref.substitute_key && c.kind !== 'redacted');
     const targets: Target[] = [];
     (got.entries as Rec[]).forEach((entry, i) => {
       const address = slotOf(meta, entry, i);
       if (address === undefined) return;
       const value = column ? entry[column.key] : undefined;
-      targets.push({ address, name: typeof value === 'string' && value !== '' ? value : null, entry });
+      const empty = isEmptyName(value);
+      targets.push({
+        address,
+        name: empty ? null : (value as string),
+        stored: typeof value === 'string' && value !== '' ? value : null,
+        substitute: empty && sub ? substituteText(entry[sub.key], sub) : null,
+        entry,
+      });
     });
-    return { ref, addressKind: meta.address, nameLabel: column ? labelOf(column.key, column) : null, targets };
+    return { ref, addressKind: meta.address, nameLabel: column ? labelOf(column.key, column) : null, substituteLabel: sub ? labelOf(sub.key, sub) : null, targets };
   });
+}
+
+/** The text of a substitute value: text that is not empty, or a number in its display format with its display unit. */
+function substituteText(value: unknown, column: Presentation & { unit?: string }): string | null {
+  if (typeof value === 'string') return isEmptyName(value) ? null : value;
+  if (typeof value !== 'number') return null;
+  const unit = column.display_unit ?? column.unit;
+  return `${toDisplay(value, column.display_format)}${unit ? ` ${unit}` : ''}`;
 }
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -171,7 +204,9 @@ export function membersOf(resolved: readonly Resolved[], value: unknown, holder?
 }
 
 export function targetText(r: Resolved, t: Target): string {
-  return t.name === null ? `${r.ref.list} ${r.addressKind} ${t.address}` : `${t.address}: ${t.name}`;
+  if (t.name !== null) return `${t.address}: ${t.name}`;
+  if (t.substitute !== null) return `${t.address}: ${t.substitute} ${SUBSTITUTE_MARK}`;
+  return `${r.ref.list} ${r.addressKind} ${t.address}`;
 }
 
 export function pointedText(p: Pointed): string {
@@ -200,10 +235,14 @@ export function namedCell(field: RefField, resolved: readonly Resolved[], entry:
   const members = collection
     ? membersOf(resolved, value, entry)
     : [{ raw: value, pointed: pointAt(refFor(resolved, entry), storedOf(value), value) }];
-  if (!members.some((m) => m.pointed.kind === 'target' && m.pointed.target.name !== null)) return null;
+  const shown = (t: Target): string | null => (t.name !== null ? t.name : t.substitute !== null ? `${t.substitute} ${SUBSTITUTE_MARK}` : null);
+  if (!members.some((m) => m.pointed.kind === 'target' && shown(m.pointed.target) !== null)) return null;
   return members
     .map(({ raw, pointed: p }) => {
-      if (p.kind === 'target') return p.target.name === null ? String(p.stored) : `${p.stored}: ${p.target.name}`;
+      if (p.kind === 'target') {
+        const text = shown(p.target);
+        return text === null ? String(p.stored) : `${p.stored}: ${text}`;
+      }
       if (p.kind === 'keep' || p.kind === 'missing') return String(p.stored);
       // a none value, or a value that no list of a tag explains
       const key = refFor(resolved, raw)?.ref.target_key;
@@ -213,10 +252,14 @@ export function namedCell(field: RefField, resolved: readonly Resolved[], entry:
     .join(', ');
 }
 
-/** The value of the field (or of a member) that names `target`; `null` is the first none value. */
-export function writtenValue(r: Resolved, target: Target | null): unknown {
+/**
+ * The value of the field (or of a member) that names `target`; `null` is the first none value. The value has the form that the
+ * document stores, `current`: `{index, name}` where the document holds that, a bare number everywhere else (also when the
+ * value is not known, or differs between entries). The key `name_key` says where a name is shown, not how a value is stored.
+ */
+export function writtenValue(r: Resolved, target: Target | null, current?: unknown): unknown {
   const stored = target ? target.address + r.ref.base : (r.ref.none[0] ?? 0);
-  return r.ref.name_key === undefined ? stored : { index: stored, name: target?.name ?? null };
+  return isRec(current) ? { index: stored, name: target?.stored ?? null } : stored;
 }
 
 /** Whether `target` is a member already. */
@@ -257,9 +300,11 @@ export function semanticsOf(field: RefField, resolved: readonly Resolved[], coun
 }
 
 export function nameNotes(resolved: readonly Resolved[]): string[] {
-  return resolved.map((r) =>
-    r.nameLabel === null ? `${r.ref.list}: entries are shown by their address.` : `Names come from the column ${r.nameLabel} of ${r.ref.list}.`,
-  );
+  return resolved.map((r) => {
+    if (r.nameLabel === null) return `${r.ref.list}: entries are shown by their address.`;
+    const names = `Names come from the column ${r.nameLabel} of ${r.ref.list}.`;
+    return r.substituteLabel === null ? names : `${names} An empty name shows the column ${r.substituteLabel}, marked as a substitute.`;
+  });
 }
 
 /** Whether the search text matches the name or the address of a target, without regard to case. */

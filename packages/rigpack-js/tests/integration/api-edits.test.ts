@@ -300,9 +300,16 @@ describe('eligible targets and the references of a column or a setting', () => {
       { ...member, list: 'tp.marks', tag: { key: 'kind', value: 0 } },
       { ...member, list: 'tp.spots', tag: { key: 'kind', value: 1 }, eligible: ne('name', 'Sp1') },
     ]);
+    const names = { name_key: 'name', substitute_key: 'freq_khz' };
     expect(column('image_d_lists.tpimg', 'tp.lists', 'members')).toStrictEqual([
-      { list: 'tp.channels', base: 1, none: [0], eligible: ne('name', 'Air') },
+      { list: 'tp.channels', base: 1, none: [0], ...names, eligible: ne('name', 'Air') },
     ]);
+    expect(column('image_d_lists.tpimg', 'tp.lists', 'priority')).toStrictEqual([
+      { list: 'tp.channels', base: 1, none: [0], ...names, eligible: ne('mode', 'AM') },
+    ]);
+    // marks and spots declare no name: neither key
+    expect(column('image_d_teams.tpimg', 'tp.teams', 'lead')).toStrictEqual([{ list: 'tp.marks', base: 0, none: [255] }]);
+    expect(column('image_d_teams.tpimg', 'tp.teams', 'members')).toStrictEqual([{ list: 'tp.marks', base: 0, none: [] }]);
     const { base, document } = file('toyclone', 'image_a_basic.tcimg');
     const got = rigpack.settingsGet(document, { setting: 'scan_list', template: base });
     expect(got.settings[0]?.references).toEqual([{ list: 'tc.channels', base: 0, none: [] }]);

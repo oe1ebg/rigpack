@@ -686,15 +686,15 @@ pub(crate) fn doc_cases() -> Vec<DocCase> {
     out
 }
 
-/// The `references` that the get actions and the doc tools give: the tagged crew list, the plain member list and the
-/// scan list setting. `get(pack, file, list or setting)` returns the column or the setting.
+/// The `references` that the get actions and the doc tools give: the tagged crew list, the plain member list, the
+/// priority of a list (a single reference), the team columns whose targets declare no name, and the scan list setting. `get(pack, file, list or setting)` returns the column or the setting.
 pub(crate) fn expected_references() -> [(
     &'static str,
     &'static str,
     &'static str,
     &'static str,
     Value,
-); 3] {
+); 6] {
     let ne = |field: &str, value: &str| json!([{"field": field, "op": "ne", "value": value, "values": null}]);
     [
         (
@@ -713,7 +713,31 @@ pub(crate) fn expected_references() -> [(
             "tp.lists",
             "members",
             json!([
-            {"list": "tp.channels", "base": 1, "none": [0], "eligible": ne("name", "Air")}]),
+            {"list": "tp.channels", "base": 1, "none": [0], "name_key": "name", "substitute_key": "freq_khz",
+             "eligible": ne("name", "Air")}]),
+        ),
+        (
+            "toypacket",
+            "image_d_lists.tpimg",
+            "tp.lists",
+            "priority",
+            json!([
+            {"list": "tp.channels", "base": 1, "none": [0], "name_key": "name", "substitute_key": "freq_khz",
+             "eligible": ne("mode", "AM")}]),
+        ),
+        (
+            "toypacket",
+            "image_d_teams.tpimg",
+            "tp.teams",
+            "members",
+            json!([{"list": "tp.marks", "base": 0, "none": []}]),
+        ),
+        (
+            "toypacket",
+            "image_d_teams.tpimg",
+            "tp.teams",
+            "lead",
+            json!([{"list": "tp.marks", "base": 0, "none": [255]}]),
         ),
         (
             "toyclone",

@@ -118,6 +118,9 @@ pub struct ReferenceInfo {
     /// The key of the target entry's name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name_key: Option<String>,
+    /// The key of the target entry's substitute, shown when the name is empty (ADR 0048).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub substitute_key: Option<String>,
     /// The conditions a target must meet to be set.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub eligible: Vec<ConditionInfo>,
@@ -159,7 +162,17 @@ fn reference_infos(spec: &Spec, f: &Field, path: &str) -> Option<Vec<ReferenceIn
                     value: tag::document_value(spec, &t.field, t.value)?,
                 })
             }),
-            name_key: r.name_field.as_deref().and_then(doc_key),
+            name_key: t
+                .name
+                .as_ref()
+                .map(|n| n.field.as_str())
+                .or(r.name_field.as_deref())
+                .and_then(doc_key),
+            substitute_key: t
+                .name
+                .as_ref()
+                .and_then(|n| n.substitute.as_deref())
+                .and_then(doc_key),
             eligible: r
                 .eligible
                 .iter()

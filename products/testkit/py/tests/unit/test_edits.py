@@ -54,8 +54,7 @@ def test_channels_set_changes_only_the_slot_and_returns_the_file_as_bytes():
 def test_channels_delete_and_settings_set_return_bytes_when_applied():
     data, doc = lossless("toyclone")
     d = rk.channels_delete(doc, "tc.channels", [1], template=data)
-    # `effects` is at run time only: the dictionary shape follows with the ADR 0048 schema follow-up
-    assert set(d) == shape("channels_delete") | {"data", "effects"} and d["applied"] is True
+    assert set(d) == shape("channels_delete") | {"data"} and d["applied"] is True
     assert isinstance(d["data"], bytes) and d["effects"] == []
     pdata, pdoc = lossless("toypacket")
     name = rk.settings_get(pdoc, template=pdata)["settings"][0]["key"]

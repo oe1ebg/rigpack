@@ -26,3 +26,23 @@ export const DATA: Record<string, ChannelsGetResult> = {
 export const ref = (list: string, over: Partial<ColumnReference> = {}): ColumnReference => ({ list, base: 0, none: [], ...over });
 
 export const resolve = (...references: ColumnReference[]): Resolved[] => resolveRefs(references, LISTS, (l) => DATA[l] ?? null);
+
+// A target list whose entries have a name, a numeric substitute (kHz, shown in MHz) and a text substitute: a present name,
+// an empty name, a whitespace-only name, a missing name, and a zero substitute.
+export const SUB_LISTS = [meta('ss')];
+export const SUB_DATA: Record<string, ChannelsGetResult> = {
+  ss: got(
+    'ss',
+    [
+      { name: 'Alpha', freq: 145500, code: 'a1' },
+      { name: '', freq: 433000, code: 'b2' },
+      { name: '   ', freq: 0, code: '' },
+      { freq: 1000, code: '  ' },
+      { name: '', freq: 7, code: 'c3' },
+    ],
+    [info('name', 'ascii'), info('freq', 'u32', { display_unit: 'MHz', display_format: { divisor: 1000, decimals: 3 } }), info('code', 'ascii')],
+  ),
+};
+
+/** The references to {@link SUB_DATA}, resolved. */
+export const resolveSub = (...references: ColumnReference[]): Resolved[] => resolveRefs(references, SUB_LISTS, (l) => SUB_DATA[l] ?? null);

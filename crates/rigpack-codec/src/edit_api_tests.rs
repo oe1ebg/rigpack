@@ -1026,6 +1026,46 @@ fn the_member_group_column_of_toypacket_shows_the_key_of_its_name() {
     assert_eq!(got[0].keep, [] as [i64; 0]);
 }
 
+/// The table name of ADR 0048: `name_key` and `substitute_key` come from the target table, for a single reference and
+/// for a member list of plain values; a reference whose table declares no name has neither key.
+#[test]
+fn the_table_name_gives_the_keys_of_the_name_and_the_substitute() {
+    let spec = rigpack_spec::embed_spec!(
+        "../../../packs/toypacket/spec",
+        [
+            "fields.json",
+            "enums.json",
+            "undecoded.json",
+            "check.json",
+            "version.json",
+            "protocol.json"
+        ]
+    )
+    .expect("the toypacket spec is valid");
+    let keys = |field: &str, path: &str| {
+        let f = spec.field(field).unwrap();
+        let got = super::reference_infos(&spec, f, path).expect("references");
+        (got[0].name_key.clone(), got[0].substitute_key.clone())
+    };
+    let some = |a: &str, b: &str| (Some(a.to_owned()), Some(b.to_owned()));
+    assert_eq!(
+        keys("tp.list.priority", "lists.*.priority"),
+        some("name", "freq_khz")
+    );
+    assert_eq!(
+        keys("tp.list.members", "lists.*.members"),
+        some("name", "freq_khz")
+    );
+    // the group declares a name and no substitute
+    assert_eq!(
+        keys("tp.member.group", "members.*.group"),
+        (Some("name".to_owned()), None)
+    );
+    // marks and spots declare nothing
+    assert_eq!(keys("tp.team.lead", "teams.*.lead"), (None, None));
+    assert_eq!(keys("tp.team.members", "teams.*.members"), (None, None));
+}
+
 /// The rows of `tagged_settings`, a reference of the level to the rows that a delete clears (level 4 with the base 1 names row 3),
 /// and the dependency rules `rules`: the made-up chain level -> mode -> name and, optionally, a lock on the mode.
 fn clearing_level(rules: Value) -> (Kit, Parsed) {

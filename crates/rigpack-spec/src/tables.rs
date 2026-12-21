@@ -73,6 +73,19 @@ pub struct TableDef {
     /// The most entries a position or id list can hold (schema 1.2.0, ADR 0046).
     #[serde(default)]
     pub capacity: Option<Capacity>,
+    /// How a person names an entry of the table (schema 1.3.0, ADR 0048).
+    #[serde(default)]
+    pub name: Option<TableName>,
+}
+
+/// The name declaration of a table: the field that names an entry, and the field shown when that name is empty.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TableName {
+    /// Key of a text field of the table's record.
+    pub field: String,
+    /// Key of a text or number field of the same record, other than `field`.
+    #[serde(default)]
+    pub substitute: Option<String>,
 }
 
 /// The declared capacity of a table: one number for every file, or one per model.
@@ -298,7 +311,34 @@ pub(crate) fn check_list_rule_versions(fields: &Value, declared: &str) -> Result
             .and_then(|x| x["key"].as_str());
         check_property_version("fields.json", declared, (1, 2, 0), property, used_at)?;
     }
+    // the table name needs schema 1.3.0 (ADR 0048)
+    let used_at = fields["tables"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|x| x.get("name").is_some())
+        .and_then(|x| x["key"].as_str());
+    check_property_version("fields.json", declared, (1, 3, 0), "name", used_at)?;
     Ok(())
+}
+
+/// Is `ty` a built-in text type?
+fn is_text_type(ty: &str) -> bool {
+    matches!(ty, "ascii" | "utf8" | "utf16le" | "utf16be")
+}
+
+/// Is `ty` a number type: an integer, bits or packed BCD?
+fn is_number_type(ty: &str) -> bool {
+    if matches!(ty, "bits" | "bcd_le" | "bcd_be") {
+        return true;
+    }
+    let t = ty
+        .strip_suffix("le")
+        .or_else(|| ty.strip_suffix("be"))
+        .unwrap_or(ty);
+    (t.starts_with('u') || t.starts_with('s'))
+        && t.len() > 1
+        && t[1..].chars().all(|c| c.is_ascii_digit())
 }
 
 /// Is `ty` an integer type that a reference can be stored in?
@@ -437,6 +477,58 @@ impl Spec {
                         return bad(&format!("capacity names model {m} twice"));
                     }
                 }
+            }
+        }
+        if let Some(n) = &t.name {
+            self.check_table_name(t, n)?;
+        }
+        Ok(())
+    }
+
+    /// The `name` of a table (ADR 0048): `field` and `substitute` are fields of the table's record that a document
+    /// holds as one plain value. The errors name the table and the key, never a value.
+    fn check_table_name(&self, t: &TableDef, n: &TableName) -> Result<()> {
+        if n.substitute.as_deref() == Some(n.field.as_str()) {
+            return Err(Error::Spec(format!(
+                "table {}: name field and substitute are the same key {}",
+                t.key, n.field
+            )));
+        }
+        let keys = std::iter::once(("field", &n.field))
+            .chain(n.substitute.as_ref().map(|s| ("substitute", s)));
+        for (what, key) in keys {
+            let bad = |m: &str| {
+                Err(Error::Spec(format!(
+                    "table {}: name {what} {key}: {m}",
+                    t.key
+                )))
+            };
+            let Some(f) = self.field(key) else {
+                return bad("unknown field");
+            };
+            if f.record != t.record {
+                return bad("not a field of the record of the table");
+            }
+            if f.doc_key.is_none() {
+                return bad("the field has no document key");
+            }
+            if f.secret {
+                return bad("a secret field is no name");
+            }
+            if f.count.is_some() {
+                return bad("a field with a count is no name");
+            }
+            let ok = if what == "field" {
+                is_text_type(&f.ty)
+            } else {
+                is_text_type(&f.ty) || is_number_type(&f.ty)
+            };
+            if !ok {
+                return bad(if what == "field" {
+                    "the field is not text"
+                } else {
+                    "the field is neither text nor a number"
+                });
             }
         }
         Ok(())
@@ -877,6 +969,14 @@ impl Spec {
                 _ => {
                     return bad(&format!(
                         "name_field {n} is not a field of the target record"
+                    ));
+                }
+            }
+            if let Some(tn) = &t.name {
+                if &tn.field != n {
+                    return bad(&format!(
+                        "name_field {n} differs from the name field {} of table {}",
+                        tn.field, t.key
                     ));
                 }
             }

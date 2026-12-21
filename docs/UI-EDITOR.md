@@ -130,8 +130,19 @@ setting data (`type`, `references`, `limits`) and from the entries of the target
   dictionary does not declare its effect. A limit that the core does not give is shown as not declared.
 - One tag beside a whole list of plain values names the list of every member. Another list is offered only while the
   collection of an entry is empty, and the edit then sends the tag with the members.
-- The name of a target is the column that the reference's `name_key` names. Without one it is the first text column of the target
-  list, and the editor says which column it uses. The address is always shown. A redacted column is never a name.
+- The name of a target is the column that the reference's `name_key` names (the `name` of the target table, ADR 0048). Without
+  one it is the first text column of the target list, and the editor says which column it uses. The address is always shown. A
+  redacted column is never a name or a substitute.
+- A name is empty when it is missing, or when its text is empty or only whitespace. One function of the shared logic decides
+  this, and the picker, the grid cell and the membership editor use its result. An empty name with a declared `substitute_key`
+  shows the substitute, marked with the text `(substitute)`, as `3: 433.500 MHz (substitute)`: a number in its display format
+  with the display unit (0 is a value), text as it is. A substitute is never shown as a name, and a name is shown without the mark
+  also when a substitute is declared. When the substitute is missing or empty too, the target looks as it did before. The search
+  of the picker matches the substitute text and the address. The mark is text, so it is part of the accessible name of the option
+  and of the controls of a member.
+- The value that the UI writes for a reference has the form that the document stores: `{index, name}` where the document holds
+  that, a bare number everywhere else. The key `name_key` says where a name comes from, not how a value is stored. A bulk set
+  over entries with different values and the new-entry form write a bare number, which the core accepts for every reference.
 - A target that is a member already is not offered again. Repeats that a file holds are shown and kept.
 - A grid cell of a reference shows each stored number with the name of its target (`2: Beta`), by the same rule as the picker;
   a collection cell lists its members. A value without a target or a name, and a `none` value, stay the stored value. Search,
@@ -153,8 +164,8 @@ Open points, with the owner's decisions of 2026-12-18:
 |---|---|---|
 | Groups of fixed slots (N4) | blocked | the core row F48 is not built |
 | Companion resets (the rest of N6) | built | the trial delete of the core reports the dependency effects of a cleared reference (row F41) |
-| Declared substitute names (N13) | blocked | needs a schema change of the dictionary |
-| A dictionary property for the name field of a list and for the meaning of a member order | blocked | needs a schema change |
+| Declared substitute names (N13) | built | the table `name` with `substitute` (ADR 0048): the core gives `name_key` and `substitute_key`, the UI shows the marked substitute for an empty name |
+| The meaning of a member order | blocked | needs a schema change |
 | Target names in the grid cells | built | from the existing `name_key` data, a change of the UI only |
 | Collections in a bulk set | later work | not built here |
 | A change of the target list of a tagged setting | open | `settingsSet` takes one setting, so a tagged single reference and a setting collection with one tag offer the list of the stored tag only, and nothing for a tag that no reference names |

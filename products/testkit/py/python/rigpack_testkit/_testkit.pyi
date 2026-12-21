@@ -30,7 +30,7 @@ FieldEffect = TypedDict(
 ListLimits = TypedDict("ListLimits", {"capacity": int, "minimum": int}, total=False)
 # The `references` of a column of channels_get and of a setting of settings_get: one entry per reference of the field.
 # The key `references` is optional on both shapes: a field without a reference has none. `keep`, `target_key`, `tag`,
-# `name_key` and `eligible` are present only when they apply; `list`, `base` and `none` are always present.
+# `name_key`, `substitute_key` and `eligible` are present only when they apply; `list`, `base` and `none` are always present.
 ReferenceTag = TypedDict("ReferenceTag", {"key": str, "value": Any})
 ColumnReference = TypedDict(
     "ColumnReference",
@@ -42,6 +42,7 @@ ColumnReference = TypedDict(
         "target_key": str,
         "tag": ReferenceTag,
         "name_key": str,
+        "substitute_key": str,
         "eligible": List[FieldCondition],
     },
     total=False,

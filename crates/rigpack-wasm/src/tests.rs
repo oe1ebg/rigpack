@@ -853,7 +853,17 @@ fn an_ineligible_target_is_refused_and_the_get_functions_give_the_references() {
     let got = channels_get(&doc, Some(&bytes), "tp.lists").unwrap();
     let members = column(&got, "members");
     assert_eq!(members[0]["list"], "tp.channels");
-    assert!(members[0].get("name_key").is_none() && members[0].get("target_key").is_none());
+    // the table `tp.channels` declares a name with a substitute (ADR 0048): a member list of plain values has both keys
+    assert!(members[0].get("target_key").is_none());
+    assert_eq!(
+        (&members[0]["name_key"], &members[0]["substitute_key"]),
+        (&json!("name"), &json!("freq_khz"))
+    );
+    let priority = column(&got, "priority");
+    assert_eq!(
+        (&priority[0]["name_key"], &priority[0]["substitute_key"]),
+        (&json!("name"), &json!("freq_khz"))
+    );
     let (bytes, doc) = file("toypacket/files/image_d_tagged.tpimg");
     let got = channels_get(&doc, Some(&bytes), "tp.crews").unwrap();
     let crew = column(&got, "crew");
@@ -861,6 +871,14 @@ fn an_ineligible_target_is_refused_and_the_get_functions_give_the_references() {
     let (team_bytes, team_doc) = file("toypacket/files/image_d_teams.tpimg");
     let teams = channels_get(&team_doc, Some(&team_bytes), "tp.teams").unwrap();
     assert_eq!(column(&teams, "lead")[0]["none"], json!([255]));
+    // `tp.teams` names marks or spots, which declare no name
+    for key in ["lead", "members"] {
+        let r = &column(&teams, key)[0];
+        assert!(
+            r.get("name_key").is_none() && r.get("substitute_key").is_none(),
+            "{key}"
+        );
+    }
     assert_eq!(crew[1]["tag"], json!({"key": "kind", "value": 1}));
     assert_eq!(
         (&crew[0]["list"], &crew[1]["list"]),

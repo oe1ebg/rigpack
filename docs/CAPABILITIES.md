@@ -51,7 +51,7 @@ hook and a pack implements the mechanism).
 | F38 | A generated document schema per pack, and validation of an export against it | codec, bindings | R5, R6, R12 | 1.0 | toyclone and toypacket: the generated JSON Schema of every format in plain and lossless mode and the validation of every fixture export and of the invalid cases of `conformance/<pack>/schema/`: `the_schema_follows_the_form_of_each_field`, `a_secret_field_accepts_the_marker_and_its_own_form_only`, `a_layout_schema_is_exact_and_the_default_merges_the_layouts`, `the_schema_is_the_same_every_time_and_uses_only_evaluated_keywords`, `a_violation_names_path_and_keyword_and_never_a_value` (codec), `every_fixture_export_validates_and_every_invalid_case_is_refused` (toyclone, toypacket), integration `schema::run` of the conformance crate through the CLI (`schema`, `validate`), MCP (`file_schema`, `file_validate`), Python (also with the `jsonschema` library) and JS | covered |
 | F39 | Logical order kept in an order list apart from the storage places, which can change at a save; some references hold the place, others the logical position (extends F13) | codec | R4, R21 | 1.0 | to build: edit and re-place entries, every reference keeps its target | planned |
 | F40 | A reference whose target table is chosen by a tag stored beside it (extends F13; schema: ADR 0046) | codec | R21 | 1.0 | toypacket `edits/` and `api_edits/` cases `tag_*`, `rigpack-codec` `tag_tests.rs`, `rigpack-spec` `list_rule_tests.rs` | covered |
-| F41 | Deleting a target also resets declared companion fields of the referrer, such as a kind or a mode (extends F13, F33) | codec | R21 | 1.0 | toypacket api edit cases `delete_clear_effects`, `delete_no_effects`, `delete_clear_locked`; codec `a_delete_that_clears_a_reference_fires_the_referrers_effects_without_cascade` | covered |
+| F41 | Deleting a target also resets declared companion fields of the referrer, such as a kind or a mode (extends F13, F33); the CLI and the MCP document result of a channel delete also report the `effects` | codec | R21 | 1.0 | toypacket api edit cases `delete_clear_effects`, `delete_no_effects`, `delete_clear_locked`; codec `a_delete_that_clears_a_reference_fires_the_referrers_effects_without_cascade` | covered |
 | F42 | A member list with a minimum member count: the edit that would go below it is refused, or a declared fallback member is set (schema: ADR 0046) | codec | R21 | 1.0 | toypacket `edits/` and `api_edits/` cases `*fallback*` and `*min_members*`, `rigpack-codec` `edit_limits_tests.rs` | covered |
 | F43 | Text keys that must be unique in a table, or across several tables; declared per table | codec | R6, R21 | 1.0 | to build: duplicate refused in one table and across two | planned |
 | F44 | A reference that accepts only targets whose fields meet a declared condition (schema: ADR 0046) | codec, bindings | R12, R21 | 1.0 | toypacket `edits/` and `api_edits/` cases `eligible_*`, `rigpack-codec` `eligible_tests.rs`, `rigpack-spec` `tests.rs`; integration: the `references` and eligible tests of each shell (`shells.rs`, `mcp.rs`, `api-edits.test.ts`, `test_conformance_api_edits.py`) | covered |
@@ -135,7 +135,7 @@ hook and a pack implements the mechanism).
 This table lists what the editors must offer. It is not part of the matrix status. Row names the matrix rows that the
 need builds on ("none" for no row, "open" for not yet known); Slice names the planned UI slice, or "not assigned".
 
-Not built, see `docs/UI-EDITOR.md` section 6: N4 waits for F48 and N13 waits for a schema change.
+Not built, see `docs/UI-EDITOR.md` section 6: N4 waits for F48.
 
 | # | Need | Families | Row | Slice |
 | --- | --- | --- | --- | --- |
@@ -144,7 +144,7 @@ Not built, see `docs/UI-EDITOR.md` section 6: N4 waits for F48 and N13 waits for
 | N3 | Ordered and unordered collections; the editor states which one it edits | open | open | #351 |
 | N4 | Groups of fixed slots; empty slots are visible and can be filled | one | F48 | #351 |
 | N5 | Reference picker: target name, "none", eligible targets only, one or two target tables | one | F34, F40, F44 | #351 |
-| N6 | Before a delete: the references, what each becomes, and the companion fields that change | one | F13, F41, F42 | #351 |
+| N6 | Before a delete: the references, what each becomes, and the companion fields that change; the CLI and the MCP document result of a delete also report the `effects` | one | F13, F41, F42 | #351 |
 | N7 | Used and maximum count; a disabled add or delete gives its reason | both | F50 | #350, #351 |
 | N8 | A duplicate name is reported at its field; only where the table declares it | one | F43 | #350 |
 | N9 | A field that does not apply in the current mode stays visible with the reason | both | F33 | #350, #352 |
