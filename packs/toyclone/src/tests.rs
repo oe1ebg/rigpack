@@ -3730,3 +3730,107 @@ fn a_member_list_of_the_record_that_holds_the_table_record_is_matched() {
         ]
     );
 }
+
+// ---------------------------------------------------------------------------------------- notes of an import (ADR 0050)
+
+const NOTE_TEXT: &str = "tc_linked.block: the padding of the note is written as spaces";
+
+#[test]
+fn a_zero_padded_note_of_a_linked_file_is_a_note_of_the_check_and_no_finding() {
+    let good = linked(b"TC1A", [true, false, true, true]);
+    let mut zero = good.clone();
+    zero[34..36].fill(0);
+    let report = KIT.check(&zero).unwrap();
+    assert!(
+        report.findings.is_empty() && report.ok(),
+        "{:?}",
+        report.findings
+    );
+    assert_eq!(report.notes, [NOTE_TEXT]);
+    // both spellings parse to the same document, and a build writes spaces
+    let (a, b) = (KIT.parse(&good).unwrap(), KIT.parse(&zero).unwrap());
+    let strip = |mut v: Value| {
+        v.as_object_mut().unwrap().remove("source");
+        v
+    };
+    assert_eq!(strip(export(&a)), strip(export(&b)));
+    assert_eq!(KIT.build(&b).unwrap(), good);
+    // the file in the spelling that a build writes has no note
+    assert!(KIT.check(&good).unwrap().notes.is_empty());
+}
+
+#[test]
+fn a_difference_in_the_block_head_or_a_zero_inside_the_text_is_not_canonical() {
+    let good = linked(b"TC1A", [true, false, true, true]);
+    let mut head = good.clone();
+    head[34..36].fill(0);
+    head[38] = b'#';
+    let r = KIT.check(&head).unwrap();
+    assert!(r
+        .findings
+        .iter()
+        .any(|f| f.code == "structure" && f.rule == "tc_linked_copy"));
+    // the build keeps the stored copy, so the padding is the only difference of the rebuild: still a note
+    assert_eq!(r.notes, [NOTE_TEXT]);
+    // a zero byte inside the text or among its first four bytes is not padding: parse reads it as before
+    for at in [26, 30] {
+        let mut b = good.clone();
+        b[at] = 0;
+        let doc = export(&KIT.parse(&b).unwrap());
+        assert!(doc["block"]["note"].get("hex").is_some(), "{at}: {doc}");
+        let r = KIT.check(&b).unwrap();
+        assert!(r.notes.iter().all(|n| n != NOTE_TEXT), "{at}");
+    }
+}
+
+#[test]
+fn a_container_import_names_a_rewritten_load_length_and_a_value_of_the_defaults_is_no_note() {
+    let c = blank_container(b"TC1A");
+    let parsed = KIT.parse(&c).unwrap();
+    let mut doc = export(&parsed);
+    let opts = ImportOptions {
+        secrets: SecretsSource::Original(parsed.secrets()),
+        ..ImportOptions::default()
+    };
+    let (_, clean) = KIT.import_with_notes(&doc, &opts).unwrap();
+    assert!(clean.is_empty());
+    doc["container"]["load_len"] = json!(9999);
+    let (bytes, notes) = KIT.import_with_notes(&doc, &opts).unwrap();
+    assert_eq!(bytes, c);
+    assert_eq!(notes.len(), 1);
+    let n = &notes[0];
+    assert_eq!(
+        (n.code.as_str(), n.path.as_str(), &n.from, &n.to),
+        (
+            "rewritten",
+            "container.load_len",
+            &json!(9999),
+            &json!(1734)
+        )
+    );
+    assert!(
+        n.text.contains("container.load_len") && n.text.contains("9999") && n.text.contains("1734")
+    );
+    // a merge into the file gives the same note
+    let (_, merged) = KIT
+        .merge_into_template(&parsed, &json!({"container": {"load_len": 9999}}))
+        .unwrap();
+    assert_eq!(merged, notes);
+    // build from defaults: the template's own value is not the document's
+    let params = rigpack_codec::defaults::Params::from([("model".to_owned(), json!("TC1A"))]);
+    let (_, empty) = KIT
+        .build_from_defaults("toyclone", CONTAINER, "TC1A", &params, &json!({}))
+        .unwrap();
+    assert!(empty.iter().all(|n| n.code == "defaulted"));
+    let (_, with) = KIT
+        .build_from_defaults(
+            "toyclone",
+            CONTAINER,
+            "TC1A",
+            &params,
+            &json!({"container": {"load_len": 9999}}),
+        )
+        .unwrap();
+    assert_eq!(with.last(), notes.first());
+    assert!(with[..with.len() - 1].iter().all(|n| n.code == "defaulted"));
+}

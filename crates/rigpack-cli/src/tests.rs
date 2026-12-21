@@ -1340,3 +1340,28 @@ fn a_bluetooth_link_is_refused_before_a_port_lookup_or_an_opener() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn import_prints_the_rewritten_note_of_a_wrong_load_length() {
+    let d = Dir::new("import-rewritten");
+    let params: Params = [("model".to_owned(), json!("TC1A"))].into_iter().collect();
+    let (mut bytes, _) = KIT
+        .build_from_defaults("toyclone", "tc_container", "TC1A", &params, &json!({}))
+        .unwrap();
+    bytes[20..22].copy_from_slice(&9999u16.to_le_bytes());
+    let n = bytes.len() - 2;
+    let sum = rigpack_pack_toyclone::container_sum(&bytes);
+    bytes[n..].copy_from_slice(&sum.to_le_bytes());
+    let src = d.put("bad.tcx", &bytes);
+    let doc = d.path("bad.json");
+    assert_eq!(cli(&["export", &src, "--lossless", "-o", &doc]).code, OK);
+    let out = d.path("out.tcx");
+    let o = cli(&["import", &doc, "-o", &out, "--secrets-from", &src, "--json"]);
+    assert_eq!(o.code, OK, "{}", o.err);
+    let facts: Value = serde_json::from_str(&o.out).unwrap();
+    assert_eq!(facts["notes"][0]["code"], "rewritten");
+    assert_eq!(facts["notes"][0]["from"], 9999);
+    assert_eq!(facts["notes"][0]["to"], 1734);
+    assert_eq!(d.get("out.tcx")[20..22], 1734u16.to_le_bytes());
+    assert!(o.err.contains("note: "), "{}", o.err);
+}

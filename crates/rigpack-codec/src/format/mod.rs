@@ -12,11 +12,13 @@ use serde_json::{json, Map, Value};
 
 use rigpack_spec::{Error, Region, Result, Spec};
 
+use crate::check::CanonicalRange;
 use crate::detect::Detected;
 use crate::doc_schema::SchemaCtx;
 use crate::document::{Decoded, Document, ExportMode, ExportOptions, ImportOptions, Parsed};
 use crate::dump::View;
 use crate::mask::SeedSource;
+use crate::notes::Note;
 use crate::options::PackOptions;
 use crate::secrets::{self, Secrets, SecretsSource};
 use walker::sha256_hex;
@@ -137,6 +139,26 @@ pub trait Format: Send + Sync {
         _seeds: Option<&dyn SeedSource>,
     ) -> Result<Vec<u8>> {
         self.import(doc, options)
+    }
+
+    /// Build the bytes of a file from a document and return the notes of the format with them (ADR 0050): what the
+    /// format wrote in another form than the document holds, for example a `rewritten` note. The kit calls it for
+    /// every import, template merge, build from defaults and conversion. Default: [`Format::import_with_seeds`] and
+    /// no notes.
+    fn import_with_notes(
+        &self,
+        doc: &Document,
+        options: &ImportOptions,
+        seeds: Option<&dyn SeedSource>,
+    ) -> Result<(Vec<u8>, Vec<Note>)> {
+        Ok((self.import_with_seeds(doc, options, seeds)?, Vec::new()))
+    }
+
+    /// The byte ranges of a parsed file that the format writes in a canonical form (ADR 0050): two spellings that
+    /// parse reads as equal, of which a build writes one. The check of the file compares the rebuilt bytes with the
+    /// file; a difference only inside these ranges is a note of the report, not a round-trip finding. Default: none.
+    fn canonical_ranges(&self, _parsed: &Parsed) -> Vec<CanonicalRange> {
+        Vec::new()
     }
 
     /// The JSON Schema of the documents this format exports in `layout`, in the mode of `ctx` (ADR 0033 WP6, F38).

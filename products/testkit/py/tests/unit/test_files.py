@@ -273,3 +273,21 @@ def test_the_results_are_independent_copies():
     b = copy.deepcopy(a)
     a["settings"]["title"] = "changed"
     assert rk.export(data) == b
+
+
+def test_build_returns_the_rewritten_note_of_a_wrong_load_length_in_both_forms():
+    data = toyclone_container()
+    doc = rk.export(data, lossless=True)
+    doc["container"]["load_len"] = 9999
+    want = [{"code": "rewritten", "path": "container.load_len", "from": 9999, "to": 1734}]
+
+    def slim(notes):
+        return [{k: n[k] for k in ("code", "path", "from", "to")} for n in notes]
+
+    assert slim(rk.build(doc, data)["notes"]) == want
+    bare = rk.build(unredacted(doc))
+    assert slim(bare["notes"]) == want
+    assert "1234" not in str(bare["notes"])
+    clean = rk.export(data, lossless=True)
+    assert rk.build(clean, data)["notes"] == []
+

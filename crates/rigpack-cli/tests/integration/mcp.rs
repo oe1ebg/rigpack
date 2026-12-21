@@ -586,6 +586,68 @@ fn a_tool_that_writes_a_document_refuses_an_existing_output_without_force() {
     assert_eq!(e.code, 0);
 }
 
+/// ADR 0050: the import of a document with a wrong load length returns one `rewritten` note, in the CLI and in the
+/// tool, and no secret value shows in a note, a finding or the text output.
+#[test]
+fn an_import_with_a_wrong_load_length_returns_the_rewritten_note_in_the_cli_and_the_tool() {
+    let bad = s(&conformance("toyclone/check/load_length_wrong.tcx"));
+    let clean = s(&conformance("toyclone/files/container_a.tcx"));
+    let rig = Rig::none();
+    let e = session(&rig, &[], move |c| {
+        let work = Dir::new("mcp-rewritten");
+        let doc = work.path("doc.json");
+        assert_eq!(cli(&["export", &bad, "--lossless", "-o", &doc]).code, 0);
+        let want = json!([{
+            "code": "rewritten", "path": "container.load_len", "from": 9999, "to": 1734,
+        }]);
+        let slim = |v: &Value| -> Value {
+            Value::Array(
+                v.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| {
+                        json!({"code": n["code"], "path": n["path"], "from": n["from"], "to": n["to"]})
+                    })
+                    .collect(),
+            )
+        };
+        // the command, in JSON and in text
+        let out = work.path("cli.tcx");
+        let o = cli(&["import", &doc, "-o", &out, "--secrets-from", &bad, "--json"]);
+        assert_eq!(o.code, 0, "{}", o.err);
+        let facts = o.json_lines().remove(0);
+        assert_eq!(slim(&facts["notes"]), want);
+        assert_eq!(work.get("cli.tcx")[20..22], 1734u16.to_le_bytes());
+        let text = work.path("text.tcx");
+        let o = cli(&["import", &doc, "-o", &text, "--secrets-from", &bad]);
+        assert_eq!(o.code, 0, "{}", o.err);
+        let notes: Vec<&str> = o.err.lines().filter(|l| l.starts_with("note:")).collect();
+        assert_eq!(notes.len(), 1, "{}", o.err);
+        assert!(notes[0].contains("9999") && notes[0].contains("1734"));
+        for t in [&o.out, &o.err, &facts.to_string()] {
+            assert!(!t.contains("1234"), "{t}");
+        }
+        // the tool
+        let built = work.path("tool.tcx");
+        let v = c.ok(
+            "file_import",
+            json!({"document": doc, "output": built, "secrets_from": bad}),
+        );
+        assert_result(MCP_SCHEMA, Some("file_import"), &v, "rewritten");
+        assert_eq!(slim(&v["notes"]), want);
+        assert!(!v.to_string().contains("1234"));
+        // a clean container has no note
+        let cdoc = work.path("clean.json");
+        assert_eq!(cli(&["export", &clean, "--lossless", "-o", &cdoc]).code, 0);
+        let v = c.ok(
+            "file_import",
+            json!({"document": cdoc, "output": work.path("clean.tcx"), "secrets_from": clean}),
+        );
+        assert_eq!(v["notes"], json!([]));
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+}
+
 // ---- the radio tools ---------------------------------------------------------------------------------------------------
 
 #[test]

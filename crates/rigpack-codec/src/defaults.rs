@@ -386,8 +386,14 @@ impl Kit {
             seen.push(n.field.clone());
         }
         let merged = merged_document(spec, &template, doc)?;
-        let bytes = f.import(&merged, &import)?;
-        Ok((bytes, gather.notes.into_values().collect()))
+        let (bytes, built) = f.import_with_notes(&merged, &import, None)?;
+        let mut notes: Vec<Note> = gather.notes.into_values().collect();
+        // a value that the defaults put into the template is not a value of the caller's document: a `rewritten` note
+        // is kept only for a path that the document holds
+        notes.extend(built.into_iter().filter(|n| {
+            n.code != code::REWRITTEN || n.path.split('.').try_fold(doc, |v, k| v.get(k)).is_some()
+        }));
+        Ok((bytes, notes))
     }
 }
 

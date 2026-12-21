@@ -14,9 +14,11 @@ pub mod code {
     pub const FIELD_MISSING: &str = "field-missing";
     pub const ENTRY_DROPPED: &str = "entry-dropped";
     pub const DEFAULTED: &str = "defaulted";
+    /// The format wrote another value than the document holds (ADR 0050). A conversion rule cannot refuse on it.
+    pub const REWRITTEN: &str = "rewritten";
 
     /// Every code.
-    pub const ALL: [&str; 7] = [
+    pub const ALL: [&str; 8] = [
         OUT_OF_RANGE,
         ENUM_UNMAPPED,
         TEXT_CHARSET,
@@ -24,6 +26,7 @@ pub mod code {
         FIELD_MISSING,
         ENTRY_DROPPED,
         DEFAULTED,
+        REWRITTEN,
     ];
 }
 

@@ -911,3 +911,36 @@ fn export_and_build_pass_the_pack_options() {
     assert_eq!(e.kind, "request");
     assert!(e.message.contains("region"), "{}", e.message);
 }
+
+#[test]
+fn build_returns_the_rewritten_note_of_a_wrong_load_length_in_both_forms() {
+    ready();
+    let c = container();
+    let mut doc = export(&c, true, &Default::default()).unwrap();
+    doc["container"]["load_len"] = json!(9999);
+    let want =
+        json!([{"code": "rewritten", "path": "container.load_len", "from": 9999, "to": 1734}]);
+    let slim = |notes: &Value| -> Value {
+        Value::Array(
+            notes
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|n| json!({"code": n["code"], "path": n["path"], "from": n["from"], "to": n["to"]}))
+                .collect(),
+        )
+    };
+    let tpl = Source::Bytes(c.clone());
+    let with = build(&doc, Some(&tpl), None, false, &Default::default()).unwrap();
+    assert_eq!(slim(&with.facts["notes"]), want);
+    assert_eq!(with.data, c);
+    // without a template the redacted secret is replaced by its value
+    doc["settings"]["lock_code"] = json!(1234);
+    let bare = build(&doc, None, None, false, &Default::default()).unwrap();
+    assert_eq!(slim(&bare.facts["notes"]), want);
+    assert!(!bare.facts.to_string().contains("1234"));
+    // the clean document has none
+    let clean = export(&c, true, &Default::default()).unwrap();
+    let ok = build(&clean, Some(&tpl), None, false, &Default::default()).unwrap();
+    assert_eq!(ok.facts["notes"], json!([]));
+}

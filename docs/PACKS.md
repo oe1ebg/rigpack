@@ -238,7 +238,8 @@ Three calls of `rigpack-codec` build a file without reading a radio. They never 
   names the rule. Toyclone's rule `image_scaled` shows it.
 
 Every call returns notes: `{code, path, from, to, text}` with the codes `out-of-range`, `enum-unmapped`,
-`text-charset`, `text-truncated`, `field-missing`, `entry-dropped` and `defaulted`. Notes never block; a secret field has
+`text-charset`, `text-truncated`, `field-missing`, `entry-dropped`, `defaulted` and `rewritten` (the format wrote another
+value than the document holds, ADR 0050; a conversion rule cannot refuse on it). Notes never block; a secret field has
 no value in its note. The toyclone cases are in `conformance/toyclone/template/` and `conformance/toyclone/convert/` (made by
 `tools/make_fixtures.py`) and run by `rigpack_conformance::convert::run` from the pack's integration tests.
 
@@ -268,6 +269,19 @@ which section of the document.
   `Kit::check` skips the round trip with a note.
 - `import` builds a file from a document. A plain document is accepted: what it lacks (residual bits, unknown ranges)
   becomes zero. A document with redacted secrets needs a secrets source (see below).
+- `import_with_notes` (optional, ADR 0050) builds a file like `import` and returns the notes of the format next to the
+  bytes: a `rewritten` note when it wrote another value than the document holds. The default calls `import_with_seeds`
+  and returns none. `Kit::import_with_notes`, `Kit::merge_into_template`, `Kit::build_from_defaults` and `Kit::convert`
+  pass the notes on, after their own. Template merge and build from defaults hand no seed source to the format. A
+  `rewritten` note of a build from defaults counts only for a path that the caller's document holds, because the
+  defaults put their own value into the template. toyclone's container returns one for `container.load_len`.
+- `canonical_ranges` (optional, ADR 0050) names, for a parsed file, the byte ranges that the format writes in a
+  canonical form, each with a text. The default names none. The kit does the comparison in `Kit::check`: when the rebuilt
+  bytes have the length of the file and every differing byte lies inside a named range, there is no round-trip finding
+  and the text of each range with a difference is a note of the report. Any other difference keeps the round-trip
+  finding at the first differing byte, and the report has no canonical note. An empty range, and a range that does not
+  lie wholly inside the file, have no effect. Name only bytes whose spellings parse reads as equal; toyclone names the
+  padding of the note text of its linked file (spaces or zero bytes, a build writes spaces).
 - `views` (optional) names the byte views of a file for `dump` and `diff`. toyclone returns the container and the image
   inside it.
 
@@ -314,7 +328,9 @@ type in `Pack::field_types()`. `Kit::validate` fails on a type that nobody regis
 
 ## 5. Check rules
 
-`Kit::check` runs the pack's rules in order, then a generic round-trip rule. A fatal finding ends the check. A pack
+`Kit::check` runs the pack's rules in order, then a generic round-trip rule. A fatal finding ends the check. The round
+trip accepts a difference that lies only inside the ranges of `Format::canonical_ranges` (ADR 0050, section 3) and reports
+it as a note. A pack
 usually lists:
 
 - `rigpack_codec::check::accounting`, the generic byte accounting: size and tiling (`structure`), non-zero bytes in a
@@ -1533,10 +1549,13 @@ Container fields are applied before the checksums, so a sum covers the written l
 trailing container sum and applies the container fields before it.
 
 **The lossless exception.** `parse -> build` and `export(lossless) -> import -> build` are byte-identical for every round
-trip fixture. Two things are rebuilt by design and so are *not* byte-identical through a rebuild: a `regenerate` field
-(the default is written, not the stored value) and a `length_of` field whose stored value is wrong. The owner accepted the
-second exception for the declared field only, and always with a finding: toyclone's check rule `tc_load_length` (code
-`bad-load-length`) reports a stored load length that differs from the embedded image, so the rewrite is never silent.
+trip fixture. Three things are rebuilt by design and so are *not* byte-identical through a rebuild: a `regenerate` field
+(the default is written, not the stored value), a `length_of` field whose stored value is wrong, and a byte range that
+the format names as canonical (ADR 0050: two spellings that parse reads as equal, of which a build writes one). The owner
+accepted the second exception for the declared field only, and always with a finding: toyclone's check rule
+`tc_load_length` (code `bad-load-length`) reports a stored load length that differs from the embedded image, so the
+rewrite is never silent. A rewritten load length is also reported by the note `rewritten` of an import, and a canonical
+difference by a note of the check report.
 The wrong-length file `conformance/toyclone/check/load_length_wrong.tcx` is a check case only; every round-trip fixture
 holds the right length.
 

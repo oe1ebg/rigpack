@@ -510,3 +510,46 @@ fn a_rule_runs_by_its_key_and_a_wrong_key_or_pair_is_refused() {
         other => panic!("expected a request error, got {other:?}"),
     }
 }
+
+#[test]
+fn the_notes_of_the_format_come_after_the_mapping_notes_for_both_bases() {
+    use std::sync::atomic::AtomicBool;
+    static PROBE: AtomicBool = AtomicBool::new(false);
+    let note = Note::new(code::REWRITTEN, "header.level", json!(1), json!(5), "last");
+    let kit = mini::kit(vec![mini::pack_with_note(
+        "mini",
+        mini::files(),
+        note.clone(),
+        &PROBE,
+    )]);
+    let source = kit.parse(&src()).unwrap();
+    let p = params();
+    let (_, notes) = kit
+        .convert(&source, "mini", "mini_image", &defaults(&p))
+        .unwrap();
+    assert_eq!(notes.last(), Some(&note));
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|n| n.code == code::ENTRY_DROPPED)
+            .count(),
+        1
+    );
+    let template = kit.parse(&src()).unwrap();
+    let (_, notes) = kit
+        .convert(
+            &source,
+            "mini",
+            "mini_image",
+            &ConvertBase::Template(&template, &Params::new()),
+        )
+        .unwrap();
+    assert_eq!(notes.last(), Some(&note));
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|n| n.code == code::ENTRY_DROPPED)
+            .count(),
+        1
+    );
+}

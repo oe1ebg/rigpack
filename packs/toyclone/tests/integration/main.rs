@@ -1184,3 +1184,81 @@ fn the_zones_fixtures_decode_by_region_code_and_the_schema_lists_the_cases() {
         "{schema}"
     );
 }
+
+/// ADR 0050: the import of a document with a wrong load length returns one `rewritten` note, and no secret value shows
+/// in a note.
+#[test]
+fn the_import_of_a_wrong_load_length_returns_one_rewritten_note_without_a_secret() {
+    let bad = fs::read(root().join("check/load_length_wrong.tcx")).unwrap();
+    let parsed = KIT.parse(&bad).unwrap();
+    let doc = export(&parsed, ExportMode::Lossless);
+    let opts = rigpack_codec::ImportOptions {
+        secrets: SecretsSource::Original(parsed.secrets()),
+        ..Default::default()
+    };
+    let (bytes, notes) = KIT.import_with_notes(&doc, &opts).unwrap();
+    assert_eq!(u16::from_le_bytes([bytes[20], bytes[21]]), 1734);
+    let rows: Vec<(&str, &str, &Value, &Value)> = notes
+        .iter()
+        .map(|n| (n.code.as_str(), n.path.as_str(), &n.from, &n.to))
+        .collect();
+    assert_eq!(
+        rows,
+        [(
+            "rewritten",
+            "container.load_len",
+            &json!(9999),
+            &json!(1734)
+        )]
+    );
+    assert!(!rigpack_codec::notes::notes_json(&notes)
+        .to_string()
+        .contains("1234"));
+    // a merge of an empty document into the wrong file, and of the document into a clean one, give it too
+    let (_, same) = KIT.merge_into_template(&parsed, &json!({})).unwrap();
+    assert_eq!(same, notes);
+    let good = KIT
+        .parse(&fs::read(root().join("files/container_a.tcx")).unwrap())
+        .unwrap();
+    let (_, merged) = KIT.merge_into_template(&good, &doc).unwrap();
+    assert_eq!(merged, notes);
+    // the clean containers have no note
+    for name in ["container_a", "container_b"] {
+        let p = KIT
+            .parse(&fs::read(root().join(format!("files/{name}.tcx"))).unwrap())
+            .unwrap();
+        let o = rigpack_codec::ImportOptions {
+            secrets: SecretsSource::Original(p.secrets()),
+            ..Default::default()
+        };
+        let (_, n) = KIT
+            .import_with_notes(&export(&p, ExportMode::Lossless), &o)
+            .unwrap();
+        assert!(n.is_empty(), "{name}");
+    }
+}
+
+/// ADR 0050: the check case of the canonical form has no finding and one note, and the linked fixtures have none.
+#[test]
+fn the_canonical_form_case_has_one_note_and_the_linked_fixtures_have_none() {
+    let case = fs::read(root().join("check/linked_note_padding_zero.tcl")).unwrap();
+    let g = fs::read(root().join("files/linked_g.tcl")).unwrap();
+    let r = KIT.check(&case).unwrap();
+    assert!(r.findings.is_empty() && r.ok());
+    assert_eq!(r.notes.len(), 1);
+    assert!(!format!("{r:?}").contains("4711"));
+    assert_eq!(KIT.build(&KIT.parse(&case).unwrap()).unwrap(), g);
+    let (a, b) = (
+        export(&KIT.parse(&case).unwrap(), ExportMode::Plain),
+        export(&KIT.parse(&g).unwrap(), ExportMode::Plain),
+    );
+    let strip = |mut v: Value| {
+        v.as_object_mut().unwrap().remove("source");
+        v
+    };
+    assert_eq!(strip(a), strip(b));
+    for name in ["linked_g", "linked_h", "linked_stale", "linked_copy_diff"] {
+        let bytes = fs::read(root().join(format!("files/{name}.tcl"))).unwrap();
+        assert!(KIT.check(&bytes).unwrap().notes.is_empty(), "{name}");
+    }
+}

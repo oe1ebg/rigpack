@@ -320,7 +320,7 @@ pub fn build<'py>(
                     options: given.clone(),
                     ..ImportOptions::default()
                 };
-                (run(py, kit.import(&doc, &options))?, Vec::new())
+                run(py, kit.import_with_notes(&doc, &options))?
             }
         };
         let facts = build_json(&bytes, &notes);

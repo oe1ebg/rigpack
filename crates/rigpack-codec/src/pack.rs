@@ -18,6 +18,7 @@ use crate::field_type::{FieldType, FieldTypes};
 use crate::format::walker::Codec;
 use crate::format::Format;
 use crate::mask::{self, SeedSource};
+use crate::notes::Note;
 use crate::options::{self, PackOption, PackOptions};
 use crate::secrets;
 use crate::yaml;
@@ -371,6 +372,15 @@ impl Kit {
     /// Build the bytes of a file from a document. Redacted secrets are filled from `options.secrets` first (SPEC
     /// R20); a document with redacted values and no source is refused.
     pub fn import(&self, doc: &Document, options: &ImportOptions) -> Result<Vec<u8>> {
+        self.import_with_notes(doc, options).map(|(bytes, _)| bytes)
+    }
+
+    /// [`Kit::import`] with the notes of the format (ADR 0050): the same bytes, or the same refusal.
+    pub fn import_with_notes(
+        &self,
+        doc: &Document,
+        options: &ImportOptions,
+    ) -> Result<(Vec<u8>, Vec<Note>)> {
         let to = options
             .to
             .clone()
@@ -415,7 +425,7 @@ impl Kit {
         let mut doc = doc.clone();
         secrets::fill(&mut doc, &options.secrets)?;
         crate::names::resolve(p.spec(), &mut doc)?;
-        f.import_with_seeds(&doc, &options, self.seeds)
+        f.import_with_notes(&doc, &options, self.seeds)
     }
 
     /// The views of a parsed file for `dump` and `diff`.
@@ -545,14 +555,15 @@ impl Kit {
             format: Some(f),
         };
         let rules: Vec<&dyn CheckRule> = p.check_rules().to_vec();
-        let rebuild = |b: &[u8]| -> Result<Vec<u8>> {
+        let rebuild = |b: &[u8]| -> Result<check::Rebuilt> {
             let d = f
                 .detect(b)
                 .ok_or_else(|| Error::UnknownFormat(format!("not a {} file any more", f.key())))?;
             let parsed = f.parse(d, b)?;
-            f.build(&parsed)
+            let built = f.build(&parsed)?;
+            Ok((built, f.canonical_ranges(&parsed)))
         };
-        Ok(check::run_file_rules(&ctx, &rules, &rebuild))
+        Ok(check::run_file_rules_canonical(&ctx, &rules, &rebuild))
     }
 
     fn check_document(&self, doc: &Value) -> Result<Report> {

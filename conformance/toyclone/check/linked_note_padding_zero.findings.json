@@ -1,0 +1,9 @@
+{
+ "base": "linked_g",
+ "case": "linked_note_padding_zero",
+ "findings": [],
+ "format": "tc_linked",
+ "input": "file",
+ "mutation": "the two padding bytes of the note text are zero bytes instead of spaces",
+ "schema_version": "1.0.0"
+}

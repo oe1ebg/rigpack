@@ -74,3 +74,32 @@ describe('a built file with check errors', () => {
     expect(refused).toBeGreaterThan(0);
   });
 });
+
+describe('the notes of an import', () => {
+  const wrong = CHECKS.find((c) => c.pack === 'toyclone' && c.name === 'load_length_wrong');
+  const clean = FILES.find((c) => c.pack === 'toyclone' && c.name === 'container_a');
+  const rewritten = [{ code: 'rewritten', path: 'container.load_len', from: 9999, to: 1734 }];
+  const slim = (notes: ReadonlyArray<Record<string, unknown>>): unknown =>
+    notes.map(({ code, path, from, to }) => ({ code, path, from, to }));
+
+  it('returns the rewritten note of a wrong load length, with and without a template', () => {
+    expect(wrong).toBeDefined();
+    const { data } = load(wrong!);
+    const doc = rigpack.exportDocument(data, { lossless: true });
+    const withTemplate = rigpack.build(doc, { template: data });
+    expect(slim(withTemplate.notes as never)).toEqual(rewritten);
+    // without a template the redacted secret is replaced by its value
+    (doc as unknown as { settings: Record<string, unknown> }).settings.lock_code = 1234;
+    const bare = rigpack.build(doc);
+    expect(slim(bare.notes as never)).toEqual(rewritten);
+    expect(JSON.stringify(bare.notes)).not.toContain('1234');
+  });
+
+  it('returns no note for a clean container', () => {
+    expect(clean).toBeDefined();
+    const { data } = load(clean!);
+    const doc = rigpack.exportDocument(data, { lossless: true });
+    expect(rigpack.build(doc, { template: data }).notes).toEqual([]);
+  });
+});
+
