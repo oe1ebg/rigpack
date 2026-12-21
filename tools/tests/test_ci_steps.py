@@ -460,3 +460,73 @@ def test_a_gate_run_takes_the_factory_cap_and_the_own_setting_wins(repo):
 def test_the_factory_cap_alone_outside_a_gate_run_changes_nothing(repo):
     done, _ = repo.run(RCF_CHECK_JOBS="3")
     assert "load cap" not in done.stdout
+
+
+# ---- the requirements (OpenSpec, ADR 0051): a text check inside the javascript step
+
+VALIDATE = "pnpm --silent --filter rigpack-reqs run reqs validate --all --strict --no-interactive"
+VALIDATE_ARCHIVED = "pnpm --silent --filter rigpack-reqs run reqs validate --archived --no-interactive"
+
+
+def add_capability(repo):
+    folder = repo.root / "openspec" / "specs" / "toy"
+    folder.mkdir(parents=True)
+    (folder / "spec.md").write_text("# toy Specification\n", encoding="utf-8")
+
+
+def test_the_requirements_are_validated_after_the_install_and_before_the_build(repo):
+    add_capability(repo)
+    done, calls = repo.run()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert calls.count(VALIDATE) == 1 and calls.count(VALIDATE_ARCHIVED) == 1
+    assert calls.index("pnpm install --frozen-lockfile") < calls.index(VALIDATE) < calls.index(VALIDATE_ARCHIVED)
+    assert calls.index(VALIDATE_ARCHIVED) < calls.index("pnpm -r build")
+    assert summary(done.stdout)["javascript"] == "ran"
+
+
+def test_the_requirements_check_runs_with_telemetry_off(repo):
+    add_capability(repo)
+    repo.hook('case "$line" in "pnpm --silent --filter rigpack-reqs run reqs"*) echo "env $OPENSPEC_TELEMETRY $DO_NOT_TRACK" >> "$STUB_DIR/env" ;; esac\n')
+    done, _ = repo.run()
+    assert done.returncode == 0, done.stdout
+    assert set((repo.stubs / "env").read_text(encoding="utf-8").splitlines()) == {"env 0 1"}
+
+
+@pytest.mark.parametrize("extra", [[], ["--integration"], ["--coverage"]])
+def test_the_switch_skips_the_requirements_check(repo, extra):
+    add_capability(repo)
+    done, calls = repo.run(SWITCH, *extra)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not any("openspec" in c for c in calls)
+    assert f"skipped: requirements: {SWITCH}" in block(done.stdout, "javascript")
+    assert summary(done.stdout)["javascript"] == "ran"  # the rest of the step still runs
+    assert "pnpm install --frozen-lockfile" in calls
+
+
+def test_without_a_capability_the_requirements_check_is_skipped_with_a_note(repo):
+    (repo.root / "openspec" / "specs").mkdir(parents=True)  # the folder with its .gitkeep is not a capability
+    (repo.root / "openspec" / "specs" / ".gitkeep").write_text("", encoding="utf-8")
+    done, calls = repo.run()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not any("openspec" in c for c in calls)
+    assert "skipped: requirements: no capability in openspec/specs yet" in block(done.stdout, "javascript")
+    assert "pnpm -r build" in calls
+
+
+def test_a_failing_requirements_check_fails_the_step_and_the_run_before_the_build(repo):
+    add_capability(repo)
+    repo.hook('case "$line" in "pnpm --silent --filter rigpack-reqs run reqs validate --all"*) echo "invalid" >&2; exit 4 ;; esac\n')
+    done, calls = repo.run()
+    assert done.returncode == 4
+    assert summary(done.stdout)["javascript"] == "failed"
+    assert "invalid" in block(done.stdout, "javascript")
+    assert "pnpm -r build" not in calls and VALIDATE_ARCHIVED not in calls
+    assert "all steps done" not in done.stdout
+
+
+def test_a_failing_archive_validation_fails_the_run(repo):
+    add_capability(repo)
+    repo.hook('case "$line" in "pnpm --silent --filter rigpack-reqs run reqs validate --archived"*) exit 3 ;; esac\n')
+    done, calls = repo.run()
+    assert done.returncode == 3
+    assert "pnpm -r build" not in calls

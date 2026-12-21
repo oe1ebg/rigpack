@@ -1,5 +1,7 @@
 packages:
   - packages/*
+  # the pinned OpenSpec CLI for the requirements (ADR 0051); the workspace root holds no dependency of its own
+  - tools/reqs
 # Optional peer dependencies are not installed by the workspace (rigpack-js declares one, serialport; the tests inject a port).
 autoInstallPeers: false
 # Install scripts that do not run: esbuild's binary check (its platform package ships the binary). An entry is never true.

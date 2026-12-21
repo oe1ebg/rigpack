@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The test runbook. Unit tier by default (what GitHub CI runs). --integration adds the integration tier, --coverage
 # adds coverage; the full tiers run locally and in factory runs (docs/DEVELOPMENT.md). --skip-text-checks skips the six
-# radio-neutral text checks (a CI job that repeats them elsewhere). The opening steps (the checks, then the pinned Rust
+# radio-neutral text checks (a CI job that repeats them elsewhere), and with them the validation of the requirements
+# (OpenSpec) inside the javascript step. The opening steps (the checks, then the pinned Rust
 # toolchain) run one after another, the later steps in parallel; every run ends with a timing summary.
 # Every step is skipped with a note while the component it tests does not exist yet (bootstrap phase).
 set -euo pipefail
@@ -375,6 +376,15 @@ else
   local n=${GIT_CONFIG_COUNT:-0}
   export "GIT_CONFIG_KEY_$n=maintenance.auto" "GIT_CONFIG_VALUE_$n=false" "GIT_CONFIG_COUNT=$((n + 1))"
   pnpm install --frozen-lockfile
+  # the requirements (OpenSpec, ADR 0051; `just reqs-validate` runs the same two commands). A text check that sits here, not in
+  # its own step, because only this step has node_modules. Skipped with the other text checks, and while no capability exists
+  if [ "$SKIP_TEXT" = 1 ]; then skip "requirements: --skip-text-checks"
+  elif ! ls openspec/specs/*/spec.md >/dev/null 2>&1; then skip "requirements: no capability in openspec/specs yet"
+  else
+    export OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1
+    pnpm --silent --filter rigpack-reqs run reqs validate --all --strict --no-interactive
+    pnpm --silent --filter rigpack-reqs run reqs validate --archived --no-interactive
+  fi
   # build first: the wasm module and the generated types that the lint, the type check and the tests use
   pnpm -r build
   # every workspace package with the scripts: rigpack-js, and rigpack-ui (eslint and svelte-check; its type check, unit tier
