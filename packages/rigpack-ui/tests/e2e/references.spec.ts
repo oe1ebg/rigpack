@@ -196,3 +196,25 @@ test('toypacket: every Tab stop of the editors shows the focus outline and no co
   for (const control of await members.locator('button, select, input').all()) await expect(control).toHaveAccessibleName(/members/);
   for (const control of await members.getByRole('listitem').getByRole('button').all()) await expect(control).toHaveAccessibleName(/Ma\d/);
 });
+
+test('toypacket: a channel with an empty name shows its marked substitute and its address in the picker, the grid cell and the member list', async ({ page }) => {
+  await open(page, 'toypacket', 'image_d_lists.tpimg');
+  // the first list by name names the channel at address 2 as its priority (stored 3) and as a member
+  await section(page, 'tp.channels').click();
+  await firstCell(page, 2).click();
+  const name = page.getByRole('complementary', { name: 'Inspector' }).getByLabel('name', { exact: true });
+  await name.fill('');
+  await name.press('Enter');
+
+  await section(page, 'tp.lists').click();
+  await firstCell(page, 0).click();
+  const substitute = '433.500 MHz (substitute)';
+  // the picker: the select shows the stored target with its address (2; the stored number 3 has the base 1), and the hint repeats it
+  const priority = page.getByRole('combobox', { name: 'priority', exact: true });
+  await expect(priority.locator('option:checked')).toContainText(`2: ${substitute}`);
+  await expect(page.getByText(`Current: 2: ${substitute}`)).toBeVisible();
+  // the member list, and the accessible name of its controls
+  await expect(page.getByRole('button', { name: `Remove 2: ${substitute}, place 2, from members` })).toBeVisible();
+  // the grid cell takes the stored number in place of the address
+  await expect(page.getByRole('gridcell', { name: new RegExp(`3: ${substitute.replace(/[().]/g, '\\$&')}`) }).first()).toBeVisible();
+});

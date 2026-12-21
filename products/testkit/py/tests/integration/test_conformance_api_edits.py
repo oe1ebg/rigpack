@@ -133,7 +133,14 @@ def test_the_columns_and_settings_that_name_entries_carry_their_references():
          "eligible": [condition("name", "Sp1")]},
     ]
     members = column("image_d_lists.tpimg", "tp.lists", "members")["references"]
-    assert members == [{"list": "tp.channels", "base": 1, "none": [0], "eligible": [condition("name", "Air")]}]
+    names = {"name_key": "name", "substitute_key": "freq_khz"}
+    assert members == [
+        {"list": "tp.channels", "base": 1, "none": [0], **names, "eligible": [condition("name", "Air")]}
+    ]
+    priority = column("image_d_lists.tpimg", "tp.lists", "priority")["references"]
+    assert priority == [
+        {"list": "tp.channels", "base": 1, "none": [0], **names, "eligible": [condition("mode", "AM")]}
+    ]
     assert "references" not in column("image_d_lists.tpimg", "tp.lists", "name")
     base, document = lossless("toyclone", "image_a_basic.tcimg")
     got = rk.settings_get(document, "scan_list", template=base)["settings"][0]

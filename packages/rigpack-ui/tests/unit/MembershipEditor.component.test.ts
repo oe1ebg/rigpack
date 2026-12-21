@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import MembershipEditor from '../../src/components/MembershipEditor.svelte';
 import { membersOf } from '../../src/logic/refs.js';
-import { ref, resolve } from './refs-support.js';
+import { ref, resolve, resolveSub } from './refs-support.js';
 
 afterEach(cleanup);
 
@@ -55,5 +55,19 @@ describe('MembershipEditor', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Remove 0: One/ })));
     await fireEvent.click(screen.getByRole('button', { name: /^Remove 0: One/ }));
     await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Add to Members' })));
+  });
+
+  it('shows the marked substitute of an empty name in the member, its controls and the choices', async () => {
+    const resolved = resolveSub(ref('ss', { name_key: 'name', substitute_key: 'freq' }));
+    const commit = vi.fn(() => null as string | null);
+    const value = [1];
+    render(MembershipEditor, { props: { field: { key: 'm', type: 'u8' }, resolved, value, members: membersOf(resolved, value), name: 'Members', id: 'i', editable: true, commit } });
+    expect(screen.getByText('1: 433.000 MHz (substitute)')).toBeTruthy();
+    // the mark is part of the accessible name of the member's control
+    expect(screen.getByRole('button', { name: 'Remove 1: 433.000 MHz (substitute), place 1, from Members' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: '1: 433.000 MHz (substitute) (already a member)' })).toBeTruthy();
+    await fireEvent.change(screen.getByRole('combobox', { name: 'Add to Members' }), { target: { value: '2' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add to Members' }));
+    expect(commit).toHaveBeenLastCalledWith([1, 2]);
   });
 });

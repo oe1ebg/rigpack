@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isEmptyName,
   isEligible,
+  namedCell,
   isMember,
   matches,
   choosable,
@@ -20,7 +22,7 @@ import {
   withoutMember,
   writtenValue,
 } from '../../src/logic/refs.js';
-import { DATA, LISTS, got, info, meta, ref, resolve } from './refs-support.js';
+import { DATA, LISTS, got, info, meta, ref, resolve, resolveSub } from './refs-support.js';
 
 const first = <T>(a: readonly T[]): T => a[0] as T;
 
@@ -101,12 +103,23 @@ describe('targets and names', () => {
     expect(writtenValue(r, null)).toBe(255);
   });
 
-  it('reads and writes the {index, name} form of a reference with a name key', () => {
+  it('reads the {index, name} form and writes the form that the document stores', () => {
     const r = first(resolve(ref('aa', { name_key: 'name', none: [255] })));
     expect(storedOf({ index: 1, name: 'Two' })).toBe(1);
     expect(storedOf('a')).toBeNull();
-    expect(writtenValue(r, r.targets[1]!)).toEqual({ index: 1, name: 'Two' });
-    expect(writtenValue(r, null)).toEqual({ index: 255, name: null });
+    // a stored {index, name} stays one; a bare number, an unknown or a differing value is written as a bare number
+    expect(writtenValue(r, r.targets[1]!, { index: 0, name: 'One' })).toEqual({ index: 1, name: 'Two' });
+    expect(writtenValue(r, null, { index: 0, name: 'One' })).toEqual({ index: 255, name: null });
+    for (const current of [2, undefined, null]) {
+      expect(writtenValue(r, r.targets[1]!, current)).toBe(1);
+      expect(writtenValue(r, null, current)).toBe(255);
+    }
+  });
+
+  it('does not let name_key alone choose the written form, also when a member is added', () => {
+    const r = first(resolve(ref('aa', { name_key: 'name', substitute_key: 'name' })));
+    expect(withMember({ key: 'm', type: 'u8' }, [3], r, r.targets[0]!)).toEqual([3, 0]);
+    expect(withMember({ key: 'm', type: 'record' }, [], { ...r, ref: { ...r.ref, target_key: 'target' } }, r.targets[1]!)).toEqual([{ target: 1 }]);
   });
 
   it('follows the four eligibility operators', () => {
@@ -187,5 +200,78 @@ describe('the effect of a delete', () => {
   it('counts a plain renumbering and leaves other differences to the plain list', () => {
     expect(effect(3, 2)).toEqual({ lines: [], renumbered: 1, explained: true });
     expect(effect(3, 0).explained).toBe(false);
+  });
+});
+
+describe('the substitute of an empty name', () => {
+  const named = { name_key: 'name', substitute_key: 'freq' };
+  const texts = (r: ReturnType<typeof resolveSub>[number]) => r.targets.map((t) => targetText(r, t));
+
+  it('judges an empty name in one place: missing, empty or only whitespace', () => {
+    expect([undefined, null, '', '  ', '\t\n', 3].map(isEmptyName)).toEqual([true, true, true, true, true, true]);
+    expect(['a', ' a '].map(isEmptyName)).toEqual([false, false]);
+  });
+
+  it('shows a marked substitute for every kind of empty name, in the display format with the unit, and 0 as a value', () => {
+    const r = first(resolveSub(ref('ss', named)));
+    expect(texts(r)).toEqual([
+      '0: Alpha',
+      '1: 433.000 MHz (substitute)',
+      '2: 0.000 MHz (substitute)',
+      '3: 1.000 MHz (substitute)',
+      '4: 0.007 MHz (substitute)',
+    ]);
+    expect(r.targets[1]!.name).toBeNull();
+    expect(nameNotes([r])).toEqual(['Names come from the column name of ss. An empty name shows the column freq, marked as a substitute.']);
+  });
+
+  it('shows the document unit only for a number without a display format', () => {
+    const shown = (over: Parameters<typeof info>[2]) => {
+      const data = got('cc', [{ name: '', freq: 433500 }], [info('name', 'ascii'), info('freq', 'u32', { unit: 'kHz', ...over })]);
+      const r = first(resolveRefs([ref('cc', named)], [meta('cc')], () => data));
+      return targetText(r, r.targets[0]!);
+    };
+    const display_format = { divisor: 1000, decimals: 3 };
+    expect(shown({ display_format })).toBe('0: 433.500 (substitute)');
+    expect(shown({ display_format, display_unit: 'MHz' })).toBe('0: 433.500 MHz (substitute)');
+    expect(shown({})).toBe('0: 433500 kHz (substitute)');
+  });
+
+  it('shows text as a substitute, and looks as today when the substitute is empty, missing or not declared', () => {
+    const text = first(resolveSub(ref('ss', { name_key: 'name', substitute_key: 'code' })));
+    expect(texts(text)).toEqual(['0: Alpha', '1: b2 (substitute)', 'ss position 2', 'ss position 3', '4: c3 (substitute)']);
+    const none = first(resolveSub(ref('ss', { name_key: 'name' })));
+    expect(texts(none)).toEqual(['0: Alpha', 'ss position 1', 'ss position 2', 'ss position 3', 'ss position 4']);
+    expect(nameNotes([none])).toEqual(['Names come from the column name of ss.']);
+    const absent = first(resolveSub(ref('ss', { name_key: 'name', substitute_key: 'nope' })));
+    expect(texts(absent)).toEqual(texts(none));
+  });
+
+  it('searches the substitute text and the address, and never shows a substitute without a name_key', () => {
+    const r = first(resolveSub(ref('ss', named)));
+    expect(matches(r, r.targets[1]!, '433')).toBe(true);
+    expect(matches(r, r.targets[1]!, 'SUBSTITUTE')).toBe(true);
+    expect(matches(r, r.targets[1]!, '1:')).toBe(true);
+    expect(matches(r, r.targets[1]!, 'alpha')).toBe(false);
+    const plain = first(resolveSub(ref('ss', { substitute_key: 'freq' })));
+    expect(plain.targets.every((t) => t.substitute === null)).toBe(true);
+    expect(plain.substituteLabel).toBeNull();
+  });
+
+  it('never takes a redacted column as a substitute', () => {
+    const data = got('cc', [{ name: '', secret: { redacted: true } }], [info('name', 'ascii'), info('secret', 'ascii')]);
+    const r = first(resolveRefs([ref('cc', { name_key: 'name', substitute_key: 'secret' })], [meta('cc')], () => data));
+    expect(r.targets[0]!.substitute).toBeNull();
+    expect(targetText(r, r.targets[0]!)).toBe('cc position 0');
+  });
+
+  it('puts the marked substitute into the cell, with the stored number in place of the address', () => {
+    const r = resolveSub(ref('ss', { ...named, base: 1 }));
+    const field = { key: 'link', type: 'u8', references: [r[0]!.ref] };
+    expect(namedCell(field, r, { link: 2 })).toBe('2: 433.000 MHz (substitute)');
+    expect(namedCell(field, r, { link: 1 })).toBe('1: Alpha');
+    expect(namedCell(field, r, { link: 6 })).toBeNull();
+    const collection = { ...field, limits: { capacity: 4 } };
+    expect(namedCell(collection, r, { link: [1, 2, 9] })).toBe('1: Alpha, 2: 433.000 MHz (substitute), 9');
   });
 });

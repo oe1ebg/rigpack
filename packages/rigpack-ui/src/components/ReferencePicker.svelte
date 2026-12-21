@@ -57,7 +57,7 @@
     const target = choice === 'none' ? null : (r.targets.find((t) => String(t.address) === choice) ?? null);
     if (choice !== 'none' && !target) return;
     const tag = r.ref.tag ? { [r.ref.tag.key]: r.ref.tag.value } : {};
-    refusal = commit(writtenValue(r, target), tag) ?? '';
+    refusal = commit(writtenValue(r, target, value), tag) ?? '';
     if (refusal === '') chosen = null;
     await tick();
     // the select shows what the document holds, also after a refusal

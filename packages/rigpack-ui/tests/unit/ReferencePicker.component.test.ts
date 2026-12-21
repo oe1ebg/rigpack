@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ReferencePicker from '../../src/components/ReferencePicker.svelte';
-import { ref, resolve } from './refs-support.js';
+import { ref, resolve, resolveSub } from './refs-support.js';
 
 afterEach(cleanup);
 
@@ -45,11 +45,39 @@ describe('ReferencePicker', () => {
     expect(commit).toHaveBeenCalledWith(7, { kind: 1 });
   });
 
-  it('writes {index, name} for a reference with a name key', async () => {
+  it('writes {index, name} where the document stores that form', async () => {
     const commit = vi.fn(() => null);
     render(ReferencePicker, { props: { resolved: resolve(ref('aa', { name_key: 'name', none: [255] })), name: 'Lead', id: 'i', value: { index: 0, name: 'One' }, commit } });
     expect(select().value).toBe('0');
     await fireEvent.change(select(), { target: { value: '1' } });
     expect(commit).toHaveBeenCalledWith({ index: 1, name: 'Two' }, {});
+  });
+
+  it('writes a bare number for a stored number, for no value and for values that differ, whatever name_key says', async () => {
+    for (const value of [0, undefined]) {
+      const commit = vi.fn(() => null);
+      const resolved = resolve(ref('aa', { name_key: 'name', none: [255] }));
+      render(ReferencePicker, { props: { resolved, name: 'Lead', id: 'i', value, commit } });
+      await fireEvent.change(select(), { target: { value: '1' } });
+      await fireEvent.change(select(), { target: { value: 'none' } });
+      expect(commit.mock.calls).toEqual([
+        [1, {}],
+        [255, {}],
+      ]);
+      cleanup();
+    }
+  });
+
+  it('shows the marked substitute of an empty name with the address, searches it and tells where it comes from', async () => {
+    render(ReferencePicker, { props: { resolved: resolveSub(ref('ss', { name_key: 'name', substitute_key: 'freq' })), name: 'Lead', id: 'i', value: 1, commit: vi.fn(() => null) } });
+    expect(select().value).toBe('1');
+    const options = Array.from(select().options).map((o) => o.textContent);
+    expect(options).toContain('0: Alpha');
+    expect(options).toContain('1: 433.000 MHz (substitute)');
+    expect(screen.getByRole('option', { name: '2: 0.000 MHz (substitute)' })).toBeTruthy();
+    expect(screen.getByText('Current: 1: 433.000 MHz (substitute)')).toBeTruthy();
+    expect(screen.getByText(/An empty name shows the column freq, marked as a substitute/)).toBeTruthy();
+    await fireEvent.input(screen.getByRole('searchbox', { name: 'Search targets of Lead' }), { target: { value: '0.007' } });
+    expect(Array.from(select().options).map((o) => o.textContent)).toEqual(['1: 433.000 MHz (substitute)', '4: 0.007 MHz (substitute)']);
   });
 });

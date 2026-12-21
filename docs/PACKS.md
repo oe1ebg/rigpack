@@ -1466,7 +1466,7 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
     fallback member of `min_members` is never set when it is not eligible: the edit is refused with `min-members`.
   - **`references` in the results.** `channels_get` gives each column, and `settings_get` each setting, one entry per
     reference of the field in dictionary order (`column_reference` of the results schema): `list`, `base`, `none`,
-    and, when they apply, `keep`, `target_key`, `tag`, `name_key` and `eligible`. A field without a reference and a
+    and, when they apply, `keep`, `target_key`, `tag`, `name_key`, `substitute_key` and `eligible`. A field without a reference and a
     file-only column have no `references` key.
   - **Example:** toypacket's `tp.list_members`, `tp.list_priority`, `tp.index_home` and `tp.r_crew_spot`
     (`conformance/toypacket/edits/eligible_*.json`, `api_edits/eligible_*.json`).
@@ -1699,6 +1699,19 @@ applies them (`rigpack_codec::attributes`, `rigpack_codec::names`), so a pack ho
   The edit API shows `column` as an extra string column of the table's entries (`channels_get`), accepts it in
   `channels_set` (an empty string or null removes the entry), carries it into a created entry and drops it on
   `channels_delete`. No function is added. A file-only marker in the column data may follow.
+- **`name`** (on a `table`; schema 1.3.0, ADR 0048). How a person names an entry of the table, beside the `name_field` of a
+  reference. `field` is the key of a text field of the table's record; `substitute` (optional) is the key of a text or
+  number field of the same record that a shell shows, marked as a substitute, when the name is empty. The name is
+  empty when its value is missing, or when its decoded text is empty or only whitespace. The loader refuses a `field` or
+  `substitute` that (1) is unknown, belongs to another record or has no `doc_key`, (2) has the wrong type (`field` must be
+  `ascii`, `utf8`, `utf16le` or `utf16be`; `substitute` may also be an integer, `bits` or BCD field), (3) is secret,
+  (4) has a `count`, or (5) when both keys are the same. Each error names the table and the key, never a value. A
+  reference whose `name_field` differs from the `name.field` of its target table is refused; an equal one is allowed. A
+  dictionary that declares `name` needs `schema_version` 1.3.0 or later. The results of `channels_get` and
+  `settings_get` then give `name_key` (the key of `field`, also for a member list of plain values) and
+  `substitute_key` in each `references` entry. No export, import or build byte changes: `name` only describes how to show an
+  entry, and a reference still exports as a bare integer unless it has a `name_field`. Example: toypacket's `tp.channels`
+  (`name` with the frequency as substitute) and `tp.groups`.
 - **`name_field`** (on a `reference`). The key of a text field of the target table's record that names an entry. Only a
   reference that holds one value may have it. An export writes the reference as `{index, name}`: `index` is the stored
   value, `name` the decoded text of the target (`null` for a `none` or `keep` value). An import accepts a bare integer,

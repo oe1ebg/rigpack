@@ -783,7 +783,7 @@ def test_the_attribute_and_name_field_declarations_follow_the_fields_schema(tmp_
     assert problems_of(tree) == []
     clone = load(tree / 'packs' / 'toyclone' / 'spec' / 'fields.json')
     packet = load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')
-    assert clone['schema_version'] == '1.1.0' and packet['schema_version'] == '1.2.0'
+    assert clone['schema_version'] == '1.1.0' and packet['schema_version'] == '1.3.0'
     assert clone['attributes'][0]['encoding'] == 'utf8'
     assert any('name_field' in r for r in packet['references'])
     schema = load(tree / 'spec' / 'schema' / 'fields.schema.json')
@@ -929,7 +929,7 @@ def test_the_mask_declarations_follow_the_fields_schema(tmp_path):
     tree = make_tree(tmp_path / 'ok')
     assert problems_of(tree) == []
     packet = load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')
-    assert packet['schema_version'] == '1.2.0'
+    assert packet['schema_version'] == '1.3.0'
     assert {m['function'] for m in packet['masks']} == {'xor_repeat', 'xor_lcg32'}
     assert 'masks' not in load(tree / 'packs' / 'toyclone' / 'spec' / 'fields.json')
 
@@ -1077,7 +1077,7 @@ def test_the_value_select_declaration_follows_the_fields_schema(tmp_path):
     cases = selected[0]['value_select']['cases']
     assert [('enum' in c, 'offset' in c) for c in cases] == [(True, False), (False, True), (True, True)]
     assert 'value_select' not in json.dumps(load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json'))
-    assert load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')['schema_version'] == '1.2.0'
+    assert load(tree / 'packs' / 'toypacket' / 'spec' / 'fields.json')['schema_version'] == '1.3.0'
 
     def select(change):
         def edit(doc):

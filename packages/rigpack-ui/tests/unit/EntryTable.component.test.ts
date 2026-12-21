@@ -331,7 +331,7 @@ describe('the grid shows the names of the targets of a reference', () => {
     { list: 'made_targets', path: 'b', address: 'position', fixed_size: null, create: true, delete: true },
   ];
 
-  async function grid(extra: { reference: Record<string, unknown>; value: unknown; type?: string; targetColumns?: unknown[]; secret?: boolean }) {
+  async function grid(extra: { reference: Record<string, unknown>; value: unknown; type?: string; targetColumns?: unknown[]; secret?: boolean; entries?: Record<string, unknown>[] }) {
     const made_secret = extra.secret ? { redacted: true } : undefined;
     const targets = [
       { note: 'first note', title: 'Alpha', made_secret },
@@ -343,7 +343,7 @@ describe('the grid shows the names of the targets of a reference', () => {
       channelsGet: (doc, list) =>
         (list === LIST
           ? { pack: 'madeup', list, count: 1, columns: [column('label', 'text'), column('made_link', extra.type ?? 'u8', extra.reference)], entries: [{ slot: 0, label: 'One', made_link: extra.value }] }
-          : { pack: 'madeup', list, count: 2, columns: extra.targetColumns ?? [column('note', 'text'), column('title', 'text')], entries: (doc as unknown) === DOC ? targets : targets.map((t, i) => (i === 1 ? { ...t, title: 'Gamma', note: 'third note' } : t)) }) as never,
+          : { pack: 'madeup', list, count: 2, columns: extra.targetColumns ?? [column('note', 'text'), column('title', 'text')], entries: extra.entries ?? ((doc as unknown) === DOC ? targets : targets.map((t, i) => (i === 1 ? { ...t, title: 'Gamma', note: 'third note' } : t))) }) as never,
       channelsSet: (_doc, list, slot) => ({ document: rename, list, slot, created: false, changed: ['title'], applied: true, findings: [], data: new Uint8Array(18) }) as never,
     });
     const cellOf = () => within(screen.getByRole('grid')).getAllByRole('gridcell')[1]!.textContent?.trim();
@@ -354,6 +354,37 @@ describe('the grid shows the names of the targets of a reference', () => {
   it('takes the column that name_key names', async () => {
     const { cellOf } = await grid({ reference: ref({ name_key: 'title' }), value: { index: 2, name: 'old' } });
     expect(cellOf()).toBe('2: Beta');
+  });
+
+  describe('and the marked substitute of an empty name', () => {
+    const targetColumns = [column('title', 'text'), column('freq', 'u32', { display_unit: 'MHz', display_format: { divisor: 1000, decimals: 3 } }), column('code', 'text')];
+    // `grid` has two targets, Alpha and Beta: the rename helper sets the title of the second; the empty names come from the data
+    const cells = (substitute: string, value: unknown) => grid({ reference: ref({ name_key: 'title', substitute_key: substitute }), value, targetColumns });
+
+    it('shows a name without the mark', async () => {
+      const { cellOf } = await cells('freq', 2);
+      expect(cellOf()).toBe('2: Beta');
+    });
+
+    it.each([
+      ['missing name', { code: 'c1' }, 'code', '2: c1 (substitute)'],
+      ['empty name', { title: '', freq: 433000 }, 'freq', '2: 433.000 MHz (substitute)'],
+      ['whitespace-only name', { title: '  ', freq: 0 }, 'freq', '2: 0.000 MHz (substitute)'],
+      ['empty substitute', { title: '', code: '' }, 'code', '2'],
+    ])('%s', async (_name, second, substitute, want) => {
+      const { cellOf } = await grid({
+        reference: ref({ name_key: 'title', substitute_key: substitute }),
+        value: 2,
+        targetColumns,
+        entries: [{ title: 'Alpha' }, second],
+      });
+      expect(cellOf()).toBe(want);
+    });
+
+    it('shows no substitute without a declaration', async () => {
+      const { cellOf } = await grid({ reference: ref({ name_key: 'title' }), value: 2, targetColumns, entries: [{ title: 'Alpha' }, { title: '', freq: 1000 }] });
+      expect(cellOf()).toBe('2');
+    });
   });
 
   it('takes the first text column without a name_key', async () => {

@@ -110,6 +110,24 @@ describe('editors over the real core', () => {
     expect(entries(session, 'tp.lists')[at]!['priority']).toBe(0);
   });
 
+  it('writes the stored form for the references of a list to channels, which declare a name', async () => {
+    const { session } = open('toypacket', 'image_d_lists.tpimg');
+    shell(session);
+    await openList('tp.lists');
+    const at = entries(session, 'tp.lists').findIndex((e) => (e['members'] as number[]).length > 0);
+    await fireEvent.click(cell(at));
+    const list = () => entries(session, 'tp.lists')[at]!;
+    // a single reference and a member list of plain numbers: the table name gives the picker a name key, the stored form is a number
+    const eligible = Array.from(combo('priority').options).find((o) => !o.disabled && /^\d+$/.test(o.value))!;
+    await fireEvent.change(combo('priority'), { target: { value: eligible.value } });
+    expect(list()['priority']).toBe(Number(eligible.value) + 1);
+    const before = (list()['members'] as number[]).length;
+    const free = Array.from(combo('Add to members').options).find((o) => !o.disabled && /^\d+$/.test(o.value))!;
+    await add('members', free.value);
+    expect(list()['members']).toHaveLength(before + 1);
+    expect(list()['members']).toContain(Number(free.value) + 1);
+  });
+
   it('adds a mark and a spot to the crew with their tags, and offers no ineligible spot', async () => {
     const { session, bytes } = open('toypacket', 'image_d_tagged.tpimg');
     shell(session);

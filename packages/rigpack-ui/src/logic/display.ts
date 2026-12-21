@@ -71,10 +71,10 @@ export function fromDisplay(text: string, format: DisplayFormat | undefined, min
   return { ok: true, value: n };
 }
 
-/** The range hint of a field in its display unit: `1 to 10 MHz`. */
+/** The range hint of a field in its display unit: `1 to 10 MHz`. The document unit is only for a range without a display format. */
 export function displayRange(min: number | undefined, max: number | undefined, p: Presentation | undefined, unit?: string): string {
   const shown = (v: number): string => toDisplay(v, p?.display_format);
-  const u = p?.display_unit ?? unit;
+  const u = p?.display_unit ?? (p?.display_format ? undefined : unit);
   const parts: string[] = [];
   if (min !== undefined && max !== undefined) parts.push(`${shown(min)} to ${shown(max)}`);
   else if (min !== undefined) parts.push(`at least ${shown(min)}`);
