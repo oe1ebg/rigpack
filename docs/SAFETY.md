@@ -1,6 +1,6 @@
 # Safety invariants
 
-rigpack enforces these invariants for every product and every pack. They are hard rules. `AGENTS.md` repeats them for agents. Gate and write behaviour are specified in `SPEC.md` (R9, R10) and ADR 0012. The gate and the image write policy are in `rigpack-proto` (K2); the driver rules (3 to 7) are in the driver of `rigpack-io` (see [The driver](#the-driver)).
+rigpack enforces these invariants for every product and every pack. They are hard rules. `AGENTS.md` repeats them for agents. Gate and write behaviour are specified in the requirements `gate` (R9) and `transports-driver` (R10) in `openspec/specs/` and ADR 0012. The gate and the image write policy are in `rigpack-proto` (K2); the driver rules (3 to 7) are in the driver of `rigpack-io` (see [The driver](#the-driver)).
 
 ## What rigpack owns and what a pack owns
 

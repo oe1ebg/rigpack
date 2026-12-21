@@ -8,10 +8,12 @@ rigpack is a radio-neutral library and shell kit. Products (jayt for Yaesu, a la
 radios to it as compile-time **packs**. rigpack supplies the field codec, lossless documents, check framework,
 protocol machines, the safety gate mechanism, transports, bindings, a CLI, an MCP server and a UI.
 
-`SPEC.md` is the authority for scope, requirements (R1-R21), milestones and what the builder may decide alone.
-Read it before you start. `SPEC.notes.md` is the decision log: append to it, never rewrite history.
+`openspec/project.md` is the authority for scope, milestones and what the builder may decide alone. Read it before you
+start. The requirements (R1-R21) are the capabilities in `openspec/specs/`: each rule has an ID `R<n>.<m>`, scenarios
+and a `Tests:` line. `openspec/notes.md` is the decision log: append to it, never rewrite history. A citation such as
+"SPEC R9" names requirement R9 of the specification in `openspec/`.
 
-## Repository layout (see `docs/ARCHITECTURE.md`; project status is the verdict line of `SPEC.md`)
+## Repository layout (see `docs/ARCHITECTURE.md`; project status is the verdict line of `openspec/project.md`)
 
 ```
 spec/            schemas (spec/schema/) and docs generator
@@ -24,6 +26,7 @@ packs/           synthetic packs: toyclone, toypacket (with its Bluetooth-only v
 products/        testkit/py: the test product's Python wheel; testkit/wasm: its WebAssembly crate (never released);
                  testkit/cli: its CLI and MCP binary rigpack-testkit (never released); the npm tarball of the test product is `packages/rigpack-js` built from `products/testkit/wasm` (ADR 0029), there is no separate testkit npm package
 tools/           repo-internal scripts and their tests; tools/release/ holds the staged release workflow (ADR 0029)
+openspec/        the requirements: project.md (charter), specs/ (21 capabilities), changes/, notes.md (decision log)
 docs/            ARCHITECTURE, SAFETY, DEVELOPMENT, PACKS, adr/
 ```
 
@@ -50,11 +53,22 @@ one generic function in `rigpack-io` (`explain.rs`) that the radio entries store
 
 ### Spec first, code second
 
+- "Spec" in rigpack means the pack spec (`spec/`, `packs/*/spec`, `rigpack-spec`, `tools/spec_check.py`, `just spec`). OpenSpec is called "the requirements", and a folder in `openspec/specs/` is a capability.
 - Every schema, byte layout, enum, unit and protocol command is defined **once**. Code loads or embeds it. It never carries a second copy of a table.
 - Semantic checks of a pack's dictionaries (keys, references, tiling, field types, check rules, protocol and gate rules) live once, in the Rust loaders. `tools/spec_check.py` checks schema validity, `schema_version` compatibility and the schema versions.
 - A change that bumps a schema version also changes the files that pin the versions: `spec/schema/versions.json` (the pinned schema versions and their sha256s), the generated `conformance/*/lookup/spec_version.json` (regenerate them, never edit by hand), `crates/rigpack-spec/src/schema.rs` (definition counts and sample results) and `tools/tests/test_spec_check.py`. List them in the affected paths of such a change.
 - Evidence marks on every pack spec statement: **[C]** confirmed, **[E]** empirical, **[?]** guess. Promote only with evidence.
 - Lossless: `parse -> build` and `export(lossless) -> import -> build` are byte-identical for every fixture.
+
+### Requirements (OpenSpec)
+
+- The requirements live in `openspec/specs/<capability>/spec.md`. Read the capability before you change its behaviour: `just reqs list --specs`, `just reqs show <capability>`.
+- A change to behaviour that a requirement states starts with a change folder `openspec/changes/<issue>-<slug>/`. It holds a proposal, delta specs (`## ADDED|MODIFIED|REMOVED|RENAMED Requirements`), tasks, and a design that links an ADR when the change makes a decision. A MODIFIED requirement repeats the whole requirement with all its scenarios.
+- Implement the change, add the tests that the scenarios need and tick the tasks. Then run `just reqs-validate` and `just reqs archive <name> --yes` in the same pull request, so main never holds an active change.
+- A refactor, a tooling change, a CI change or a docs change needs no change folder.
+- A requirement has an ID `R<n>.<m>` that is never renumbered, a sentence with SHALL, at least one scenario with WHEN and THEN, and one `Tests:` line.
+- A change to R9 or R10 (gate, transports, driver) needs the owner.
+- When the code and a requirement disagree, stop and say so. Do not pick one silently.
 
 ### rigpack holds no radio facts
 
@@ -76,7 +90,7 @@ one generic function in `rigpack-io` (`explain.rs`) that the radio entries store
 ### Data policy and oracles
 
 - Never commit real codeplugs, radio images, vendor material, captures, or anything derived from them. `conformance/` holds only synthetic data from `tools/make_fixtures.py`. `.gitignore` and `tools/check_no_radio_data.py` enforce this.
-- rigpack's design is guided by the owner's private reference material for both radio families: the **oracles** (ADR 0009, ADR 0042). They are consulted, never referenced: no tracked file names an oracle, its paths, its file or tool names, its document titles or its session or capture identifiers, and no tracked file quotes it. They are consulted through the factory flows: the oracle desk of a delivery run, the factory oracle checks and analysis runs in the oracle repository. The coordinator may consult by hand only where no flow fits, under the same rules, and logs it in `SPEC.notes.md`. The row-to-oracle mapping and the private inventories live in the oracle repositories. `.local/` keeps only the oracle locations and the deny-list environment (and the extra data signatures).
+- rigpack's design is guided by the owner's private reference material for both radio families: the **oracles** (ADR 0009, ADR 0042). They are consulted, never referenced: no tracked file names an oracle, its paths, its file or tool names, its document titles or its session or capture identifiers, and no tracked file quotes it. They are consulted through the factory flows: the oracle desk of a delivery run, the factory oracle checks and analysis runs in the oracle repository. The coordinator may consult by hand only where no flow fits, under the same rules, and logs it in `openspec/notes.md`. The row-to-oracle mapping and the private inventories live in the oracle repositories. `.local/` keeps only the oracle locations and the deny-list environment (and the extra data signatures).
 - What both families need is written down in rigpack's own generic words, without radio names, in `docs/CAPABILITIES.md` (SPEC R19). rigpack builds no implementation for any one radio.
 - Oracle checks run as factory checks outside the rigpack tree. Never run uv, python, git or a build inside an oracle tree, in any rigpack run or session. An analysis run that belongs to an oracle repository works in its own worktree of that repository and writes nothing into rigpack. Record results as pass/fail counts without naming the source.
 - `RIGPACK_DENY_LIST` combines both oracles' deny lists. It is set from the `.local/` brief (`source .local/deny_env.sh`). The `deny-list` pre-commit hook and CI use it. A hit blocks the commit.

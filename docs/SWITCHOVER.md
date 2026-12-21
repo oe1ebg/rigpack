@@ -1,7 +1,7 @@
 # Switchover
 
 How jayt hands each layer over to rigpack (SPEC R18, [ADR 0004](adr/0004-seed-from-jayt-freeze-and-switchover.md),
-[ADR 0010](adr/0010-seed-and-freeze-per-layer.md)). See [SPEC](../SPEC.md) R18 for the requirement.
+[ADR 0010](adr/0010-seed-and-freeze-per-layer.md)). See the capability [`switchover`](../openspec/specs/switchover/spec.md) (R18) for the requirement.
 
 The kit is seeded from jayt one layer at a time. A layer is frozen in jayt when the kit has been seeded with it.
 Jayt keeps working on its own copy until the switchover, so a change to a frozen path must reach the kit, too.

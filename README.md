@@ -10,7 +10,7 @@ rigpack holds no facts about real radios.
 
 > Public repository (ADR 0034). No codeplug data, vendor software or vendor code is in it. Licence: MIT, see [LICENSE](LICENSE).
 
-- Scope, requirements and plan: [`SPEC.md`](SPEC.md). Decision log: [`SPEC.notes.md`](SPEC.notes.md).
+- Scope and plan: [`openspec/project.md`](openspec/project.md). Requirements: [`openspec/specs/`](openspec/specs/). Decision log: [`openspec/notes.md`](openspec/notes.md).
 - Working rules for agents and people: [`AGENTS.md`](AGENTS.md).
 - Architecture (planned layout): [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - Safety invariants for anything that talks to a radio: [`docs/SAFETY.md`](docs/SAFETY.md).

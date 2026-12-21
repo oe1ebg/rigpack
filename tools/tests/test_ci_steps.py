@@ -368,7 +368,7 @@ def test_the_guide_and_the_decision_log_describe_the_runbook():
     for word in (SWITCH, "`ran`", "`skipped`", "`failed`", "12.15.0", "0.15.0", "wasm32-unknown-unknown", "parallel",
                  *OPENING, *(name.split(" (")[0] for name in LATER)):
         assert word in section, word
-    notes = (ROOT / "SPEC.notes.md").read_text(encoding="utf-8").splitlines()
+    notes = (ROOT / "openspec" / "notes.md").read_text(encoding="utf-8").splitlines()
     assert sum(1 for line in notes if SWITCH in line and "#293" in line) == 1
 
 

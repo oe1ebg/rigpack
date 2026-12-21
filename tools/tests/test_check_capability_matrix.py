@@ -181,5 +181,5 @@ def test_development_guide_shows_the_placeholder_policy_entry():
 
 
 def test_spec_notes_record_the_decision():
-    lines = (ROOT / 'SPEC.notes.md').read_text(encoding='utf-8').splitlines()
+    lines = (ROOT / 'openspec' / 'notes.md').read_text(encoding='utf-8').splitlines()
     assert any(line.startswith('2026-12-07') and 'capability-matrix check' in line for line in lines)
