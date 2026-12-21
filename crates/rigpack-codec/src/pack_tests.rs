@@ -839,7 +839,9 @@ mod import_notes {
     use crate::notes::{code, Note};
     use crate::testkit::mini;
 
-    static PROBE: AtomicBool = AtomicBool::new(false);
+    // one probe per test: the tests run in parallel, and a shared probe is a race
+    static PROBE_NOTE: AtomicBool = AtomicBool::new(false);
+    static PROBE_SEEDS: AtomicBool = AtomicBool::new(false);
     static SEEDS: crate::DeterministicSeeds = crate::DeterministicSeeds::new(3);
 
     fn note() -> Note {
@@ -867,7 +869,7 @@ mod import_notes {
             "mini",
             mini::files(),
             note(),
-            &PROBE,
+            &PROBE_NOTE,
         )]);
         let d = doc();
         let o = ImportOptions::default();
@@ -894,13 +896,13 @@ mod import_notes {
             "mini",
             mini::files(),
             note(),
-            &PROBE,
+            &PROBE_SEEDS,
         )])
         .with_seed_source(&SEEDS);
-        PROBE.store(false, Ordering::SeqCst);
+        PROBE_SEEDS.store(false, Ordering::SeqCst);
         seeded
             .import_with_notes(&doc(), &ImportOptions::default())
             .unwrap();
-        assert!(PROBE.load(Ordering::SeqCst));
+        assert!(PROBE_SEEDS.load(Ordering::SeqCst));
     }
 }
