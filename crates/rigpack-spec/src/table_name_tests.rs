@@ -153,6 +153,24 @@ fn a_wrong_type_is_refused() {
 }
 
 #[test]
+fn a_pack_registered_type_with_an_integer_like_name_is_no_number() {
+    for (ty, size) in [("u12le", 2), ("s7", 1)] {
+        let e = err(build(named("1.3.0", |f| {
+            f["tables"][1]["name"] =
+                json!({"field": "demo.named.name", "substitute": "demo.named.odd"});
+            f["fields"].as_array_mut().unwrap().push(marks(json!({
+                "key": "demo.named.odd", "record": "demo.named", "offset": 32, "size": size, "type": ty,
+                "kind": "decoded", "doc_key": "odd"
+            })));
+        })));
+        assert!(
+            e.contains("substitute demo.named.odd") && e.contains("neither text nor a number"),
+            "{ty}: {e}"
+        );
+    }
+}
+
+#[test]
 fn a_secret_field_is_refused_for_both_keys_without_a_value() {
     refused(
         json!({"field": "demo.named.pass"}),

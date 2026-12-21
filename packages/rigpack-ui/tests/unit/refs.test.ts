@@ -225,6 +225,18 @@ describe('the substitute of an empty name', () => {
     expect(nameNotes([r])).toEqual(['Names come from the column name of ss. An empty name shows the column freq, marked as a substitute.']);
   });
 
+  it('shows the document unit only for a number without a display format', () => {
+    const shown = (over: Parameters<typeof info>[2]) => {
+      const data = got('cc', [{ name: '', freq: 433500 }], [info('name', 'ascii'), info('freq', 'u32', { unit: 'kHz', ...over })]);
+      const r = first(resolveRefs([ref('cc', named)], [meta('cc')], () => data));
+      return targetText(r, r.targets[0]!);
+    };
+    const display_format = { divisor: 1000, decimals: 3 };
+    expect(shown({ display_format })).toBe('0: 433.500 (substitute)');
+    expect(shown({ display_format, display_unit: 'MHz' })).toBe('0: 433.500 MHz (substitute)');
+    expect(shown({})).toBe('0: 433500 kHz (substitute)');
+  });
+
   it('shows text as a substitute, and looks as today when the substitute is empty, missing or not declared', () => {
     const text = first(resolveSub(ref('ss', { name_key: 'name', substitute_key: 'code' })));
     expect(texts(text)).toEqual(['0: Alpha', '1: b2 (substitute)', 'ss position 2', 'ss position 3', '4: c3 (substitute)']);

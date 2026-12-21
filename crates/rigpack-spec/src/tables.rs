@@ -329,16 +329,7 @@ fn is_text_type(ty: &str) -> bool {
 
 /// Is `ty` a number type: an integer, bits or packed BCD?
 fn is_number_type(ty: &str) -> bool {
-    if matches!(ty, "bits" | "bcd_le" | "bcd_be") {
-        return true;
-    }
-    let t = ty
-        .strip_suffix("le")
-        .or_else(|| ty.strip_suffix("be"))
-        .unwrap_or(ty);
-    (t.starts_with('u') || t.starts_with('s'))
-        && t.len() > 1
-        && t[1..].chars().all(|c| c.is_ascii_digit())
+    matches!(ty, "bits" | "bcd_le" | "bcd_be") || crate::container::int_type_width(ty).is_some()
 }
 
 /// Is `ty` an integer type that a reference can be stored in?

@@ -112,11 +112,14 @@ export function resolveRefs(references: readonly ColumnReference[], lists: reado
   });
 }
 
-/** The text of a substitute value: text that is not empty, or a number in its display format with its display unit. */
+/**
+ * The text of a substitute value: text that is not empty, or a number in its display format with its display unit. The
+ * document unit is only for a number without a display format: a format scales the number.
+ */
 function substituteText(value: unknown, column: Presentation & { unit?: string }): string | null {
   if (typeof value === 'string') return isEmptyName(value) ? null : value;
   if (typeof value !== 'number') return null;
-  const unit = column.display_unit ?? column.unit;
+  const unit = column.display_unit ?? (column.display_format ? undefined : column.unit);
   return `${toDisplay(value, column.display_format)}${unit ? ` ${unit}` : ''}`;
 }
 
@@ -225,9 +228,10 @@ export function pointedText(p: Pointed): string {
 }
 
 /**
- * The text of a cell of a reference field: each stored number with the name of its target (`2: Beta`), the members of a
- * collection in their stored order. A value without a target or without a name stays the stored value. `null` when no value of
- * the cell points at a named target: the cell then shows what it shows for any field.
+ * The text of a cell of a reference field: each stored number with the name of its target (`2: Beta`), or with the marked
+ * substitute of an empty name, the members of a collection in their stored order. A value without a target, or whose target has
+ * neither a name nor a substitute, stays the stored value. `null` when no value of the cell points at a target with a name or a
+ * substitute: the cell then shows what it shows for any field.
  */
 export function namedCell(field: RefField, resolved: readonly Resolved[], entry: Rec): string | null {
   const value = entry[field.key];
