@@ -2791,6 +2791,11 @@ def build_fixtures():
     mutant('linked_stale_links', '.tcl', 'tc_linked', 'linked_g', edit(lk, 58, b'\x55'),
            'the previous link of the third slot is changed',
            [lk_finding('tc_links', 58, 'tc_linked.slots', 'differs from the regenerated value')])
+    # the note text of a linked file may end in zero bytes instead of spaces: a build writes spaces, and the check
+    # reports the canonical form as a note of its report, not as a finding (ADR 0050)
+    mutant('linked_note_padding_zero', '.tcl', 'tc_linked', 'linked_g', edit(lk, 34, b'\x00\x00'),
+           'the two padding bytes of the note text are zero bytes instead of spaces',
+           [])
     mutant('unknown_firmware', '.tcimg', 'tc_image', 'image_a_basic', edit(a, 8, ascii_field('9.99', 8, 0x20)),
            'the firmware string is 9.99',
            [finding('unknown-version', 'known_version', 8, 'tc_image.header', 'firmware 9.99 not known')])

@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use serde_json::{Map, Value};
 
-use rigpack_codec::check::{codes, CheckRule, Ctx, Finding, Severity};
+use rigpack_codec::check::{codes, CanonicalRange, CheckRule, Ctx, Finding, Severity};
 use rigpack_codec::doc_schema::SchemaCtx;
 use rigpack_codec::dump::View;
 use rigpack_codec::format::container::{apply_container_fields, verify_checksums};
@@ -14,7 +14,10 @@ use rigpack_codec::format::copies::{
 };
 use rigpack_codec::format::walker::{At, Codec, EncodeOptions};
 use rigpack_codec::format::{apply_copies, decoded_parse, Format};
-use rigpack_codec::{Detected, Document, ExportOptions, ImportOptions, PackOptions, Parsed};
+use rigpack_codec::notes::{code, Note};
+use rigpack_codec::{
+    Detected, Document, ExportOptions, ImportOptions, PackOptions, Parsed, SeedSource,
+};
 use rigpack_spec::{Error, Layout, Result, Spec};
 
 use crate::image::{decode_part, encode_part, encode_unknown, Part};
@@ -282,6 +285,36 @@ impl Format for TcContainer {
         Self::encode(doc)
     }
 
+    /// The import, and a `rewritten` note when the load length of the document is not the one the build writes (the
+    /// size of the embedded image, ADR 0050).
+    fn import_with_notes(
+        &self,
+        doc: &Document,
+        options: &ImportOptions,
+        _seeds: Option<&dyn SeedSource>,
+    ) -> Result<(Vec<u8>, Vec<Note>)> {
+        let bytes = self.import(doc, options)?;
+        let mut notes = Vec::new();
+        let stored = doc.pointer("/container/load_len").filter(|v| v.is_number());
+        if let (Some(stored), Some(d)) = (stored, self.detect(&bytes)) {
+            let built = self.parse(d, &bytes)?.export(ExportOptions::default())?;
+            if let Some(written) = built.pointer("/container/load_len") {
+                if written != stored {
+                    notes.push(Note::new(
+                        code::REWRITTEN,
+                        "container.load_len",
+                        stored.clone(),
+                        written.clone(),
+                        format!(
+                            "container.load_len: the document holds {stored}, the build writes {written}"
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok((bytes, notes))
+    }
+
     /// The container itself, and the image it embeds (regions of `tc_image`, offsets inside the image).
     fn views<'a>(&self, parsed: &'a Parsed) -> Result<Vec<View<'a>>> {
         let d = parsed.detected();
@@ -527,6 +560,20 @@ fn model_of(doc: &Value) -> Result<&str> {
         .ok_or_else(|| Error::Document("the document has no header.model".into()))
 }
 
+/// The padding of the note of a linked file (the text after the first four bytes of the block, which the block head
+/// stores again): the run of spaces and zero bytes at the end of the block, as the byte range `start..end`. `None`
+/// when the block has no such run. The text may end in spaces or in zero bytes; a build writes spaces (ADR 0050).
+fn note_padding(codec: &Codec, bytes: &[u8]) -> Option<(usize, usize)> {
+    let r = codec.spec.region("tc_linked.block")?;
+    let (from, to) = (r.offset + 4, r.offset + r.size);
+    let tail = bytes.get(from..to)?;
+    let text = tail
+        .iter()
+        .rposition(|&c| c != 0 && c != b' ')
+        .map_or(0, |p| p + 1);
+    (text < tail.len()).then_some((from + text, to))
+}
+
 impl TcLinked {
     fn encode(doc: &Value) -> Result<Vec<u8>> {
         let codec = toyclone_codec();
@@ -562,9 +609,14 @@ impl Format for TcLinked {
     fn parse(&self, d: Detected, bytes: &[u8]) -> Result<Parsed> {
         let codec = toyclone_codec();
         let model = d.model.clone().unwrap_or_default();
+        // the padding of the note may be zero bytes: both spellings parse as the same text
+        let mut spaced = bytes.to_vec();
+        if let Some((a, b)) = note_padding(&codec, bytes) {
+            spaced[a..b].fill(b' ');
+        }
         let mut part = Part::default();
-        decode_part(&codec, LINKED, &d.layout, &model, bytes, 0, &mut part)?;
-        let kept = kept_values(&codec, LINKED, &d.layout, &model, bytes, 0)?;
+        decode_part(&codec, LINKED, &d.layout, &model, &spaced, 0, &mut part)?;
+        let kept = kept_values(&codec, LINKED, &d.layout, &model, &spaced, 0)?;
         if !kept.is_empty() {
             part.extra
                 .push(("stored_derived".into(), kept_to_value(&kept)));
@@ -574,6 +626,19 @@ impl Format for TcLinked {
 
     fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
         Self::encode(doc)
+    }
+
+    fn canonical_ranges(&self, parsed: &Parsed) -> Vec<CanonicalRange> {
+        note_padding(&toyclone_codec(), parsed.bytes())
+            .map(|(a, b)| {
+                CanonicalRange::new(
+                    a,
+                    b,
+                    "tc_linked.block: the padding of the note is written as spaces",
+                )
+            })
+            .into_iter()
+            .collect()
     }
 }
 

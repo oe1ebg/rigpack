@@ -57,7 +57,7 @@ mod mask_tests;
 #[cfg(test)]
 pub mod testkit;
 
-pub use check::{CheckInput, CheckRule, Ctx, Finding, Report, Severity};
+pub use check::{CanonicalRange, CheckInput, CheckRule, Ctx, Finding, Report, Severity};
 pub use convert::ConvertBase;
 pub use detect::Detected;
 pub use document::{Decoded, Document, ExportMode, ExportOptions, ImportOptions, Parsed};

@@ -633,6 +633,7 @@ pub fn error_finding(rule: &str, offset: usize) -> Finding {
 pub mod mini {
     use super::*;
     use crate::format::walker::{apply_unknown_hex, unknown_entry};
+    use crate::notes::Note;
     use crate::secrets::Secrets;
     use rigpack_spec::Spec;
 
@@ -736,6 +737,9 @@ pub mod mini {
         pack: &'static str,
         /// How the rows are encoded.
         rows: EncodeOptions,
+        /// A note that every import of the format returns, and the flag that records whether the import got a seed
+        /// source (a test format of ADR 0050).
+        notes: Option<(Note, &'static std::sync::atomic::AtomicBool)>,
     }
 
     impl MiniFormat {
@@ -807,6 +811,22 @@ pub mod mini {
             ))
         }
 
+        fn import_with_notes(
+            &self,
+            doc: &Document,
+            options: &ImportOptions,
+            seeds: Option<&dyn crate::mask::SeedSource>,
+        ) -> Result<(Vec<u8>, Vec<Note>)> {
+            let bytes = self.import_with_seeds(doc, options, seeds)?;
+            match &self.notes {
+                Some((note, probe)) => {
+                    probe.store(seeds.is_some(), std::sync::atomic::Ordering::SeqCst);
+                    Ok((bytes, vec![note.clone()]))
+                }
+                None => Ok((bytes, Vec::new())),
+            }
+        }
+
         fn import(&self, doc: &Document, _options: &ImportOptions) -> Result<Vec<u8>> {
             let c = self.codec();
             let mut buf = vec![0u8; 30];
@@ -868,10 +888,31 @@ pub mod mini {
         rows: EncodeOptions,
     ) -> &'static MiniPack {
         let spec = spec(files).expect("the mini spec is valid");
+        pack_built(id, spec, rows, None)
+    }
+
+    /// [`pack`] whose format returns `note` with every import and records in `probe` whether it got a seed source.
+    pub fn pack_with_note(
+        id: &'static str,
+        files: Vec<(&'static str, Value)>,
+        note: Note,
+        probe: &'static std::sync::atomic::AtomicBool,
+    ) -> &'static MiniPack {
+        let spec = spec(files).expect("the mini spec is valid");
+        pack_built(id, spec, EncodeOptions::STRICT, Some((note, probe)))
+    }
+
+    fn pack_built(
+        id: &'static str,
+        spec: &'static Spec,
+        rows: EncodeOptions,
+        notes: Option<(Note, &'static std::sync::atomic::AtomicBool)>,
+    ) -> &'static MiniPack {
         let format: &'static MiniFormat = Box::leak(Box::new(MiniFormat {
             spec,
             pack: id,
             rows,
+            notes,
         }));
         let formats: &'static [&'static dyn Format] = Box::leak(Box::new([format as &dyn Format]));
         Box::leak(Box::new(MiniPack { id, spec, formats }))

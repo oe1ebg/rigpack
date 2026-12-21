@@ -467,3 +467,86 @@ fn the_bytes_of_an_opaque_record_field_are_accounted_like_any_undecoded_range() 
     // not listed: the bytes are reported like any other undecoded bytes that nobody listed
     assert!(run(false, &image).is_empty());
 }
+
+mod canonical {
+    use super::*;
+    use crate::check::{run_file_rules_canonical, CanonicalRange};
+
+    fn run(
+        build: impl Fn(&[u8]) -> Vec<u8>,
+        ranges: Vec<CanonicalRange>,
+        bytes: &[u8],
+    ) -> crate::check::Report {
+        let d = crate::Detected::new("demo_image", "image", "Demo", bytes.len());
+        let ctx = Ctx {
+            spec: demo_spec(),
+            codec: demo_codec(),
+            bytes,
+            detected: Some(&d),
+            document: None,
+            format: None,
+        };
+        run_file_rules_canonical(&ctx, &[], &|b| Ok((build(b), ranges.clone())))
+    }
+
+    fn flip(at: &[usize]) -> impl Fn(&[u8]) -> Vec<u8> + '_ {
+        move |b| {
+            let mut v = b.to_vec();
+            for &i in at {
+                v[i] ^= 1;
+            }
+            v
+        }
+    }
+
+    fn rc(a: usize, b: usize, t: &str) -> CanonicalRange {
+        CanonicalRange::new(a, b, t)
+    }
+
+    #[test]
+    fn a_difference_inside_a_named_range_is_a_note_and_no_finding() {
+        let bytes = [0u8; 20];
+        let r = run(flip(&[5]), vec![rc(4, 8, "one"), rc(10, 12, "two")], &bytes);
+        assert!(r.findings.is_empty() && r.ok());
+        assert_eq!(r.notes, ["one"]);
+        let r = run(
+            flip(&[11, 5]),
+            vec![rc(4, 8, "one"), rc(10, 12, "two")],
+            &bytes,
+        );
+        assert_eq!(r.notes, ["one", "two"]);
+        let r = run(|b| b.to_vec(), vec![rc(4, 8, "one")], &bytes);
+        assert!(r.notes.is_empty() && r.findings.is_empty());
+    }
+
+    #[test]
+    fn a_difference_outside_the_ranges_keeps_the_round_trip_finding_at_the_first_difference() {
+        let bytes = [0u8; 20];
+        let r = run(flip(&[5, 15]), vec![rc(4, 8, "one")], &bytes);
+        assert_eq!(r.findings.len(), 1);
+        assert_eq!(r.findings[0].code, "round-trip");
+        assert_eq!(r.findings[0].offset, Some(5));
+        assert!(r.notes.is_empty());
+        // shorter and longer rebuilds, also when a range covers the whole file
+        let r = run(|b| b[..10].to_vec(), vec![rc(0, 20, "all")], &bytes);
+        assert_eq!(r.findings[0].offset, Some(10));
+        let r = run(|b| [b, &[1]].concat(), vec![rc(0, 20, "all")], &bytes);
+        assert_eq!(r.findings[0].offset, Some(20));
+    }
+
+    #[test]
+    fn an_empty_or_outside_range_has_no_effect_and_never_panics() {
+        let bytes = [0u8; 20];
+        for bad in [
+            rc(5, 5, "e"),
+            rc(20, 30, "s"),
+            rc(10, 21, "x"),
+            rc(usize::MAX, usize::MAX, "m"),
+            rc(usize::MAX - 1, usize::MAX, "m"),
+            rc(8, 4, "back"),
+        ] {
+            let r = run(flip(&[5, 10]), vec![bad], &bytes);
+            assert_eq!(r.findings.len(), 1);
+        }
+    }
+}

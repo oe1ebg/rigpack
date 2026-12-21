@@ -165,3 +165,38 @@ fn the_helpers_read_ranges_keys_and_sections() {
     assert!(covered(&u, 0, 8));
     assert!(!covered(&u, 0, 9));
 }
+
+#[test]
+fn the_notes_of_the_format_come_last_and_a_default_value_gives_no_rewritten_note() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static PROBE: AtomicBool = AtomicBool::new(true);
+    static SEEDS: crate::DeterministicSeeds = crate::DeterministicSeeds::new(3);
+    let kept = Note::new(code::REWRITTEN, "header.level", json!(1), json!(5), "kept");
+    let kit = mini::kit(vec![mini::pack_with_note(
+        "mini",
+        mini::files(),
+        kept.clone(),
+        &PROBE,
+    )])
+    .with_seed_source(&SEEDS);
+    // the document does not hold the path: the note is the kit's own default, not a value of the caller
+    let (_, notes) = kit
+        .build_from_defaults("mini", "mini_image", "M1", &params(), &json!({}))
+        .unwrap();
+    assert!(notes.iter().all(|n| n.code == code::DEFAULTED));
+    assert!(!PROBE.load(Ordering::SeqCst));
+    // the document holds it: the note follows the defaulted notes
+    let (_, notes) = kit
+        .build_from_defaults(
+            "mini",
+            "mini_image",
+            "M1",
+            &params(),
+            &json!({"header": {"level": 9}}),
+        )
+        .unwrap();
+    assert_eq!(notes.last(), Some(&kept));
+    assert!(notes[..notes.len() - 1]
+        .iter()
+        .all(|n| n.code == code::DEFAULTED));
+}

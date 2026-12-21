@@ -134,7 +134,7 @@ impl Kit {
     /// Merge `doc` into `template`: the document's values win over the template's bytes, a key that the document
     /// lacks keeps the template's. The format's `import` recomputes the structure bytes and the checksums. A
     /// document of another model, image size or layout variant is refused (an error naming both values, no bytes).
-    /// Returns the built bytes and the notes (none for a plain merge).
+    /// Returns the built bytes and the notes of the format (none for a format without notes, ADR 0050).
     pub fn merge_into_template(
         &self,
         template: &Parsed,
@@ -156,8 +156,8 @@ impl Kit {
             ..ImportOptions::default()
         };
         let merged = merged_document(p.spec(), template, doc)?;
-        let bytes = f.import(&merged, &import)?;
-        Ok((bytes, Vec::new()))
+        let (bytes, notes) = f.import_with_notes(&merged, &import, None)?;
+        Ok((bytes, notes))
     }
 }
 

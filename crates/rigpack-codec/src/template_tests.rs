@@ -113,3 +113,22 @@ fn the_merge_rules_by_value_kind() {
     );
     assert_eq!(b["unknown_hex"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn the_notes_of_the_format_come_after_a_merge_and_the_format_gets_no_seed_source() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static PROBE: AtomicBool = AtomicBool::new(true);
+    static SEEDS: crate::DeterministicSeeds = crate::DeterministicSeeds::new(3);
+    let note = crate::notes::Note::new("rewritten", "header.level", json!(1), json!(5), "t");
+    let kit = mini::kit(vec![mini::pack_with_note(
+        "mini",
+        mini::files(),
+        note.clone(),
+        &PROBE,
+    )])
+    .with_seed_source(&SEEDS);
+    let t = kit.parse(&img([1, 2, 3, 4])).unwrap();
+    let (_, notes) = kit.merge_into_template(&t, &json!({})).unwrap();
+    assert_eq!(notes, [note]);
+    assert!(!PROBE.load(Ordering::SeqCst));
+}

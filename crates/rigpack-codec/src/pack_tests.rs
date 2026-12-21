@@ -827,3 +827,82 @@ fn embed_spec_takes_an_absolute_directory_from_a_compile_time_expression() {
     assert_eq!(spec.fields.len(), crate::testkit::demo_spec().fields.len());
     assert!(spec.dictionary("normalisation.json").is_ok());
 }
+
+// ---- the notes of an import (ADR 0050)
+
+mod import_notes {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use serde_json::json;
+
+    use crate::document::ImportOptions;
+    use crate::notes::{code, Note};
+    use crate::testkit::mini;
+
+    // one probe per test: the tests run in parallel, and a shared probe is a race
+    static PROBE_NOTE: AtomicBool = AtomicBool::new(false);
+    static PROBE_SEEDS: AtomicBool = AtomicBool::new(false);
+    static SEEDS: crate::DeterministicSeeds = crate::DeterministicSeeds::new(3);
+
+    fn note() -> Note {
+        Note::new(
+            code::REWRITTEN,
+            "header.level",
+            json!(1),
+            json!(5),
+            "rewritten",
+        )
+    }
+
+    fn doc() -> serde_json::Value {
+        let (kit, _) = mini::default_kit();
+        let bytes = mini::image("M1", [(1, 0, b'a'); 4], [0; 4]);
+        kit.parse(&bytes)
+            .unwrap()
+            .export(crate::ExportOptions::default())
+            .unwrap()
+    }
+
+    #[test]
+    fn a_format_note_comes_through_import_with_notes_and_the_bytes_equal_import() {
+        let kit = mini::kit(vec![mini::pack_with_note(
+            "mini",
+            mini::files(),
+            note(),
+            &PROBE_NOTE,
+        )]);
+        let d = doc();
+        let o = ImportOptions::default();
+        let (bytes, notes) = kit.import_with_notes(&d, &o).unwrap();
+        assert_eq!(notes, [note()]);
+        assert_eq!(kit.import(&d, &o).unwrap(), bytes);
+        // a refusal is the same refusal
+        let bad = json!({"source": {"format": "mini_image"}, "pack": "mini"});
+        assert_eq!(
+            kit.import(&bad, &o).unwrap_err().to_string(),
+            kit.import_with_notes(&bad, &o).unwrap_err().to_string()
+        );
+    }
+
+    #[test]
+    fn a_format_that_does_not_override_the_method_gives_no_notes_and_the_kit_seeds_are_handed_over()
+    {
+        let (kit, _) = mini::default_kit();
+        let (_, notes) = kit
+            .import_with_notes(&doc(), &ImportOptions::default())
+            .unwrap();
+        assert!(notes.is_empty());
+        let seeded = mini::kit(vec![mini::pack_with_note(
+            "mini",
+            mini::files(),
+            note(),
+            &PROBE_SEEDS,
+        )])
+        .with_seed_source(&SEEDS);
+        PROBE_SEEDS.store(false, Ordering::SeqCst);
+        seeded
+            .import_with_notes(&doc(), &ImportOptions::default())
+            .unwrap();
+        assert!(PROBE_SEEDS.load(Ordering::SeqCst));
+    }
+}

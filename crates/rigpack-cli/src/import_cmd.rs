@@ -133,8 +133,7 @@ pub(crate) fn import(call: &mut Call) -> u8 {
             options,
         };
         call.kit
-            .import(&doc, &options)
-            .map(|b| (b, Vec::new()))
+            .import_with_notes(&doc, &options)
             .map_err(|e| e.to_string())
     };
     match built {

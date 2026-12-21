@@ -253,7 +253,7 @@ pub fn build(
                 options: options.clone(),
                 ..ImportOptions::default()
             };
-            (kit.import(document, &options)?, Vec::new())
+            kit.import_with_notes(document, &options)?
         }
     };
     finish(kit, bytes.clone(), build_json(&bytes, &notes), force)

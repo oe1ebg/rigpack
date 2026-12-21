@@ -36,7 +36,16 @@ fn a_note_serialises_with_exactly_five_keys_and_reads_back() {
     assert_eq!(keys, ["code", "from", "path", "text", "to"]);
     assert_eq!(Note::from_json(&v), Some(note));
     assert_eq!(Note::from_json(&json!({"code": "x"})), None);
-    assert_eq!(code::ALL.len(), 7);
+    assert_eq!(code::ALL.len(), 8);
+    assert!(code::ALL.contains(&code::REWRITTEN));
+}
+
+#[test]
+fn a_rewritten_secret_note_has_no_value() {
+    let n = Note::secret(code::REWRITTEN, "tc.settings.lock", "rewritten");
+    let text = serde_json::to_string(&n.to_json()).unwrap();
+    assert_eq!((&n.from, &n.to), (&Value::Null, &Value::Null));
+    assert!(text.contains("\"from\":null") && text.contains("\"to\":null"));
 }
 
 fn one_of_each() -> Vec<Note> {

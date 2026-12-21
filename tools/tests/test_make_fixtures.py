@@ -163,7 +163,8 @@ def test_every_mutant_differs_from_its_base_and_names_its_findings(files):
         if not p.startswith('toyclone/check/') or p.endswith('.json'):
             continue
         meta = json.loads(files[p.rsplit('.', 1)[0] + '.findings.json'])
-        assert meta['findings'], p
+        # only the canonical-form case has no finding: its difference is a note of the report (ADR 0050)
+        assert meta['findings'] or p.endswith('linked_note_padding_zero.tcl'), p
         base = meta['base']
         ext = {'tc_container': '.tcx', 'tc_banner': '.tcb', 'tc_linked': '.tcl', 'tc_zones': '.tcz'}.get(meta['format'], '.tcimg')
         assert data != files['toyclone/files/' + base + ext], p
@@ -171,6 +172,15 @@ def test_every_mutant_differs_from_its_base_and_names_its_findings(files):
         assert offs == sorted(offs), p
         for f in meta['findings']:
             assert f['severity'] == mf.RULE_SEVERITY.get(f['rule'], mf.SEVERITY[f['code']])
+
+
+def test_the_canonical_form_case_differs_from_its_base_only_in_the_note_padding(files):
+    case = files['toyclone/check/linked_note_padding_zero.tcl']
+    base = files['toyclone/files/linked_g.tcl']
+    assert json.loads(files['toyclone/check/linked_note_padding_zero.findings.json'])['findings'] == []
+    assert [i for i, (x, y) in enumerate(zip(case, base)) if x != y] == [34, 35]
+    assert case[34:36] == b'\x00\x00' and base[34:36] == b'  '
+    assert len(case) == len(base)
 
 
 def test_the_normalisation_cases_use_the_nearest_allowed_step(files):

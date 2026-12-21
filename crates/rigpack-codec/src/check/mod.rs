@@ -335,6 +335,31 @@ pub fn finish(mut findings: Vec<Finding>, notes: Vec<String>, format: Option<Str
     }
 }
 
+/// A byte range that a format writes in a canonical form (ADR 0050): a difference between a file and its rebuild
+/// that lies inside it is a note of the report, not a round-trip finding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanonicalRange {
+    /// The first byte of the range.
+    pub start: usize,
+    /// The first byte after the range.
+    pub end: usize,
+    /// The text of the note when the rebuild differs inside the range.
+    pub text: String,
+}
+
+impl CanonicalRange {
+    pub fn new(start: usize, end: usize, text: impl Into<String>) -> Self {
+        CanonicalRange {
+            start,
+            end,
+            text: text.into(),
+        }
+    }
+}
+
+/// The rebuild of a file: the bytes and the ranges the format names as canonical.
+pub type Rebuilt = (Vec<u8>, Vec<CanonicalRange>);
+
 /// Run `rules` of one pack over a file. `rebuild` parses and builds the file with the pack's format: it is the
 /// generic round-trip rule. The engine stops after a fatal finding and skips the round trip when there is an error
 /// finding.
@@ -342,6 +367,15 @@ pub fn run_file_rules(
     ctx: &Ctx,
     rules: &[&dyn CheckRule],
     rebuild: &dyn Fn(&[u8]) -> Result<Vec<u8>>,
+) -> Report {
+    run_file_rules_canonical(ctx, rules, &|b| rebuild(b).map(|v| (v, Vec::new())))
+}
+
+/// [`run_file_rules`] with a rebuild that also names the canonical ranges of the file (ADR 0050).
+pub fn run_file_rules_canonical(
+    ctx: &Ctx,
+    rules: &[&dyn CheckRule],
+    rebuild: &dyn Fn(&[u8]) -> Result<Rebuilt>,
 ) -> Report {
     let format = ctx.detected.map(|d| d.format.clone());
     let mut findings = Vec::new();
@@ -387,7 +421,7 @@ fn round_trip(
     ctx: &Ctx,
     findings: &mut Vec<Finding>,
     notes: &mut Vec<String>,
-    rebuild: &dyn Fn(&[u8]) -> Result<Vec<u8>>,
+    rebuild: &dyn Fn(&[u8]) -> Result<Rebuilt>,
 ) {
     if findings.iter().any(|f| f.severity == Severity::Error) {
         notes.push("round-trip skipped: the file has errors, it need not rebuild".into());
@@ -400,8 +434,21 @@ fn round_trip(
         Err(e) => notes.push(format!(
             "round-trip skipped: the file does not rebuild: {e}"
         )),
-        Ok(built) if built == ctx.bytes => {}
-        Ok(built) => {
+        Ok((built, _)) if built == ctx.bytes => {}
+        Ok((built, ranges))
+            if built.len() == ctx.bytes.len() && covered(&built, ctx.bytes, &ranges) =>
+        {
+            // every difference lies inside a canonical range: the text of each range with a difference is a note
+            for r in &ranges {
+                let inside = r.start < r.end
+                    && r.end <= ctx.bytes.len()
+                    && built[r.start..r.end] != ctx.bytes[r.start..r.end];
+                if inside {
+                    notes.push(r.text.clone());
+                }
+            }
+        }
+        Ok((built, _)) => {
             let at = built
                 .iter()
                 .zip(ctx.bytes)
@@ -424,6 +471,17 @@ fn round_trip(
             ));
         }
     }
+}
+
+/// Does every differing byte of `built` and `file` (of equal length) lie inside a valid canonical range? A range that
+/// is empty or does not lie wholly inside the file covers nothing.
+fn covered(built: &[u8], file: &[u8], ranges: &[CanonicalRange]) -> bool {
+    built.iter().zip(file).enumerate().all(|(i, (a, b))| {
+        a == b
+            || ranges
+                .iter()
+                .any(|r| r.start < r.end && r.end <= file.len() && (r.start..r.end).contains(&i))
+    })
 }
 
 /// A hex string of the spec as bytes.
