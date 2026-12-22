@@ -66,6 +66,7 @@ Tests: crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-codec/src/secrets.
 #### Scenario: One secret in clear and one redacted
 - **WHEN** a document with one secret in clear and one redacted secret is imported without a source
 - **THEN** the import is refused, the error names the redacted path, and it holds no secret value, not the one in clear either
+- **NOTE** The codec unit tier covers the mixed document (`crates/rigpack-codec/src/pack_tests.rs`). No `toyclone` layout has two secret fields, so the `toyclone` integration tier covers the refusal of a document with a redacted secret and no source.
 
 ### Requirement: R20.6 Secrets never appear in logs, errors or findings
 A secret value SHALL NOT appear in a log, an error or a finding.
