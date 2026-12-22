@@ -7,7 +7,7 @@ The bindings give a product the kit's functions in Python and in wasm/JS. They l
 ## Requirements
 
 ### Requirement: R12.1 Python binding crate
-The kit SHALL provide a Python binding crate, built with PyO3 as an abi3 wheel, that a product instantiates with its packs. The decision for the product wheel is in [ADR 0024](../../../docs/adr/0024-python-binding-product-wheel-and-radio-access.md).
+The kit SHALL provide a Python binding crate, built with PyO3 as an abi3 wheel, that a product instantiates with its packs. Its functions SHALL be those of [binding_api.json](../../../spec/dictionary/binding_api.json) and R12.12. See [ADR 0024](../../../docs/adr/0024-python-binding-product-wheel-and-radio-access.md).
 
 Tests: products/testkit/py/tests/integration/test_conformance_files.py, products/testkit/py/tests/unit/test_package.py
 
@@ -16,7 +16,7 @@ Tests: products/testkit/py/tests/integration/test_conformance_files.py, products
 - **THEN** each fixture is detected by its own pack
 
 ### Requirement: R12.2 wasm/JS binding crate
-The kit SHALL provide a wasm/JS binding crate, built with wasm-bindgen, that a product instantiates with its packs. The decision for the wasm library and the test product package is in [ADR 0025](../../../docs/adr/0025-wasm-binding-kit-library-and-test-product-package.md).
+The kit SHALL provide a wasm/JS binding crate, built with wasm-bindgen, that a product instantiates with its packs. Its functions SHALL be those of [binding_api.json](../../../spec/dictionary/binding_api.json) and R12.12. See [ADR 0025](../../../docs/adr/0025-wasm-binding-kit-library-and-test-product-package.md).
 
 Tests: packages/rigpack-js/tests/integration/files.test.ts, packages/rigpack-js/tests/unit/wasmPackage.test.ts, tools/tests/test_wasm_binding.py
 
@@ -65,7 +65,7 @@ Tests: products/testkit/py/tests/integration/test_conformance_ports.py, packages
 - **THEN** the binding gives the recorded class for each port
 
 ### Requirement: R12.7 Machines through the session core
-The API SHALL give machines as the session object of the session core, and no binding SHALL export a raw protocol machine. The `machines` section of [binding_api.json](../../../spec/dictionary/binding_api.json) describes the session object.
+No binding SHALL export a raw protocol machine, because that would be a second loop. A binding SHALL have only the session object of the session core: in wasm/JS the class `Session` with `start` and `step`. In Python the session core runs identify, read, write and restore. See the `machines` section of [binding_api.json](../../../spec/dictionary/binding_api.json).
 
 Tests: products/testkit/py/tests/unit/test_package.py, packages/rigpack-js/tests/unit/wasmPackage.test.ts
 
@@ -83,7 +83,7 @@ Tests: packages/rigpack-js/tests/unit/gen-types-config.test.ts, packages/rigpack
 - **THEN** the types of the kit schemas and of the product schemas are generated
 
 ### Requirement: R12.9 Transports
-The wasm/JS binding SHALL provide the transports WebSerial, Node serial, WebUSB and Web Bluetooth. The decision for the Bluetooth backend is in [ADR 0038](../../../docs/adr/0038-web-bluetooth-backend.md).
+WebSerial, Node serial, WebUSB and Web Bluetooth SHALL belong to `rigpack-js`. Python SHALL use the transports of `rigpack-io`. See [ADR 0038](../../../docs/adr/0038-web-bluetooth-backend.md).
 
 Tests: packages/rigpack-js/tests/integration/bluetooth.test.ts, packages/rigpack-js/tests/unit/webserial.test.ts, packages/rigpack-js/tests/unit/node-serial.test.ts, packages/rigpack-js/tests/unit/webusb.test.ts, packages/rigpack-js/tests/unit/webbluetooth.test.ts
 
@@ -112,3 +112,14 @@ Tests: products/testkit/py/tests/integration/test_conformance_files.py, packages
 #### Scenario: Both bindings pass the same fixture list
 - **WHEN** the integration tier runs the file cases in Python and in JS
 - **THEN** every listed fixture is collected and matches its sidecar in both
+
+### Requirement: R12.12 Radio, capture, schema and validate functions
+Both bindings SHALL have `document_schema` and `validate_document` ([binding_api.json](../../../spec/dictionary/binding_api.json)). Python SHALL have the radio functions and the pcapng capture functions. wasm/JS SHALL have identify, read and write, and no restore, live get or set, capture or side read.
+
+Tests: products/testkit/py/tests/unit/test_radio.py, products/testkit/py/tests/unit/test_capture.py, packages/rigpack-js/tests/integration/radio.test.ts
+
+#### Scenario: The bindings differ as stated
+- **WHEN** the public names of the Python package and of the wasm package are listed
+- **THEN** both have the schema and validate functions
+- **AND** Python has `ports`, `identify`, `read`, `read_diagnostic`, `read_record`, `device_info`, `files_list`, `files_export`, `write`, `restore`, `capture_export` and `capture_import`
+- **AND** wasm/JS has no restore run, no live get or set and no capture function
