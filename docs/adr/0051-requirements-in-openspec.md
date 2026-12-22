@@ -1,6 +1,6 @@
 # 0051. The requirements live in OpenSpec
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-12-22)
 **Date:** 2026-12-22
 
 ## Context
@@ -65,7 +65,10 @@ Option 3.
 - Good: the proposal, the design and the tasks of a change stay in the tree after the merge.
 - Good: the name `SPEC.md` is gone, so "spec" means the pack spec only.
 - Bad: a new dev dependency, and a node install is needed to validate the requirements. The tests of the house rules run without it.
-- Bad: files that name `SPEC.md` or `SPEC.notes.md` change: `AGENTS.md`, `.gitattributes`, `.github/**`, `.archon/**`, tools and
-  tests that read them. This is a follow-up and needs the owner for the protected paths.
-- Follow-ups: move R1-R21 into capabilities; move the charter and the log; change the references; remove `SPEC.md`.
-  The tooling of this ADR changes none of them.
+- The move is built in the same pull request as this ADR: the 21 capabilities with 185 requirements, the charter in
+  `openspec/project.md`, the log in `openspec/notes.md`, the references in `AGENTS.md`, `.gitattributes`, the docs and the
+  tests, and the removal of `SPEC.md`. The archived change `openspec/changes/archive/2026-12-22-baseline/` maps every
+  sentence of the old rows to its new ID and lists where the old text and the code differ. `.github/**` needed no change.
+- Open: `.archon/factory.json` is a protected path. Before the next factory run the owner sets `spec_files` to
+  `openspec/project.md` and `openspec/specs/*/spec.md`, and a `requirement_pattern` that admits an ID such as `R9.2`.
+- Accepted ADRs that name `SPEC.md` or `SPEC.notes.md` keep their wording as history.
