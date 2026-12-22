@@ -7,7 +7,7 @@ A pack adds one radio family to a product as a Rust crate that is linked at comp
 ## Requirements
 
 ### Requirement: R7.1 A pack is a Rust crate
-A pack SHALL be a Rust crate that implements the rigpack pack traits. The traits and what a pack supplies are in [PACKS.md](../../../docs/PACKS.md).
+A pack SHALL be a Rust crate that implements the rigpack pack traits. The file side of a pack (id, name, spec, formats, field types, check rules, options) SHALL come through the `Pack` trait of `rigpack-codec`. The traits and what a pack supplies are in [PACKS.md](../../../docs/PACKS.md).
 
 Tests: crates/rigpack-codec/src/pack_tests.rs, packs/toyclone/src/tests.rs
 
@@ -52,7 +52,7 @@ Tests: crates/rigpack-codec/src/pack_tests.rs, packs/toyclone/src/tests.rs
 - **THEN** the kit refuses the pack
 
 ### Requirement: R7.6 A pack supplies protocol machines and gate matchers
-A pack SHALL supply the protocol machines and the gate matchers of its radio.
+A pack SHALL supply the protocol machines and the gate matchers of its radio. They SHALL come through the hook and gate traits of `rigpack-proto` (`BlockHooks`, `ItemHooks`, `GatePack`, `DriverPack`). The id of a pack SHALL come only from `GatePack::ID` (ADR 0008, ADR 0014).
 
 Tests: crates/rigpack-proto/src/tests/gate.rs, crates/rigpack-proto/src/tests/clone.rs
 
