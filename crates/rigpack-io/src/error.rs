@@ -194,7 +194,7 @@ pub enum DriverError {
         plan: usize,
     },
     /// A live write without a backup directory (none given, missing, or not a directory).
-    #[error("backup-dir-missing: a live write needs an existing backup directory (got {path:?})")]
+    #[error("backup-dir-missing: the backup folder {path:?} is missing or does not accept files")]
     BackupDirMissing {
         /// The path given, if any.
         path: Option<std::path::PathBuf>,
