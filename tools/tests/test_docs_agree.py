@@ -595,7 +595,8 @@ def test_adr_0031_is_accepted_and_r13_carries_its_wording_word_for_word():
     r13 = norm(capability('cli-shell'))
     for piece in ('The CLI SHALL have the file subcommands, the radio subcommands and the `mcp` subcommand.',
                   'The CLI SHALL have the lookup subcommands `lookup`, `search`, `describe`, `version` and `link`.',
-                  'The CLI SHALL have the edit subcommands `channels` (list, get, set, delete) and `settings` (get, set).',
+                  'The CLI SHALL have the edit subcommands `channels` (list, get, set, delete, add, duplicate, move and set-many) '
+                  'and `settings` (get, set).',
                   'Edit subcommands SHALL write to a named file or to stdout and SHALL NOT change their input',
                   'The `ports` subcommand SHALL show the port class'):
         assert piece in r13, piece
