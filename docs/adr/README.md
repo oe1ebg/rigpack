@@ -54,5 +54,5 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0047](0047-pack-options.md) | Pack options for export and import | proposed | 2026-12-18 |
 | [0048](0048-table-name-and-substitute.md) | Table name declaration with a substitute | accepted (owner, 2026-12-20) | 2026-12-18 |
 | [0049](0049-neutral-channel-profile.md) | A neutral channel profile, mapped by each pack as data | accepted (owner, 2026-12-20) | 2026-12-18 |
-| [0050](0050-import-notes-and-canonical-form.md) | Notes from every import, and a canonical form that the round trip accepts | proposed | 2026-12-21 |
+| [0050](0050-import-notes-and-canonical-form.md) | Notes from every import, and a canonical form that the round trip accepts | accepted (owner, 2026-12-21) | 2026-12-21 |
 | [0051](0051-requirements-in-openspec.md) | The requirements live in OpenSpec | accepted (owner, 2026-12-22) | 2026-12-22 |
