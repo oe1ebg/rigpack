@@ -95,7 +95,7 @@ def cli_arguments(text, surface='cli'):
 
 
 def mcp_arguments(text, surface='mcp'):
-    names = re.findall(r'\(\s*"([A-Za-z0-9_]+)"\s*,\s*json!\(', text)
+    names = re.findall(r'\(\s*"([A-Za-z0-9_]+)"\s*,\s*(?:json!|[a-z_]+)\(', text)
     names += re.findall(r'"properties":\s*\{\s*"([A-Za-z0-9_]+)"\s*:', text)
     return [(surface, n, '') for n in names]
 

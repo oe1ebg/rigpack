@@ -354,23 +354,28 @@ fn a_lock_code_in_clear_imports_without_a_source_and_the_export_of_the_file_is_r
     assert!(seen >= 5, "{seen} fixtures with a lock code");
 }
 
-/// R20.5: the lock code in clear and another secret redacted, with no source: refused. The error names the redacted
-/// path and holds no secret value, not the one in clear either.
+/// R20.5: the lock code redacted, with no source: refused. The error names the redacted secret path and holds no
+/// secret value. No toyclone layout has two secret fields, so a mix of one secret in clear and one redacted cannot be
+/// built from a fixture here; the redacted secret is the only one.
 #[test]
-fn a_document_with_one_secret_in_clear_and_one_redacted_is_refused_without_any_value() {
+fn a_document_with_a_redacted_lock_code_is_refused_without_any_value() {
     let path = root().join("files/image_a_basic.tcimg");
     let bytes = fs::read(&path).unwrap();
     let lock = sidecar(&path, "secrets.json")["secrets"]["settings.lock_code"].clone();
     let parsed = KIT.parse(&bytes).unwrap();
     let mut doc = export(&parsed, ExportMode::Lossless);
-    doc["settings"]["lock_code"] = lock.clone();
-    doc["settings"]["serial"] = json!({"redacted": true});
+    assert_eq!(doc["settings"]["lock_code"], json!({"redacted": true}));
     let e = import_with(&KIT, &doc, SecretsSource::Refuse)
         .unwrap_err()
         .to_string();
-    assert!(e.contains("settings.serial"), "{e}");
-    assert!(!e.contains("lock_code"), "{e}");
+    assert!(e.contains("settings.lock_code"), "{e}");
     assert!(!e.contains(&lock.to_string()), "{e}");
+    // a value in clear at the same field is accepted
+    doc["settings"]["lock_code"] = lock;
+    assert_eq!(
+        import_with(&KIT, &doc, SecretsSource::Refuse).unwrap(),
+        bytes
+    );
 }
 
 #[test]
