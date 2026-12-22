@@ -21,4 +21,5 @@ mod radio;
 mod read;
 mod schema;
 mod secret;
+mod secret_outputs;
 pub(crate) mod shells;

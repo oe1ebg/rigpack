@@ -9,7 +9,7 @@ Secret fields keep secret values out of every export, log, error and finding. A 
 ### Requirement: R20.1 Secrets are redacted in every export
 A field or region that the dictionary marks secret SHALL be redacted in every export.
 
-Tests: crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-codec/src/dump_tests.rs, crates/rigpack-codec/src/doc_schema_tests.rs
+Tests: crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-codec/src/dump_tests.rs, crates/rigpack-codec/src/doc_schema_tests.rs, packs/toyclone/tests/integration/main.rs
 
 #### Scenario: A plain export
 - **WHEN** a `toyclone` file with a lock code is exported plain
@@ -18,6 +18,10 @@ Tests: crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-codec/src/dump_tes
 #### Scenario: A dump
 - **WHEN** a secret region is dumped
 - **THEN** the dump does not show it
+
+#### Scenario: A file built from a secret in clear
+- **WHEN** a document with a secret in clear is imported and the built file is exported plain and lossless
+- **THEN** both exports hold the redacted marker at the secret field and not the value
 
 ### Requirement: R20.2 Lossless export writes a secrets document
 A lossless export SHALL write the secrets to a separate secrets document.
@@ -53,21 +57,39 @@ Tests: crates/rigpack-codec/src/pack_tests.rs
 ### Requirement: R20.5 Import without a source refuses
 Import SHALL refuse a redacted document when it has neither a secrets document nor an original file.
 
-Tests: crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-codec/src/secrets.rs
+Tests: crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-codec/src/secrets.rs, packs/toyclone/tests/integration/main.rs
 
 #### Scenario: Case 3, no source
 - **WHEN** a redacted document is imported without a source
 - **THEN** the import is refused and the error names the missing paths but holds no value
 
+#### Scenario: One secret in clear and one redacted
+- **WHEN** a document with one secret in clear and one redacted secret is imported without a source
+- **THEN** the import is refused, the error names the redacted path, and it holds no secret value, not the one in clear either
+- **NOTE** The codec unit tier covers the mixed document (`crates/rigpack-codec/src/pack_tests.rs`). No `toyclone` layout has two secret fields, so the `toyclone` integration tier covers the refusal of a document with a redacted secret and no source.
+
 ### Requirement: R20.6 Secrets never appear in logs, errors or findings
 A secret value SHALL NOT appear in a log, an error or a finding.
 
-Tests: packs/toyclone/tests/integration/main.rs, crates/rigpack-codec/src/format/walker_tests.rs, crates/rigpack-codec/src/mask_tests.rs, crates/rigpack-codec/src/check/accounting_tests.rs, crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-cli/tests/integration/docs.rs
+Tests: packs/toyclone/tests/integration/main.rs, crates/rigpack-codec/src/format/walker_tests.rs, crates/rigpack-codec/src/mask_tests.rs, crates/rigpack-codec/src/check/accounting_tests.rs, crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-cli/tests/integration/docs.rs, crates/rigpack-cli/tests/integration/secret_outputs.rs
 
 #### Scenario: No output holds the lock code
 - **WHEN** every export, error, finding and debug text of the `toyclone` secret fixtures is searched for the lock code
 - **THEN** the search finds no secret value
 
+#### Scenario: The commands of the kit CLI
+- **WHEN** the output, the written document, the findings and the wire log of the plain export, the lossless export, the check, a read of the fake radio and a dry-run write over the `toyclone` secret fixtures are searched for each secret value as text
+- **THEN** the search finds no value, apart from the read image, the backup image and the secrets document, which hold it by design
+
 #### Scenario: A diff
 - **WHEN** two files differ in a secret value
 - **THEN** the diff lists the secret once, with markers and no value
+
+### Requirement: R20.7 Import accepts a secret in clear
+Import SHALL accept a document that holds a secret as a plain value, with no redacted marker, without a secrets document and without an original file. The built file SHALL hold the given value.
+
+Tests: crates/rigpack-codec/src/pack_tests.rs, packs/toyclone/tests/integration/main.rs
+
+#### Scenario: A lock code in clear
+- **WHEN** a `toyclone` document with its lock code set to a plain value is imported without a secrets source
+- **THEN** the import succeeds and the built file decodes to that value
