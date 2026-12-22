@@ -304,6 +304,80 @@ fn no_output_holds_the_lock_code() {
     }
 }
 
+/// R20.7, R20.1: a document that holds the lock code in clear imports without a secrets source, the built file holds
+/// the given value, and the export of that file holds the marker at the field in both modes and not the value.
+#[test]
+fn a_lock_code_in_clear_imports_without_a_source_and_the_export_of_the_file_is_redacted() {
+    let mut seen = 0;
+    for (name, path) in fixtures(&root().join("files"), EXTS) {
+        let bytes = fs::read(&path).unwrap();
+        let Some(lock) = sidecar(&path, "secrets.json")["secrets"]
+            .get("settings.lock_code")
+            .cloned()
+        else {
+            continue;
+        };
+        let parsed = KIT.parse(&bytes).unwrap();
+        let mut doc = export(&parsed, ExportMode::Lossless);
+        doc["settings"]["lock_code"] = lock.clone();
+        // the same value in clear: the same bytes, with no source
+        assert_eq!(
+            import_with(&KIT, &doc, SecretsSource::Refuse).unwrap(),
+            bytes,
+            "{name}"
+        );
+        // another value in clear: the built file holds it
+        let other = json!(if lock == json!(4321) { 1234 } else { 4321 });
+        doc["settings"]["lock_code"] = other.clone();
+        let built = import_with(&KIT, &doc, SecretsSource::Refuse).unwrap();
+        let again = KIT.parse(&built).unwrap();
+        assert_eq!(
+            again.secrets().get("settings.lock_code"),
+            Some(&other),
+            "{name}"
+        );
+        for mode in [ExportMode::Plain, ExportMode::Lossless] {
+            let out = export(&again, mode);
+            assert_eq!(
+                out["settings"]["lock_code"],
+                json!({"redacted": true}),
+                "{name} {mode:?}"
+            );
+            let text = serde_json::to_string(&out).unwrap();
+            assert!(
+                !text.contains(&format!("\"lock_code\":{other}")),
+                "{name} {mode:?}"
+            );
+        }
+        seen += 1;
+    }
+    assert!(seen >= 5, "{seen} fixtures with a lock code");
+}
+
+/// R20.5: the lock code redacted, with no source: refused. The error names the redacted secret path and holds no
+/// secret value. No toyclone layout has two secret fields, so a mix of one secret in clear and one redacted cannot be
+/// built from a fixture here; the redacted secret is the only one.
+#[test]
+fn a_document_with_a_redacted_lock_code_is_refused_without_any_value() {
+    let path = root().join("files/image_a_basic.tcimg");
+    let bytes = fs::read(&path).unwrap();
+    let lock = sidecar(&path, "secrets.json")["secrets"]["settings.lock_code"].clone();
+    let parsed = KIT.parse(&bytes).unwrap();
+    let mut doc = export(&parsed, ExportMode::Lossless);
+    assert_eq!(doc["settings"]["lock_code"], json!({"redacted": true}));
+    let e = import_with(&KIT, &doc, SecretsSource::Refuse)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("settings.lock_code"), "{e}");
+    assert!(!e.contains(&lock.to_string()), "{e}");
+    // a value in clear at the same field is accepted
+    doc["settings"]["lock_code"] = lock;
+    assert_eq!(
+        import_with(&KIT, &doc, SecretsSource::Refuse).unwrap(),
+        bytes
+    );
+}
+
 #[test]
 fn a_diff_of_two_fixtures_with_one_edit_lists_exactly_that_edit() {
     let a = KIT
