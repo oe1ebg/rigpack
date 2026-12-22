@@ -995,7 +995,7 @@ mod folder {
     use rigpack_proto::DriverPack;
     use serde_json::json;
 
-    use super::super::backup::probe_dir;
+    use super::super::backup::{probe_dir, probe_named, PROBE_ATTEMPTS};
     use crate::tests::bench::{edited, held, Bench};
     use crate::{Driver, DriverError, DriverOptions};
 
@@ -1087,6 +1087,35 @@ mod folder {
             assert!(entries(&d).is_empty());
         }
         cleanup(&d);
+    }
+
+    #[test]
+    fn the_probe_never_touches_a_file_it_did_not_create() {
+        // taken probe names, as an earlier process with an equal pid could leave them
+        let d = dir("stale");
+        for n in 0..3 {
+            fs::write(d.join(format!(".p-{n}")), b"stale").unwrap();
+        }
+        let mut n = 0;
+        probe_named(&d, &mut || {
+            n += 1;
+            format!(".p-{}", n - 1)
+        })
+        .unwrap();
+        assert_eq!(n, 4, "three taken names are skipped");
+        assert_eq!(entries(&d), [".p-0", ".p-1", ".p-2"]);
+        // a folder whose names are all taken is refused, and the taken file is kept
+        let mut tries = 0;
+        let e = probe_named(&d, &mut || {
+            tries += 1;
+            ".p-0".to_string()
+        })
+        .unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(tries, PROBE_ATTEMPTS + 1);
+        assert_eq!(fs::read(d.join(".p-0")).unwrap(), b"stale");
+        assert_eq!(entries(&d), [".p-0", ".p-1", ".p-2"]);
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

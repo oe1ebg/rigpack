@@ -43,24 +43,44 @@ static PROBE: AtomicU64 = AtomicU64::new(0);
 /// `.json` never has), flushes it and removes it again. The probe file is removed on every path, also when the write
 /// fails. An error means the folder is missing or does not accept files.
 pub fn probe_dir(dir: &Path) -> std::io::Result<()> {
+    probe_named(dir, &mut || {
+        let n = PROBE.fetch_add(1, Ordering::Relaxed);
+        format!(".rigpack-probe-{}-{n}", std::process::id())
+    })
+}
+
+/// How many taken probe names [`probe_named`] skips before it gives up.
+pub(crate) const PROBE_ATTEMPTS: usize = 1024;
+
+/// [`probe_dir`] with the probe names from `name`, one per attempt.
+///
+/// A name that is taken (left by an earlier process with an equal pid after a crash) is never touched: the next name
+/// is tried, up to [`PROBE_ATTEMPTS`] times.
+pub(crate) fn probe_named(dir: &Path, name: &mut dyn FnMut() -> String) -> std::io::Result<()> {
     if !dir.is_dir() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "not an existing directory",
         ));
     }
-    let n = PROBE.fetch_add(1, Ordering::Relaxed);
-    let probe = dir.join(format!(".rigpack-probe-{}-{n}", std::process::id()));
-    let written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe)
-        .and_then(|mut f| f.write_all(b"rigpack probe").and_then(|()| f.sync_all()));
-    let created = written.is_ok() || probe.exists();
-    let removed = if created {
-        fs::remove_file(&probe)
-    } else {
-        Ok(())
+    let mut attempts = 0;
+    let (probe, mut file) = loop {
+        let probe = dir.join(name());
+        match OpenOptions::new().write(true).create_new(true).open(&probe) {
+            Ok(file) => break (probe, file),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists && attempts < PROBE_ATTEMPTS =>
+            {
+                attempts += 1;
+            }
+            Err(e) => return Err(e),
+        }
     };
+    // only the file this call created is removed, also when the write fails
+    let written = file
+        .write_all(b"rigpack probe")
+        .and_then(|()| file.sync_all());
+    drop(file); // closed before the removal, which a Windows host needs
+    let removed = fs::remove_file(&probe);
     written.and(removed)
 }
