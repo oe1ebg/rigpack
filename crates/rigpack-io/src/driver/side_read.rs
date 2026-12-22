@@ -9,7 +9,7 @@
 //! 3. The region, or the record id and its sub-selector, must be declared by the compiled-in pack
 //!    ([`rigpack_proto::DriverPack::diagnostic_decl`], [`rigpack_proto::DriverPack::record_decl`]); a pack without the
 //!    read, or a value it does not declare, is `read-not-declared`. The pack's machine of the read is built (`pack`).
-//! 4. A diagnostic read needs an existing backup folder (`backup-dir-missing`). A record read needs none.
+//! 4. A diagnostic read needs an existing backup folder that accepts a file (`backup-dir-missing`). A record read needs none.
 //! 5. Exactly one line or device is opened (`io`), and one session named `diagnostic` or `record` runs the machine
 //!    behind the read-path gate of the pack's session for the given identity ([`super::pack_gate`]). Every action
 //!    batch is gated as a whole; a refused batch sends nothing (`gate-refused`). A `Failed` ends the read with

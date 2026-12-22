@@ -813,6 +813,38 @@ fn a_live_write_with_a_backup_dir_overrides_the_default_folder() {
     assert!(!rig.default_backups().exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_live_write_with_a_read_only_backup_folder_exits_4_before_any_open() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = Dir::new("live-readonly");
+    let ro = d.0.join("ro");
+    fs::create_dir_all(&ro).unwrap();
+    fs::set_permissions(&ro, fs::Permissions::from_mode(0o500)).unwrap();
+    let writable = fs::write(ro.join(".t"), b"").is_ok();
+    let image = image_of("toyclone", "success");
+    let rig = Rig::new(transcripts("toyclone", "success"), vec![]);
+    let o = rig.run(&[
+        "write",
+        "--live",
+        "--port",
+        "p",
+        "--backup-dir",
+        &d.path("ro"),
+        &image,
+    ]);
+    fs::set_permissions(&ro, fs::Permissions::from_mode(0o700)).unwrap();
+    if !writable {
+        assert_eq!(o.code, 4, "{}", o.err);
+        assert!(
+            o.err.contains("--backup-dir") && o.err.contains(&d.path("ro")),
+            "{}",
+            o.err
+        );
+        assert_eq!((rig.opens(), rig.sent().len()), (0, 0));
+    }
+}
+
 #[test]
 fn a_live_write_whose_backup_folder_is_unusable_exits_4_before_any_open() {
     let d = Dir::new("live-blocked");

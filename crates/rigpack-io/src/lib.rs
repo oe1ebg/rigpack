@@ -65,7 +65,7 @@ pub use ble::{
 };
 pub use capture::{parse_capture, Capture, Recorder, Tap};
 pub use driver::{
-    pack_gate, plan_digest, refuse_file_change, run_session, save_backup, Clock, Driver,
+    pack_gate, plan_digest, probe_backup_dir, refuse_file_change, run_session, save_backup, Clock, Driver,
     DriverOptions, DryRunPlan, FileRequest, FileResult, Interrupt, PacketLink, PlannedSecretView,
     PlannedSession, RateFound, ReadImage, Report, SavedBackup, SecretDiff, SecretGuardRecord,
     SessionEnd, SessionLink, SessionPath, StreamLink, SystemClock, Unchanged, Written,
