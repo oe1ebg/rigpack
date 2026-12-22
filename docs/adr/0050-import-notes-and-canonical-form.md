@@ -1,6 +1,6 @@
 # 0050. Notes from every import, and a canonical form that the round trip accepts
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-12-21)
 **Date:** 2026-12-21
 
 ## Context
