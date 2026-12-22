@@ -41,12 +41,3 @@ Tests: tools/tests/test_check_coverage_rust.py, tools/tests/test_check_coverage_
 #### Scenario: A gate line or branch is missed
 - **WHEN** one line of the Rust gate or one branch of the Python twin is not covered in the coverage run
 - **THEN** `tools/ci.sh --coverage` fails
-
-### Requirement: R16.5 Unit tier under five minutes
-`tools/ci.sh` (unit tier) SHALL finish in under 5 minutes on a laptop.
-
-Tests: no test
-
-#### Scenario: Unit tier on a laptop
-- **WHEN** `tools/ci.sh` runs on a laptop
-- **THEN** it finishes in under 5 minutes

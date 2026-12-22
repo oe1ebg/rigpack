@@ -435,6 +435,57 @@ fn a_secret_in_clear_in_a_document_imports_without_a_source() {
     assert_eq!(KIT.import(&doc, &ImportOptions::default()).unwrap(), img);
 }
 
+/// R20.5: one secret in clear and one redacted, imported without a source. The refusal names the redacted path and
+/// holds no value, not the one in clear either.
+#[test]
+fn a_mixed_document_without_a_source_is_refused_at_the_redacted_path_without_any_value() {
+    let img = demo_image();
+    let (p, mut doc) = export(&img);
+    doc["settings"]["pin"] = json!(1234); // the PIN in clear; the vault stays redacted
+    assert_eq!(crate::secrets::markers(&doc).len(), 1);
+    let e = KIT
+        .import(&doc, &ImportOptions::default())
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("1 redacted secret value(s)"), "{e}");
+    assert!(e.contains("unknown_hex[name=vault,offset=68]"), "{e}");
+    assert!(!e.contains("settings.pin"), "{e}");
+    assert!(!e.contains("1234") && !e.contains("09080706"), "{e}");
+    // with the original as the source the same document builds the original bytes
+    let opts = ImportOptions {
+        secrets: SecretsSource::Original(p.secrets()),
+        ..ImportOptions::default()
+    };
+    assert_eq!(KIT.import(&doc, &opts).unwrap(), img);
+}
+
+/// R20.1 and R20.7: a secret given in clear is built into the file, and the export of that file holds the marker at
+/// the field, in the plain and in the lossless mode, and not the value.
+#[test]
+fn an_export_of_a_file_built_from_a_secret_in_clear_holds_the_marker_not_the_value() {
+    let img = demo_image();
+    let (p, mut doc) = export(&img);
+    crate::secrets::fill(&mut doc, &SecretsSource::Original(p.secrets())).unwrap();
+    doc["settings"]["pin"] = json!(4321);
+    let built = KIT.import(&doc, &ImportOptions::default()).unwrap();
+    assert_ne!(built, img, "the built file holds the given value");
+    let again = KIT.parse(&built).unwrap();
+    assert_eq!(again.secrets().get("settings.pin"), Some(&json!(4321)));
+    for mode in [ExportMode::Plain, ExportMode::Lossless] {
+        let out = again.export(ExportOptions { mode }).unwrap();
+        assert_eq!(
+            out["settings"]["pin"],
+            json!({"redacted": true}),
+            "{mode:?}"
+        );
+        let text = serde_json::to_string(&out).unwrap() + &crate::yaml::document_to_yaml(&out);
+        assert!(
+            !text.contains("4321") && !text.contains("09080706"),
+            "{mode:?}: {text}"
+        );
+    }
+}
+
 #[test]
 fn import_finds_its_format_or_says_why_not() {
     let (p, doc) = export(&demo_image());
