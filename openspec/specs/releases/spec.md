@@ -25,7 +25,7 @@ Tests: tools/tests/test_release_workflow.py, tools/tests/test_release.py
 - **THEN** it creates a draft release with the source archive and `SHA256SUMS`
 
 ### Requirement: R17.3 A tag builds every artefact
-A tag SHALL build every artefact of the test product: the wheel, the npm tarball and the binary `rigpack-testkit`.
+A tag SHALL build every artefact of the test product: the wheel, the npm tarball and the binary `rigpack-testkit`, as workflow artifacts only. These files SHALL NOT be attached to the release: the draft release gets only the source archive and `SHA256SUMS`.
 
 Tests: tools/tests/test_release_workflow.py
 
@@ -34,7 +34,7 @@ Tests: tools/tests/test_release_workflow.py
 - **THEN** it builds the wheel, the npm tarball of `packages/rigpack-js` and `rigpack-testkit` as workflow artifacts
 
 ### Requirement: R17.4 npm packages and Cargo consumers
-Products SHALL publish their npm packages to GitHub Packages, and Cargo consumers SHALL pin a tag; the kit publishes no package itself ([ADR 0029](../../../docs/adr/0029-releases.md)).
+Products SHALL publish their packages, and the kit SHALL publish no package ([ADR 0029](../../../docs/adr/0029-releases.md)). Cargo consumers SHALL pin a tag.
 
 Tests: no test
 

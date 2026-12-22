@@ -24,17 +24,21 @@ Tests: crates/rigpack-proto/src/tests/clone.rs, crates/rigpack-proto/src/tests/l
 - **WHEN** a `toyclone` read is fed in chunks of one byte, and again in one chunk
 - **THEN** both runs return the same actions
 
-### Requirement: R8.3 A machine returns six kinds of action
-A machine SHALL return the actions `Send`, `Wait`, `Progress`, `SaveBackup`, `Done` and `Failed`.
+### Requirement: R8.3 The actions of a machine
+A machine SHALL return the actions `Configure`, `Send`, `Serve`, `Wait`, `Progress`, `SaveBackup`, `Done` and `Failed`. `Serve` SHALL be the typed data frame of a request-driven write and never a plain `Send`.
 
-Tests: crates/rigpack-proto/src/tests/clone.rs
+Tests: crates/rigpack-proto/src/tests/clone.rs, crates/rigpack-proto/src/tests/request_write.rs
 
 #### Scenario: A write saves the backup first
 - **WHEN** a `toyclone` write runs
 - **THEN** the machine returns `SaveBackup` before the first block write and `Progress` for each block
 
+#### Scenario: A request-driven write serves its data
+- **WHEN** a request-driven write answers a request for data
+- **THEN** the machine returns the data frame as `Serve` and not as `Send`
+
 ### Requirement: R8.4 A machine returns transport settings
-A machine SHALL return the transport settings as an action, in addition to the six kinds.
+A machine SHALL return the transport settings as the action `Configure`. `Configure` SHALL come at most once before the first `Send`, and after that only right after an accepted rate-change answer.
 
 Tests: crates/rigpack-proto/src/tests/clone.rs
 
@@ -43,7 +47,7 @@ Tests: crates/rigpack-proto/src/tests/clone.rs
 - **THEN** the first action is `Configure` with the serial settings of the spec, before any `Send`
 
 ### Requirement: R8.5 Framers are pluggable
-The framers SHALL be pluggable, with the kinds terminator, length-prefixed and fixed-size.
+The framers SHALL be pluggable, with the kinds terminator, length-prefixed, fixed-size and padded. The padded framer SHALL be a length-prefixed variant that releases a frame at the idle gap and drops padding up to a declared maximum.
 
 Tests: crates/rigpack-proto/src/tests/framer.rs
 
@@ -54,6 +58,10 @@ Tests: crates/rigpack-proto/src/tests/framer.rs
 #### Scenario: A length-prefixed frame
 - **WHEN** a `toypacket` answer arrives with its length field
 - **THEN** the framer returns one frame of the declared length
+
+#### Scenario: A padded frame
+- **WHEN** a padded answer is followed by padding bytes and the line idles
+- **THEN** the framer releases the frame at the idle gap and drops the padding, and more padding than the declared maximum is a framing error
 
 ### Requirement: R8.6 The block clone machine takes its plan from the spec
 The block clone machine kind SHALL take its plan from the spec, and its hooks SHALL be code.
@@ -74,7 +82,7 @@ Tests: crates/rigpack-proto/src/tests/live.rs, crates/rigpack-proto/src/tests/li
 - **THEN** the machine sends three frames in order, one at a time
 
 ### Requirement: R8.8 The machines reproduce the recorded frame sequences
-The machines of the synthetic packs SHALL reproduce their recorded frame sequences exactly.
+The machines of the synthetic packs SHALL reproduce their recorded frame sequences exactly. The integration tier of `rigpack-proto` SHALL replay the recorded `toyclone` frame sequences, and the integration tier of the `toypacket` pack SHALL replay the `toypacket` machines.
 
 Tests: crates/rigpack-proto/tests/integration/main.rs, packs/toypacket/tests/integration/radio.rs
 
@@ -86,10 +94,14 @@ Tests: crates/rigpack-proto/tests/integration/main.rs, packs/toypacket/tests/int
 - **WHEN** one byte of an expected frame is changed
 - **THEN** the replay fails
 
-### Requirement: R8.9 Each fault ends in its documented failure reason
-A timeout, a NAK, a short answer, a checksum error and a disconnect SHALL each end in the documented `Failed` reason.
+#### Scenario: The toypacket replay
+- **WHEN** the `toypacket` machines run against their recorded transcripts in the pack's integration tier
+- **THEN** the machines send exactly the recorded frames
 
-Tests: crates/rigpack-proto/tests/integration/main.rs, crates/rigpack-proto/src/tests/clone.rs
+### Requirement: R8.9 Each fault ends in its documented failure reason
+A fault SHALL end in a `Failed` action with one reason of a closed list with stable codes: `timeout`, `nak`, `short-answer`, `checksum`, `disconnected`, `unexpected-answer` and `image-size`.
+
+Tests: crates/rigpack-proto/tests/integration/main.rs, crates/rigpack-proto/src/tests/clone.rs, crates/rigpack-proto/src/tests/framer.rs
 
 #### Scenario: Timeout
 - **WHEN** the radio does not answer before the deadline
@@ -110,3 +122,15 @@ Tests: crates/rigpack-proto/tests/integration/main.rs, crates/rigpack-proto/src/
 #### Scenario: Disconnect
 - **WHEN** the caller reports that the radio is gone
 - **THEN** the run ends with `Failed` and the reason `disconnected`
+
+#### Scenario: Unexpected answer
+- **WHEN** a complete answer has the wrong form
+- **THEN** the run ends with `Failed` and the reason `unexpected-answer`
+
+#### Scenario: Image size
+- **WHEN** the image to write does not have the size of the plan
+- **THEN** the run ends with `Failed` and the reason `image-size`
+
+#### Scenario: The list is closed
+- **WHEN** the reasons of `Failed` are listed
+- **THEN** the list is the seven reasons of the requirement with their stable codes

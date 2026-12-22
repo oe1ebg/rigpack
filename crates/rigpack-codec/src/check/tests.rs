@@ -550,3 +550,26 @@ mod canonical {
         }
     }
 }
+
+#[test]
+fn the_generic_codes_are_the_thirteen_of_the_requirement_in_order() {
+    assert_eq!(
+        codes::ALL,
+        [
+            "structure",
+            "unknown-bytes",
+            "known-undecoded",
+            "value",
+            "unknown-version",
+            "round-trip",
+            "unverified-model",
+            "unknown-model",
+            "dangling-reference",
+            "ineligible-target",
+            "table-full",
+            "min-live",
+            "min-members",
+        ]
+    );
+    assert!(!codes::ALL.contains(&codes::FIELD_NOT_EDITABLE));
+}

@@ -6,8 +6,8 @@ Table edits change the entries of a table in a document and keep the rest of the
 
 ## Requirements
 
-### Requirement: R21.1 Add, delete and reorder entries
-The kit SHALL add, delete and reorder (move) entries of a table that the dictionary describes. See [ARCHITECTURE](../../../docs/ARCHITECTURE.md).
+### Requirement: R21.1 The edit kinds
+The kit SHALL offer these edit kinds for a table that the dictionary describes: add, delete, move (reorder), duplicate, set and set-many. Set-many SHALL apply every item or none. See [ARCHITECTURE](../../../docs/ARCHITECTURE.md).
 
 Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api_tests.rs, packs/toyclone/tests/integration/main.rs
 
@@ -23,10 +23,18 @@ Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api
 - **WHEN** an entry is moved to another place
 - **THEN** the entries are in the new order and the secrets stay with their entries
 
-### Requirement: R21.2 References are renumbered
-Every reference to an entry of a table SHALL be renumbered, or follow the delete policy of the dictionary, when an edit changes that entry.
+#### Scenario: Duplicate
+- **WHEN** an entry is duplicated
+- **THEN** the table has a new entry with the values of the source and the request is validated like an add
 
-Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api_tests.rs
+#### Scenario: Set-many applies all or none
+- **WHEN** a set-many has one item that is refused
+- **THEN** no item is applied and the input bytes stay unchanged
+
+### Requirement: R21.2 References are renumbered
+Every reference to an entry of a table SHALL be renumbered, or SHALL follow the delete policy that the dictionary declares for it, when an edit changes that entry. The policies are `refuse`, `clear`, `drop`, `gap` and `fallback` (ADR 0016, ADR 0046). A delete that clears a reference by its policy SHALL NOT be refused.
+
+Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api_tests.rs, crates/rigpack-codec/src/edit_limits_tests.rs
 
 #### Scenario: Add renumbers a reference
 - **WHEN** an entry is added before the entry that a setting names
@@ -37,8 +45,16 @@ Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api
 - **THEN** the setting follows the entry
 
 #### Scenario: Delete clears
-- **WHEN** an entry that a setting names is deleted
-- **THEN** the setting takes the value that the delete policy of the dictionary gives
+- **WHEN** an entry that a setting names is deleted and the policy is `clear`
+- **THEN** the setting takes the none value and the delete is not refused
+
+#### Scenario: Delete is refused by policy
+- **WHEN** an entry is deleted while a reference with the policy `refuse` names it
+- **THEN** the delete is refused
+
+#### Scenario: Delete takes the fallback
+- **WHEN** an entry that a reference names is deleted and the policy is `fallback`
+- **THEN** the reference takes the fallback member, renumbered
 
 ### Requirement: R21.3 Derived values are recomputed
 Derived values SHALL be recomputed after an edit, as the derived-field rules of the dictionary describe.
@@ -71,10 +87,10 @@ Tests: packs/toyclone/tests/integration/main.rs, packs/toypacket/tests/integrati
 - **WHEN** an empty list of edits is applied to a fixture
 - **THEN** the fixture comes back unchanged
 
-### Requirement: R21.6 A dangling reference is refused
-An edit that would leave a reference that dangles SHALL be refused with a finding, and no bytes are built.
+### Requirement: R21.6 A refused edit gives a finding
+An edit SHALL be refused with a finding, and no bytes SHALL be built, when a set of a reference names no live entry (`dangling-reference`) or no eligible target (`ineligible-target`), or when a list limit fails (`table-full`, `min-live`, `min-members`) (ADR 0016, ADR 0046).
 
-Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api_tests.rs
+Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api_tests.rs, crates/rigpack-codec/src/edit_limits_tests.rs
 
 #### Scenario: A setting names no live entry
 - **WHEN** a setting is set to the number of an entry that is not live
@@ -83,3 +99,7 @@ Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api
 #### Scenario: A delete below the minimum
 - **WHEN** a delete would leave fewer live entries than the table needs
 - **THEN** the edit is refused with the finding `min-live` and the input bytes stay unchanged
+
+#### Scenario: An add at capacity
+- **WHEN** an entry is added to a table that has no free slot
+- **THEN** the edit is refused with the finding `table-full`

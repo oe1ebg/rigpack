@@ -2,12 +2,12 @@
 
 ## Purpose
 
-The check framework reports problems in a file or a document as findings. It gives every finding a code, an offset and a region, and lets a pack add its own rules and codes.
+The check framework reports problems in a file or a document as findings. It gives every finding a code and a region, and an offset or a path, and lets a pack add its own rules and codes.
 
 ## Requirements
 
 ### Requirement: R6.1 Generic finding codes
-The check framework SHALL provide the generic finding codes `structure`, `unknown-bytes`, `known-undecoded`, `value`, `unknown-version` and `round-trip`. See [ARCHITECTURE](../../../docs/ARCHITECTURE.md).
+The check framework SHALL provide the 13 generic finding codes, in this order: `structure`, `unknown-bytes`, `known-undecoded`, `value`, `unknown-version`, `round-trip`, `unverified-model`, `unknown-model`, `dangling-reference`, `ineligible-target`, `table-full`, `min-live`, `min-members`. `field-not-editable` SHALL be a code of the edit API, not a generic check code.
 
 Tests: crates/rigpack-codec/src/check/tests.rs, crates/rigpack-codec/src/check/accounting_tests.rs
 
@@ -31,6 +31,10 @@ Tests: crates/rigpack-codec/src/check/tests.rs, crates/rigpack-codec/src/check/a
 - **WHEN** parsing and building a file does not give the file back
 - **THEN** the check reports `round-trip` with the first differing offset
 
+#### Scenario: The list of generic codes
+- **WHEN** the list of generic codes is read from the code
+- **THEN** it equals the 13 codes of the requirement in order, and `field-not-editable` is not one of them
+
 ### Requirement: R6.2 Packs add rules and codes
 A pack SHALL be able to add check rules with its own codes in its `check.json`. A rule SHALL use a generic code or a code that the pack defines.
 
@@ -44,8 +48,8 @@ Tests: crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-codec/src/check/te
 - **WHEN** a pack's rules run over a file
 - **THEN** the engine runs them by input and format and stops after a fatal finding
 
-### Requirement: R6.3 Every finding has a code, an offset and a region
-Each finding SHALL have a code, an offset and a region. A finding about a document has no byte offset and names a path instead.
+### Requirement: R6.3 Every finding has a code, a region and an offset or a path
+Each finding SHALL have a code and a region, and an offset, or a JSON path for a finding about a document, which then has no offset.
 
 Tests: crates/rigpack-codec/src/check/tests.rs
 
