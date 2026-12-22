@@ -18,15 +18,24 @@ def norm(text):
     return re.sub(r'\s+', ' ', text)
 
 
+def capability(name):
+    """The text of one capability of the requirements (the old R<n> row is now a capability file)."""
+    return read('openspec/specs/%s/spec.md' % name)
+
+
+def all_capabilities():
+    return '\n'.join(read(str(p.relative_to(ROOT))) for p in sorted((ROOT / 'openspec' / 'specs').glob('*/spec.md')))
+
+
 def r9_row():
-    return next(line for line in read('SPEC.md').splitlines() if line.startswith('| R9 |'))
+    return capability('gate')
 
 
 def test_write_path_rule_is_the_same_everywhere():
     for text in (r9_row(), read('AGENTS.md'), read('docs/SAFETY.md'),
                  read('docs/adr/0012-gate-matcher-model-and-image-write-policy.md')):
         assert 'plus the read path' in norm(text)
-    for text in (read('SPEC.md'), read('AGENTS.md')):
+    for text in (read('openspec/project.md'), all_capabilities(), read('AGENTS.md')):
         flat = norm(text)
         assert 'write path only its `write_set`' not in flat
         assert 'write path admits only its `write_set`' not in flat
@@ -55,7 +64,7 @@ def test_adr_0014_is_accepted_and_0008_is_marked_superseded():
 
 
 def test_status_lives_in_the_spec_verdict_only():
-    verdict = next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
+    verdict = next(line for line in read('openspec/project.md').splitlines() if line.startswith('**Verdict:**'))
     assert 'K1 done' in verdict and 'K2 done in rigpack' in verdict
     assert 'K4 done' in verdict
     assert '**Status:**' not in read('AGENTS.md')
@@ -76,12 +85,12 @@ PLANNED_COUNT = 7
 
 
 def test_verdict_pins_the_capability_row_claim():
-    verdict = next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
+    verdict = next(line for line in read('openspec/project.md').splitlines() if line.startswith('**Verdict:**'))
     assert VERDICT_CLAIM in verdict
     assert 'every capability row covered' not in verdict
     assert 'planned for 1.0 by ADR 0033' not in verdict
     assert verdict.count('next:') == 1 and NEXT_CLAIM in verdict
-    assert 'Updated:** 2026-12-06' in read('SPEC.md').splitlines()[2]
+    assert 'Updated:** 2026-12-22' in read('openspec/project.md').splitlines()[2]
 
 
 def _capability_shape_errors(caps, spec):
@@ -123,7 +132,7 @@ def _capability_shape_errors(caps, spec):
 
 
 def test_capability_rows_have_the_r19_shape():
-    caps, spec = read('docs/CAPABILITIES.md'), read('SPEC.md')
+    caps, spec = read('docs/CAPABILITIES.md'), read('openspec/project.md')
     assert _capability_shape_errors(caps, spec) == []
     for ident in ('F1', 'F23', 'P1', 'P20'):
         row = next(line for line in caps.splitlines() if line.startswith('| %s |' % ident))
@@ -132,7 +141,7 @@ def test_capability_rows_have_the_r19_shape():
 
 
 def test_capability_shape_check_catches_damage():
-    caps, spec = read('docs/CAPABILITIES.md'), read('SPEC.md')
+    caps, spec = read('docs/CAPABILITIES.md'), read('openspec/project.md')
     lines = caps.splitlines()
     p5 = next(i for i, line in enumerate(lines) if line.startswith('| P5 |'))
     p6 = p5 + 1
@@ -383,13 +392,12 @@ def test_safety_agents_and_spec_agree_on_the_default_backup_folder():
     agents = norm(read('AGENTS.md'))
     assert 'default backup folder' in agents
     assert 'A live write needs an explicit flag and a backup directory' not in agents
-    spec = read('SPEC.md')
-    r10 = next(line for line in spec.splitlines() if line.startswith('| R10 |'))
-    r14 = next(line for line in spec.splitlines() if line.startswith('| R14 |'))
+    r10 = capability('transports-driver')
+    r14 = capability('mcp-shell')
     assert 'default backup folder' in r10 and 'a live write needs an explicit flag and a backup directory' not in r10
     assert 'A live write without a backup directory is refused' not in r10
     assert '`--allow-write`, `--backup-dir` and a plan token' not in r14 and 'optional override' in r14
-    notes = [line for line in read('SPEC.notes.md').splitlines() if line.startswith('2026-11-24') and 'ADR 0022' in line]
+    notes = [line for line in read('openspec/notes.md').splitlines() if line.startswith('2026-11-24') and 'ADR 0022' in line]
     assert len(notes) == 1
 
 
@@ -473,7 +481,7 @@ def test_capability_rows_p26_and_p34_link_their_adrs_p34_covered():
 
 
 def test_spec_notes_last_line_records_the_adr_proposals():
-    lines = read('SPEC.notes.md').splitlines()
+    lines = read('openspec/notes.md').splitlines()
     assert any(
         line.startswith('2026-11-25') and 'ADR 0026' in line and 'ADR 0027' in line
         for line in lines
@@ -504,7 +512,7 @@ def test_adr_0029_is_accepted_in_the_file_and_the_index():
 
 
 def _verdict():
-    return next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
+    return next(line for line in read('openspec/project.md').splitlines() if line.startswith('**Verdict:**'))
 
 
 def test_verdict_says_k3_is_done_and_the_next_items_lead_to_1_0():
@@ -524,7 +532,7 @@ def test_verdict_says_k3_is_done_and_the_next_items_lead_to_1_0():
 
 
 def test_the_close_check_is_one_entry_with_six_met_rows():
-    lines = read('SPEC.notes.md').splitlines()
+    lines = read('openspec/notes.md').splitlines()
     entries = [i for i, line in enumerate(lines)
                if re.match(r'\d{4}-\d{2}-\d{2} K3 close check against ADR 0031 section 9', line)]
     assert len(entries) == 1
@@ -541,7 +549,7 @@ def test_the_close_check_is_one_entry_with_six_met_rows():
 
 def test_no_doc_says_the_edit_functions_are_wasm_js_only_or_the_tools_are_missing():
     import glob
-    paths = ['AGENTS.md', 'SPEC.md', 'README.md'] + sorted(
+    paths = ['AGENTS.md', 'openspec/project.md', 'README.md'] + sorted(
         str(pathlib.Path(p).relative_to(ROOT)) for p in glob.glob(str(ROOT / 'docs' / '*.md')))
     for rel in paths:
         if not (ROOT / rel).is_file():
@@ -562,7 +570,7 @@ def test_testkit_npm_lines_are_current():
 
 
 def test_spec_notes_record_the_k3_check_with_a_table():
-    lines = read('SPEC.notes.md').splitlines()
+    lines = read('openspec/notes.md').splitlines()
     entries = [i for i, line in enumerate(lines) if re.match(r'\d{4}-\d{2}-\d{2} K3 check against SPEC', line)]
     assert len(entries) == 1
     rest = lines[entries[0] + 1:]
@@ -583,10 +591,17 @@ def test_adr_0031_is_accepted_and_r13_carries_its_wording_word_for_word():
     row = next(line for line in read('docs/adr/README.md').splitlines() if line.startswith('| [0031]'))
     assert row.endswith('| accepted (owner, 2026-11-27) | 2026-11-27 |')
     assert R13_WORDING in norm(adr)
-    r13 = next(line for line in read('SPEC.md').splitlines() if line.startswith('| R13 |'))
-    assert R13_WORDING in r13
-    assert "jayt's exit codes and `--json`" in r13 and 'A product sets the binary name and the packs' in r13
-    assert 'The test CLI runs every subcommand against the synthetic fixtures and fake radios.' in r13
+    # The one sentence of the old R13 row is split over R13.3 to R13.7 of the capability `cli-shell`.
+    r13 = norm(capability('cli-shell'))
+    for piece in ('The CLI SHALL have the file subcommands, the radio subcommands and the `mcp` subcommand.',
+                  'The CLI SHALL have the lookup subcommands `lookup`, `search`, `describe`, `version` and `link`.',
+                  'The CLI SHALL have the edit subcommands `channels` (list, get, set, delete) and `settings` (get, set).',
+                  'Edit subcommands SHALL write to a named file or to stdout and SHALL NOT change their input',
+                  'The `ports` subcommand SHALL show the port class'):
+        assert piece in r13, piece
+    assert "jayt's exit codes" in r13 and '`--json`' in r13
+    assert 'a product SHALL set the binary name and the packs' in r13
+    assert 'The test CLI SHALL run every subcommand against the synthetic fixtures and fake radios.' in r13
     for n in (name, '0021-mcp-shell-tiers-plan-tokens-and-in-process-serving.md'):
         out = subprocess.run(['git', 'diff', '--unified=0', 'HEAD', '--', 'docs/adr/' + n], cwd=ROOT,
                              capture_output=True, text=True, encoding='utf-8')
@@ -615,7 +630,7 @@ def test_capability_row_p26_is_covered_and_says_the_driver_checks_before_the_gat
     for name in ('tests::request_write', 'radio_tests::request_driven', 'request_write_tests', 'served-bytes-differ',
                  'tests/integration/request_write.rs', 'success', 'out_of_image', 'toypacket'):
         assert name in row, name
-    verdict = next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
+    verdict = next(line for line in read('openspec/project.md').splitlines() if line.startswith('**Verdict:**'))
     assert 'P25, P26, P27' in verdict
 
 
@@ -652,7 +667,7 @@ def test_capability_row_p30_is_covered_and_names_its_tests_and_scenarios():
                  'live-link-not-opted-in', 'live-interrupted', 'live-restore-failed', 'interrupt_before_set',
                  'restore_after_error', 'DriverPack::live_set_options', 'TC1C'):
         assert name in row, name
-    verdict = next(line for line in read('SPEC.md').splitlines() if line.startswith('**Verdict:**'))
+    verdict = next(line for line in read('openspec/project.md').splitlines() if line.startswith('**Verdict:**'))
     assert 'P29, P30, P31, P32' in verdict and 'no capability row of ADR 0032 stays planned' in verdict
 
 
@@ -748,7 +763,7 @@ def test_capability_row_p52_is_covered_and_names_tests_in_both_tiers():
     assert 'owner\'s decision of 2026-12-01' in adr_index
     for rel in ('AGENTS.md', 'docs/ARCHITECTURE.md'):
         assert 'operator' in norm(read(rel)), rel
-    notes = read('SPEC.notes.md').splitlines()
+    notes = read('openspec/notes.md').splitlines()
     assert sum(1 for line in notes if line.startswith('2026-12-01 WP20 ')) == 1
 
 
@@ -917,14 +932,14 @@ def test_the_development_guide_describes_the_freeze_check_and_the_log_ends_with_
     for word in ('check_schema_freeze.py', 'spec/schema/frozen.json', 'approval line', '`owner`', '`date`', '`schema`',
                  '`change`', '--base REF', 'origin/main', 'fails in every environment', 'protected path'):
         assert word in text, word
-    notes = read('SPEC.notes.md').splitlines()
+    notes = read('openspec/notes.md').splitlines()
     wp3 = [i for i, line in enumerate(notes) if line.startswith('2026-12-10 ADR 0041 step 2, WP3 ')]
     assert len(wp3) == 1 and notes[wp3[0] - 1].startswith('2026-12-10 ADR 0041 step 2, WP2 ')
     assert 'ADR 0005' in notes[wp3[0]] and 'not edited' in notes[wp3[0]]
 
 
 def test_the_freeze_wording_is_in_spec_and_the_docs():
-    spec = read('SPEC.md')
+    spec = read('openspec/project.md')
     row = next(line for line in spec.splitlines() if line.startswith('| 1.0 |'))
     assert 'reads a radio through the kit' in row and row.endswith('| tagged `v1.0.0` |')
     assert 'ADR 0041' in row and 'spec/schema/frozen.json' in row and 'frozen at major 1' in row
@@ -962,10 +977,10 @@ def test_the_ui_write_panel_is_described_the_same_in_every_text():
     for word in ('The UI write workflow', 'the core stays the only authority', 'expectedPlan', 'plan-differs', 'change secret',
                  'requestBackup', 'there is no retry control', 'only the advanced shell has the control'):
         assert word.lower() in safety.lower(), word
-    spec = read('SPEC.md')
-    row = next(line for line in spec.splitlines() if line.startswith('| R15 |'))
+    row = capability('ui-shell')
     assert 'no control changes a radio until a write-safety ADR' not in row
-    for word in ('ADR 0044', 'the simplified shell has no write control', 'restore, live get and live set stay out of the UI'):
+    for word in ('ADR 0044', 'The simplified shell SHALL have no write control',
+                 'Restore, live get and live set SHALL stay out of the UI'):
         assert word in row, word
     for name in ('packages/rigpack-ui/README.md', 'packages/rigpack-ui/tests/e2e/README.md', 'docs/ARCHITECTURE.md',
                  'docs/DEVELOPMENT.md', 'AGENTS.md'):
@@ -975,7 +990,7 @@ def test_the_ui_write_panel_is_described_the_same_in_every_text():
     for name in ('packages/rigpack-ui/README.md', 'docs/ARCHITECTURE.md', 'AGENTS.md'):
         assert 'requestBackup' in read(name), name
     assert 'read only, with an e2e test' not in read('AGENTS.md')
-    notes = [line for line in read('SPEC.notes.md').splitlines() if line.startswith('2026-12-15 UI workstream step 5 ')]
+    notes = [line for line in read('openspec/notes.md').splitlines() if line.startswith('2026-12-15 UI workstream step 5 ')]
     assert len(notes) == 1
 
 

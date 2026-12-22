@@ -80,6 +80,23 @@ maintenance (`maintenance.auto`, through `GIT_CONFIG_*`) for its commands: a det
 repository while it is cloned. The browser tier and the UI end-to-end test
 stay part of `--integration` and need an installed Chromium; the runbook installs no browser.
 
+## Requirements (OpenSpec)
+
+The requirements are kept with OpenSpec (ADR 0051). In this repository "spec" means the pack spec, so OpenSpec is always
+called "the requirements". The CLI `@fission-ai/openspec` is pinned in the workspace package `tools/reqs`; `pnpm install` installs it.
+
+- `just reqs ARGS` runs the pinned CLI with telemetry off (`just reqs list --specs`, `just reqs new change NAME`).
+- `just reqs-validate` validates every capability (strict) and the archived changes.
+- `tools/ci.sh` runs the same two validations in the javascript step, after the install. `--skip-text-checks` skips them. They
+  are skipped with a note while `openspec/specs/` has no capability.
+- `tools/tests/test_requirements.py` checks the house rules of `openspec/config.yaml` without Node: the ID `R<n>.<m>`, SHALL,
+  a scenario with WHEN and THEN, one `Tests:` line with existing paths, and tests of both tiers for R8, R9, R10, R12, R13 and R14.
+
+The change cycle: every change of behaviour is a change `openspec/changes/<issue>-<slug>/` (proposal, delta of the requirements,
+design, tasks). It is built and archived (`just reqs archive <name>`) in the same pull request. A refactor, a tooling, CI or
+docs change needs none. A hard-to-reverse decision is an ADR; the design of a change links it and does not restate it. The
+agent skills are in `.agents/skills/openspec-*`, linked from `.claude/skills/`; they call the CLI through `just reqs`.
+
 ## The deny list
 
 The deny list holds words and paths that must never appear in this repository. It is not stored here. It lives in the

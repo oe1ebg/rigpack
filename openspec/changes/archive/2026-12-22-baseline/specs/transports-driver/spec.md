@@ -1,0 +1,147 @@
+## Purpose
+
+The transports and the driver of `rigpack-io` (SPEC R10): the transport traits and their implementations, and the write rules that the driver enforces. See [docs/SAFETY.md](../../../docs/SAFETY.md) for the invariants and the error codes.
+
+## ADDED Requirements
+
+### Requirement: R10.1 Transport traits for streams and packets
+`rigpack-io` SHALL have transport traits for byte streams and for packets, with control transfers. See [ADR 0013](../../../docs/adr/0013-usb-transport.md) and [ADR 0015](../../../docs/adr/0015-vendor-control-requests-and-packet-stream-adapter.md).
+
+Tests: crates/rigpack-io/src/transport.rs, crates/rigpack-io/src/tests/fake.rs, crates/rigpack-io/tests/integration/main.rs
+
+#### Scenario: A control is applied on both kinds of transport
+- **WHEN** a control is applied to the fake byte-stream transport and to the fake packet transport
+- **THEN** each fake applies and records it
+
+### Requirement: R10.2 Serial transport
+`rigpack-io` SHALL implement a serial transport.
+
+Tests: crates/rigpack-io/src/tests/serial.rs
+
+#### Scenario: The serial transport sends a gated frame
+- **WHEN** the serial transport sends a gated frame over a test double of a serial port
+- **THEN** the port receives exactly the bytes of that frame, once
+
+### Requirement: R10.3 USB bulk transport behind a feature
+`rigpack-io` SHALL implement a USB bulk transport behind a feature. See [ADR 0013](../../../docs/adr/0013-usb-transport.md).
+
+Tests: crates/rigpack-io/src/tests/usb.rs, crates/rigpack-io/tests/integration/usb.rs
+
+#### Scenario: The USB transport is built only with its feature
+- **WHEN** `rigpack-io` is built without the `usb` feature
+- **THEN** the build has no USB bulk transport
+
+#### Scenario: A gated frame is one bulk transfer
+- **WHEN** the USB transport, built with the `usb` feature, sends a frame of the `toyclone` gate over the fake USB backend
+- **THEN** the frame goes out as one OUT transfer on the declared endpoint
+
+### Requirement: R10.4 Fake transport with a virtual clock
+`rigpack-io` SHALL implement a fake transport with a virtual clock.
+
+Tests: crates/rigpack-io/src/tests/fake.rs, crates/rigpack-io/tests/integration/timing.rs
+
+#### Scenario: A wait without an answer ends at its deadline
+- **WHEN** a session waits on the fake transport and the fake radio does not answer
+- **THEN** the wait ends at its deadline on the virtual clock, without real time passing
+
+### Requirement: R10.5 Transcript record and replay
+`rigpack-io` SHALL implement transcript record and replay.
+
+Tests: crates/rigpack-io/src/tests/transcript.rs, crates/rigpack-io/src/tests/capture.rs, crates/rigpack-io/tests/integration/driver.rs
+
+#### Scenario: A recorded transcript replays
+- **WHEN** a transcript of a `toyclone` session is recorded, saved, loaded and replayed through a fake transport
+- **THEN** the replay gives the recorded frames
+
+### Requirement: R10.6 Error injection
+`rigpack-io` SHALL implement error injection.
+
+Tests: crates/rigpack-io/src/tests/fake.rs, crates/rigpack-io/tests/integration/main.rs
+
+#### Scenario: An injected error ends the run
+- **WHEN** an error is injected at a block send of a `toyclone` sequence on the fake transport
+- **THEN** the run ends with the reason of the injected error
+
+### Requirement: R10.7 Dry run by default
+The driver SHALL enforce dry run by default. See invariant 3 of [docs/SAFETY.md](../../../docs/SAFETY.md).
+
+Tests: crates/rigpack-io/src/tests/driver.rs, crates/rigpack-io/tests/integration/ble_driver.rs
+
+#### Scenario: A write without the live flag sends nothing
+- **WHEN** a write to the fake `toyclone` radio runs without the live flag
+- **THEN** nothing is sent to the fake radio
+
+### Requirement: R10.8 A live write needs an explicit flag
+The driver SHALL enforce that a live write needs an explicit flag.
+
+Tests: crates/rigpack-io/src/tests/driver.rs, crates/rigpack-cli/tests/integration/radio.rs
+
+#### Scenario: Without the explicit flag no write frame is sent
+- **WHEN** a write to the fake `toyclone` radio is started without the explicit live flag
+- **THEN** no write frame reaches the fake radio
+
+### Requirement: R10.9 Full backup before every write
+The driver SHALL enforce a full backup read before every write. See invariants 4 and 5 of [docs/SAFETY.md](../../../docs/SAFETY.md).
+
+Tests: crates/rigpack-io/src/tests/driver.rs, crates/rigpack-io/tests/integration/driver.rs
+
+#### Scenario: A live write first reads the full backup
+- **WHEN** a live write to the fake `toyclone` radio runs
+- **THEN** the driver reads the full image as a backup before the first write frame
+
+### Requirement: R10.10 Backup in the named or the default backup folder
+The driver SHALL store the backup in the folder the user names or in the product's default backup folder. See [ADR 0022](../../../docs/adr/0022-default-backup-folder-for-live-writes-and-reads.md).
+
+Tests: crates/rigpack-io/src/tests/backup_dir.rs, crates/rigpack-cli/src/backup_dir_tests.rs, crates/rigpack-cli/tests/integration/radio.rs
+
+#### Scenario: Without a named folder the default backup folder is used
+- **WHEN** a live write to the fake `toyclone` radio names no backup folder
+- **THEN** the backup is stored in the product's default backup folder
+
+#### Scenario: A named folder overrides the default
+- **WHEN** a live write to the fake `toyclone` radio names a backup folder
+- **THEN** the backup is stored in that folder
+
+### Requirement: R10.11 The backup folder must accept files
+The backup folder SHALL accept files. See invariant 4 of [docs/SAFETY.md](../../../docs/SAFETY.md).
+
+Tests: crates/rigpack-io/src/tests/driver.rs, crates/rigpack-cli/src/backup_dir_tests.rs, crates/rigpack-cli/tests/integration/radio.rs
+
+#### Scenario: A backup folder that does not accept files
+- **WHEN** a live write to the fake `toyclone` radio has a backup folder that does not accept files
+- **THEN** the write is refused before any frame
+
+### Requirement: R10.12 Refusal on a mismatch
+The driver SHALL enforce refusal on a model, image-size or firmware mismatch. See invariant 6 of [docs/SAFETY.md](../../../docs/SAFETY.md).
+
+Tests: crates/rigpack-io/src/tests/driver.rs, crates/rigpack-io/tests/integration/driver.rs
+
+#### Scenario: A model mismatch is refused
+- **WHEN** the image is for another model than the fake `toyclone` radio holds
+- **THEN** the write is refused
+
+#### Scenario: An image-size mismatch is refused
+- **WHEN** the image has another size than the image of the fake `toyclone` radio
+- **THEN** the write is refused
+
+#### Scenario: A firmware mismatch is refused
+- **WHEN** the image is for another firmware than the fake `toyclone` radio has
+- **THEN** the write is refused
+
+### Requirement: R10.13 Read-back and compare after the write
+The driver SHALL enforce read-back and compare after the write. See invariant 7 of [docs/SAFETY.md](../../../docs/SAFETY.md).
+
+Tests: crates/rigpack-io/src/tests/driver.rs, crates/rigpack-io/src/driver/readback_tests.rs, crates/rigpack-io/tests/integration/driver.rs
+
+#### Scenario: A read-back difference ends with the documented error
+- **WHEN** the fake `toyclone` radio holds a different byte after the write
+- **THEN** the run ends with the documented error
+
+### Requirement: R10.14 Each rule has a test with the fake radios
+Each write rule of the driver SHALL have a test with the fake radios.
+
+Tests: crates/rigpack-io/src/tests/driver.rs, crates/rigpack-io/tests/integration/driver.rs
+
+#### Scenario: The driver scenarios run over the fake radios
+- **WHEN** the driver tests of `rigpack-io` run
+- **THEN** every write rule of R10.7 to R10.13 is checked by at least one test against a fake radio

@@ -95,7 +95,7 @@ def test_the_comms_section_spec_and_this_test_hold_no_deny_listed_word():
     from check_deny_list import patterns, scan
     sources = [
         ('docs/SEED.md (comms)', comms_section()),
-        ('SPEC.md', (ROOT / 'SPEC.md').read_text(encoding='utf-8')),
+        ('openspec/project.md', (ROOT / 'openspec' / 'project.md').read_text(encoding='utf-8')),
         ('test_seed_comms.py', pathlib.Path(__file__).read_text(encoding='utf-8')),
     ]
     assert scan(sources, patterns()) == []

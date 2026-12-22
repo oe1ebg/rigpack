@@ -1,0 +1,12 @@
+{
+  "name": "rigpack-reqs",
+  "private": true,
+  "version": "0.0.0",
+  "description": "The pinned OpenSpec CLI for the requirements in openspec/ (ADR 0051). Run it through `just reqs`; the script starts the CLI at the repository root.",
+  "scripts": {
+    "reqs": "cd ../.. && openspec"
+  },
+  "devDependencies": {
+    "@fission-ai/openspec": "2.4.1"
+  }
+}

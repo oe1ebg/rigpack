@@ -62,3 +62,12 @@ pre-commit:
 py:
     uv run --project products/testkit/py maturin develop -m products/testkit/py/Cargo.toml --features fake-radios
     uv run --project products/testkit/py pytest products/testkit/py/tests
+
+# the requirements (OpenSpec, ADR 0051): the pinned CLI with telemetry off; `just reqs list --specs`, `just reqs new change <name>`
+reqs *args:
+    @OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 pnpm --silent --filter rigpack-reqs run reqs {{args}}
+
+# validate the requirements, strict, and the archived changes (needs `pnpm install`)
+reqs-validate:
+    @just reqs validate --all --strict --no-interactive
+    @just reqs validate --archived --no-interactive

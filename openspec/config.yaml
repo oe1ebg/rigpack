@@ -1,0 +1,32 @@
+schema: spec-driven
+skillsScope: project
+
+# The requirements of rigpack (ADR 0051). In this repository "spec" means the pack spec; these files are "the requirements".
+context: |
+  rigpack is a radio-neutral kit. Products add radios to it as compile-time packs.
+  Read AGENTS.md first. The charter (goals, non-goals, glossary, risks, milestones) is openspec/project.md.
+  The safety invariants of docs/SAFETY.md win over any requirement.
+  Never name a real radio fact or any reference material. Scenarios use only the synthetic packs toyclone and toypacket.
+  The word "spec" means the pack spec (spec/, packs/*/spec). These files are called "the requirements".
+
+rules:
+  proposal:
+    - Name the issue and the capabilities that the change adds or changes.
+    - State what is out of scope.
+    - A change to R9 or R10 (the gate, the driver) says so in its first line, because it needs the owner.
+  specs:
+    - 'Title of a requirement: "R<n>.<m> <name>". R<n> is the number of the capability. IDs are unique and never renumbered.'
+    - One rule per requirement, with SHALL or SHALL NOT.
+    - At least one scenario with WHEN and THEN.
+    - 'Exactly one "Tests:" line, the last line of the requirement text before the scenarios. It names existing repository paths, or "Tests: no test".'
+    - Describe observable behaviour. For detail link docs/SAFETY.md, docs/PACKS.md, the schemas or an ADR. Do not restate them.
+  design:
+    - Link the ADR for a hard-to-reverse decision. Never restate it.
+  tasks:
+    - One task per step. Each task names the requirement IDs it serves.
+    - End with "just reqs-validate", "tools/ci.sh" and the archiving of the change.
+
+operations:
+  archive:
+    guidance:
+      - Archive the change in the same pull request that builds it.
