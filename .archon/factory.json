@@ -2,7 +2,11 @@
   "schema_version": 1,
   "profile": "product",
   "refresh_prs": true,
-  "requirement_pattern": "[RGK][0-9]+[a-z]?",
+  "spec_files": [
+    "openspec/project.md",
+    "openspec/specs/*/spec.md"
+  ],
+  "requirement_pattern": "[RGK][0-9]+(?:\\.[0-9]+)?[a-z]?",
   "required_tools": [
     "just",
     "uv",
