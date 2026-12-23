@@ -6,7 +6,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: R9.1 Read path admits only enabled read_allowlist entries
-The read path SHALL admit only the enabled entries of the pack's `read_allowlist`, plus only the lists that R9.17 and R9.18 name for it. Opt-ins, targets and bounds SHALL only narrow. See invariant 1 of [SAFETY](../../../docs/SAFETY.md) and [ADR 0012](../../../docs/adr/0012-gate-matcher-model-and-image-write-policy.md).
+The read path SHALL admit only the enabled entries of the pack's `read_allowlist`, plus only the lists that R9.17 and R9.18 name for it. Opt-ins, targets and bounds SHALL only narrow. See invariant 1 of [SAFETY](../../../docs/SAFETY.md), ADR 0012, ADR 0040 and the SAFETY section "Credential frames and the per-run secret".
 
 Tests: crates/rigpack-proto/src/tests/gate.rs, packs/toyclone/src/tests.rs, packs/toypacket/src/radio_tests.rs, packs/toypacket/tests/integration/radio.rs
 
@@ -19,7 +19,7 @@ Tests: crates/rigpack-proto/src/tests/gate.rs, packs/toyclone/src/tests.rs, pack
 - **THEN** the gate refuses it before it reaches the transport
 
 ### Requirement: R9.2 Write path admits write_set plus the read path
-The write path SHALL admit the enabled entries of its `write_set`, plus the read path, plus only the compiled-in lists that R9.17 and R9.18 name for the write path. Every set form outside the `write_set` SHALL be refused before it reaches a transport. See invariant 1 of [docs/SAFETY.md](../../../docs/SAFETY.md).
+The write path SHALL admit the enabled entries of its `write_set`, plus the read path, plus only the compiled-in lists that R9.17 and R9.18 name for the write path. Every set form outside the `write_set` SHALL be refused before it reaches a transport. See invariant 1 of [docs/SAFETY.md](../../../docs/SAFETY.md), ADR 0040 and the SAFETY section "Credential frames and the per-run secret".
 
 Tests: crates/rigpack-proto/src/tests/gate.rs, packs/toyclone/src/tests.rs, tools/tests/test_protocol_gate.py
 
@@ -163,7 +163,7 @@ Tests: crates/rigpack-proto/src/tests/gate.rs, packs/toyclone/tests/integration/
 ### Requirement: R9.19 The vendor corpus is exactly equal
 For every case of the `toyclone` vendor corpus, the decision of the Rust gate and its entry SHALL be exactly equal to the decision of the twin. The subset rule of R9.14 SHALL NOT apply to this corpus. See invariant 10 of [docs/SAFETY.md](../../../docs/SAFETY.md) and [ADR 0015](../../../docs/adr/0015-vendor-control-requests-and-packet-stream-adapter.md).
 
-Tests: crates/rigpack-conformance/src/gate.rs, packs/toyclone/tests/integration/main.rs
+Tests: crates/rigpack-conformance/src/gate.rs, packs/toyclone/tests/integration/main.rs, tools/tests/test_protocol_gate.py
 
 #### Scenario: A vendor decision is the twin's decision
 - **WHEN** the Rust gate checks a case of `conformance/toyclone/gate/vendor_corpus.json`

@@ -2,7 +2,7 @@
 
 The gate requirements R9.1 to R9.16 predate ADR 0015 (USB vendor control), ADR 0040 (credential allowlist) and the
 refinement model of ADR 0012. Some texts disagree with `docs/SAFETY.md` invariants 1 and 10 and with the code. This change
-aligns the words. It records what the code does and decides nothing new.
+aligns the words. It records decisions that exist already: invariant 8 of `docs/SAFETY.md` (opt-ins, targets and bounds only narrow) and ADR 0012, option 3 (pack refinements only narrow). It adds scenarios for them.
 
 ## What Changes
 
