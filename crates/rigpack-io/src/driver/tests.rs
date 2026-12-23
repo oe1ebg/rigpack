@@ -992,12 +992,16 @@ mod folder {
 
     use rigpack_pack_toyclone::fake_radio::FakeRadio;
     use rigpack_pack_toyclone::gate::TcGate;
+    #[cfg(unix)]
     use rigpack_proto::DriverPack;
+    #[cfg(unix)]
     use serde_json::json;
 
     use super::super::backup::{probe_dir, probe_named, PROBE_ATTEMPTS};
     use crate::tests::bench::{edited, held, Bench};
-    use crate::{Driver, DriverError, DriverOptions};
+    #[cfg(unix)]
+    use crate::DriverError;
+    use crate::{Driver, DriverOptions};
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!(
@@ -1050,6 +1054,7 @@ mod folder {
         fs::remove_dir_all(d).unwrap();
     }
 
+    #[cfg(unix)]
     fn refused(e: &DriverError, b: &Bench) {
         assert_eq!(e.code(), "backup-dir-missing", "{e}");
         assert!(b.opens().is_empty(), "no line opens");

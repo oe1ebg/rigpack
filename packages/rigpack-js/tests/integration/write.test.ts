@@ -2,7 +2,7 @@
 // R10, G3; ADR 0028 step 3). The scenarios come from the conformance helpers; every path is built from a directory the tests
 // create under the platform's temp folder.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { RigpackError, toRigpackError } from '../../src/errors.js';
@@ -464,6 +464,30 @@ describe('every refusal of a live write', () => {
     expect(e).toMatchObject({ kind: 'driver', code: 'backup-dir-missing' });
     expect(t.fake.opens()).toBe(0);
   });
+
+  // SPEC R10.11: the probe file of the Node target cannot be written, so the core ends the run at the folder step
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'a folder that exists and accepts no file refuses the probe: backup-dir-missing, zero opens and zero frames',
+    async () => {
+      const dir = path.join(tempDir(), 'locked');
+      mkdirSync(dir);
+      chmodSync(dir, 0o500);
+      try {
+        for (const pack of Object.keys(PACKS)) {
+          const t = fakeFor(pack, 'success', dir);
+          const e = await api
+            .write({ radio: radioOf(pack), image: imageOf(pack, 'success'), transport: t, live: true, backup: { dir } })
+            .catch((x: unknown) => x);
+          expect(e).toMatchObject({ kind: 'driver', code: 'backup-dir-missing', exitCode: 1 });
+          expect(t.fake.opens()).toBe(0);
+          expect(t.fake.sent()).toEqual([]);
+          expect(readdirSync(dir)).toEqual([]);
+        }
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+    },
+  );
 
   it('a model, size or firmware mismatch is exit 4 and no write-path frame is sent', async () => {
     for (const [pack, name, code] of [
