@@ -13,7 +13,7 @@
 //!    opened;
 //! 3. the machine factories (a key the pack does not list or a value its hooks cannot encode is `pack`), then the dry
 //!    run by default: without the live flag nothing is opened or sent ([`LiveReport::DryRun`]);
-//! 4. the live flag and an existing backup directory (`backup-dir-missing`);
+//! 4. the live flag and an existing backup directory that accepts a file (`backup-dir-missing`);
 //! 5. the pre-flight gate: each pair on its own, its set machine started and its first action batch gated with the
 //!    write-path gate, then every set frame the pack lists for the pair ([`rigpack_proto::DriverPack::live_set_frames`],
 //!    which a machine that sends an enter frame first uses) gated on the same gate, before any line opens

@@ -212,6 +212,14 @@ fn a_live_write_needs_an_existing_backup_directory() {
         };
         let e = err(write(&b, options, edited()));
         assert_eq!(e.code(), "backup-dir-missing", "{path:?}");
+        let text = e.to_string();
+        match &path {
+            Some(p) => {
+                assert!(text.contains("does not accept files"), "{text}");
+                assert!(text.contains(&format!("{p:?}")), "{text}");
+            }
+            None => assert!(text.contains("no backup folder given"), "{text}"),
+        }
         untouched(&b);
     }
 }

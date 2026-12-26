@@ -5,7 +5,8 @@
 //! The pump performs one step at a time and answers it: it opens or reopens the link through the opener, sleeps on
 //! the clock, sends a gated frame (after sleeping until the step's `not_before` on the link's clock), receives until
 //! the step's deadline, asks the link for the vendor requests of a control, applies a gated control or performs a
-//! gated vendor request, tells whether the backup folder is usable, and stores a file under the store rules
+//! gated vendor request, tells whether the backup folder is usable (it exists and accepts a probe file,
+//! [`super::backup::probe_dir`]), and stores a file under the store rules
 //! ([`super::backup`]). A pump that holds the caller's interrupt handle ([`super::Interrupt`]) answers a progress step
 //! with [`Event::Interrupted`] while the handle is raised, and with [`Event::Noted`] otherwise; what an interrupt does
 //! is the core's. The rules of a session (the gate of every batch, the declared rates, the announced bounds, the
@@ -269,7 +270,7 @@ impl Pump<'_, '_> {
         } = self;
         match step {
             Step::Folder(path) => Event::Folder {
-                usable: path.is_dir(),
+                usable: backup::probe_dir(&path).is_ok(),
             },
             Step::Open { receive } => {
                 let lines = lines

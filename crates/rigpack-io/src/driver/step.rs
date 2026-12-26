@@ -8,7 +8,7 @@
 //!
 //! | step                         | answer                                                                    |
 //! |------------------------------|---------------------------------------------------------------------------|
-//! | [`Step::Folder`]             | [`Event::Folder`]: is the backup folder usable                            |
+//! | [`Step::Folder`]             | [`Event::Folder`]: does the backup folder exist and accept a file         |
 //! | [`Step::Open`]               | [`Event::Opened`], or [`Event::Failed`]: open or reopen the link          |
 //! | [`Step::Sleep`]              | [`Event::Slept`]: wait on the pump's clock                                |
 //! | [`Step::Clock`]              | [`Event::Tick`]: the link's clock now                                     |
@@ -169,7 +169,7 @@ pub enum StoreFailure {
 pub enum Event {
     /// The backup folder is usable, or not.
     Folder {
-        /// It is an existing directory.
+        /// It is an existing directory that accepts a file.
         usable: bool,
     },
     /// The link is open.
