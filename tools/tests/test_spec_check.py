@@ -387,7 +387,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 1.0.0' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 1.1.0' in x
                for x in problems_of(tree))
 
 
@@ -416,7 +416,7 @@ def test_a_packet_sequence_is_a_valid_kind_and_an_unknown_kind_is_not(tree):
 def test_the_0_3_0_and_0_3_1_dictionaries_are_refused_by_the_1_0_0_kit(tree):
     for declared in ('0.3.0', '0.3.1'):
         edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
-        assert any('schema_version %s is not supported by protocol.schema.json 1.0.0' % declared in x
+        assert any('schema_version %s is not supported by protocol.schema.json 1.1.0' % declared in x
                    for x in problems_of(tree))
 
 
@@ -982,25 +982,25 @@ def test_a_request_framing_that_is_not_a_key_does_not_follow_the_schema(tree, va
 
 # ------------------------------------------------------------------ the version rule (0.3.30) and the ble section (0.3.28)
 
-def test_the_protocol_schema_is_at_1_0_0_and_has_no_list_of_minors():
+def test_the_protocol_schema_is_at_1_1_0_and_has_no_list_of_minors():
     schema = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')
-    assert schema['x-schema-version'] == '1.0.0'
+    assert schema['x-schema-version'] == '1.1.0'
     row = load(ROOT / 'spec' / 'schema' / 'versions.json')['schemas']['protocol.schema.json']
-    assert row['version'] == '1.0.0'
+    assert row['version'] == '1.1.0'
     import hashlib
     assert row['sha256'] == hashlib.sha256((ROOT / 'spec' / 'schema' / 'protocol.schema.json').read_bytes()).hexdigest()
 
 
-@pytest.mark.parametrize('declared', ['1.0.0', '1.0.3'])
-def test_a_protocol_dictionary_of_the_same_minor_passes(tree, declared):
+@pytest.mark.parametrize('declared', ['1.0.0', '1.0.3', '1.1.0'])
+def test_a_protocol_dictionary_of_the_same_or_a_lower_minor_passes(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
     assert problems_of(tree) == []
 
 
-@pytest.mark.parametrize('declared', ['0.2.0', '0.3.33', '1.1.0', '2.0.0'])
-def test_a_protocol_dictionary_of_another_minor_is_refused_naming_the_schema_and_version(tree, declared):
+@pytest.mark.parametrize('declared', ['0.2.0', '0.3.33', '1.2.0', '2.0.0'])
+def test_a_protocol_dictionary_of_a_higher_minor_or_another_major_is_refused_naming_the_schema_and_version(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
-    assert any('schema_version %s is not supported by protocol.schema.json 1.0.0' % declared in x
+    assert any('schema_version %s is not supported by protocol.schema.json 1.1.0' % declared in x
                for x in problems_of(tree))
 
 
@@ -1388,3 +1388,37 @@ def test_a_support_report_with_a_wrong_shape_does_not_validate(change):
     report = copy.deepcopy(RADIO_REPORT)
     change(report)
     assert _report_errors(report) != []
+
+
+# ------------------------------------------------------------------ the mode and the block retry of prepared_read (1.1.0)
+
+MODE = {'enter_step': 'ident', 'leave_step': 'end'}
+BLOCK_RETRY = {'limit': 2, 'window_ms': 50}
+
+
+def _prepared_problems(tree, members):
+    edit_dictionary(tree, 'protocol.json',
+                    lambda d: (d.update(schema_version='1.1.0'), d['prepared_read'].update(members)))
+    return problems_of(tree)
+
+
+@pytest.mark.parametrize('members', [
+    MODE, {'block_retry': BLOCK_RETRY}, {'block_retry': dict(BLOCK_RETRY, pause_ms=10)}, dict(MODE, block_retry=BLOCK_RETRY),
+])
+def test_a_prepared_read_takes_a_mode_and_a_block_retry(tree, members):
+    assert _prepared_problems(tree, members) == []
+
+
+@pytest.mark.parametrize('members', [
+    {'enter_step': 'ident'}, {'leave_step': 'end'}, dict(MODE, enter_step=''), dict(MODE, leave_step=1),
+    dict(MODE, leave_step=None), {'block_retry': {}}, {'block_retry': {'limit': 2}}, {'block_retry': {'window_ms': 50}},
+    {'block_retry': dict(BLOCK_RETRY, limit=-1)}, {'block_retry': dict(BLOCK_RETRY, limit=1.5)},
+    {'block_retry': dict(BLOCK_RETRY, reasons=['nak'])}, {'retry': BLOCK_RETRY},
+])
+def test_a_prepared_read_with_a_wrong_mode_or_block_retry_is_refused(tree, members):
+    assert any('protocol.json: does not follow protocol.schema.json' in x for x in _prepared_problems(tree, members))
+
+
+def test_the_block_retry_of_a_prepared_read_is_the_form_of_the_sequence_retry():
+    schema = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')
+    assert schema['properties']['prepared_read']['properties']['block_retry']['$ref'] == '#/$defs/retry/properties/block_read'

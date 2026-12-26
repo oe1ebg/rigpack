@@ -302,10 +302,13 @@ mod tests {
             // minor 1.1.0 of the two result schemas (ADR 0044 S2, issue 377) and the minors for the edit API additions
             // and the presentation data (ADR 0043 decisions 3 and 5, issue 385), the minor 1.2.0 for the list limits and
             // reference targets (ADR 0046), the minor 1.3.0 for the table name and the delete effects (ADR 0048), and the
-            // minor 1.4.0 of the fields schema for the value that means not set (ADR 0052)
+            // minor 1.4.0 of the fields schema for the value that means not set (ADR 0052), and the minor 1.1.0 of the
+            // protocol schema for the mode and the block retry of the prepared read (issue 474)
             let kit = match *name {
                 "transcript.schema.json" => "1.0.1",
-                "machine_results.schema.json" | "api_edit_case.schema.json" => "1.1.0",
+                "machine_results.schema.json"
+                | "api_edit_case.schema.json"
+                | "protocol.schema.json" => "1.1.0",
                 "mcp_results.schema.json" => "1.2.0",
                 "binding_api.schema.json" | "cli_results.schema.json" => "1.3.0",
                 "fields.schema.json" => "1.4.0",
@@ -1187,18 +1190,18 @@ mod tests {
     }
 
     #[test]
-    fn the_protocol_schema_at_1_0_0_refuses_every_0_x_and_names_itself_in_a_refusal() {
-        assert_eq!(schema_version("protocol.schema.json").unwrap(), "1.0.0");
-        for v in ["1.0.0", "1.0.3"] {
+    fn the_protocol_schema_at_1_1_0_refuses_every_0_x_and_names_itself_in_a_refusal() {
+        assert_eq!(schema_version("protocol.schema.json").unwrap(), "1.1.0");
+        for v in ["1.0.0", "1.0.3", "1.1.0"] {
             check_schema_version(v, "protocol.schema.json", "protocol.json").unwrap();
         }
-        for v in ["0.3.0", "0.3.33", "0.4.0", "1.1.0", "2.0.0"] {
+        for v in ["0.3.0", "0.3.33", "0.4.0", "1.2.0", "2.0.0"] {
             let e = check_schema_version(v, "protocol.schema.json", "protocol.json")
                 .unwrap_err()
                 .to_string();
             assert!(
                 e.contains(&format!(
-                    "schema_version {v} is not supported by protocol.schema.json 1.0.0"
+                    "schema_version {v} is not supported by protocol.schema.json 1.1.0"
                 )),
                 "{e}"
             );

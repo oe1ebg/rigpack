@@ -122,8 +122,8 @@
       "sha256": "e13b0ffcb5f9672a1a1fdf09fd424f4d915d47495eb96af5bfd9c9239f9c0919"
     },
     "protocol.schema.json": {
-      "version": "1.0.0",
-      "sha256": "845ccab6c29c0839b0d57643b0bc144f34baab89c34e2e8a25018cd51e602a0f"
+      "version": "1.1.0",
+      "sha256": "cdf6966ce3112b198cf599d28c9db5c6ac7df11f711f8dca66fed0e73dbb47c8"
     },
     "schema_case.schema.json": {
       "version": "1.0.0",
@@ -246,6 +246,12 @@
       "date": "2026-12-26",
       "schema": "support_report.schema.json",
       "change": "1.0.0 new schema: the support report, with the pack id and the pack and kit versions, the failure of a radio session, the identity, model status, device info, findings, unseen values, unexplained frames and exchange log, and the summary result of its command (issue 466)"
+    },
+    {
+      "owner": "owner",
+      "date": "2026-12-26",
+      "schema": "protocol.schema.json",
+      "change": "1.1.0 additive: the optional enter_step, leave_step and block_retry of prepared_read (issue 474)"
     }
   ]
 }
