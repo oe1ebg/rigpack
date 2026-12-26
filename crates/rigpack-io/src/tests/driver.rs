@@ -2398,6 +2398,9 @@ mod session_api {
                 fn identity(image: &[u8]) -> Option<Identity> {
                     TcGate::identity(image)
                 }
+                fn radio_owned() -> rigpack_proto::RadioOwned {
+                    TcGate::radio_owned()
+                }
                 fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
                     TcGate::read_machine(identity)
                 }
@@ -2633,6 +2636,9 @@ mod session_api {
         }
         fn identity(image: &[u8]) -> Option<Identity> {
             TcGate::identity(image)
+        }
+        fn radio_owned() -> rigpack_proto::RadioOwned {
+            TcGate::radio_owned()
         }
         fn read_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
             Ok(Box::new(Batches::new(

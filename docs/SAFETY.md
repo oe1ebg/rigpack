@@ -350,6 +350,12 @@ entry (only `clone`) that adds a wider set. The rule:
 
 - The declaration is compile-time pack data. It reaches the driver only through `DriverPack::radio_owned()`. No file,
   environment variable, configuration, binding argument or MCP client adds a set, a part, a marker or a write kind.
+- The hook must return the dictionary's declaration (R10.16). Before any line opens, also in a dry run, the write driver
+  compares what `DriverPack::radio_owned()` returns with the `radio_owned` section of the pack's `PROTOCOL`: sets, parts,
+  masks, markers (source, field, value) and write kinds, in both directions. The resolved marker position is left out.
+  A difference ends the run with a `pack` error that names `radio_owned`: nothing opens, no backup is saved and no frame
+  is sent. A restore's write step goes through the same check. A pack that declares the section and leaves the hook at its
+  empty default is refused in every write and restore. No option, binding, client or environment variable turns it off.
 - The merge only takes bytes or masked bits from the radio's backup. One pure function of `write_policy`
   (`write_policy::preserve::build`) lays the chosen set (the first whose markers all hold; a last set without markers is
   the default; none when no set holds) and, for the `clone` kind, the kind's parts into the user's image. A merge sets

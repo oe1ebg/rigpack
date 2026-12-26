@@ -42,6 +42,7 @@ mod leave;
 mod live_packets;
 mod live_set;
 mod model_access;
+mod owned_hook;
 mod packet_driver;
 mod payload;
 mod plan_digest;

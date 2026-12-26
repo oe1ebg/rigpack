@@ -681,6 +681,26 @@ pub(crate) fn compat_image(
     }
 }
 
+/// R10.16: the radio-owned declaration of the pack's hook ([`PackFns::radio_owned`]) must equal the `radio_owned`
+/// section of its `protocol.json`, in both directions, with the resolved marker positions left out. A difference is a
+/// `pack` error that names `radio_owned`, before any line opens and in a dry run too; no option turns it off. A
+/// `protocol.json` that does not load is left to the block-plan read of the same run, which reports it unchanged.
+pub(crate) fn check_radio_owned(pack: &PackFns) -> Result<(), DriverError> {
+    let Ok(protocol) = protocol_of(pack.protocol) else {
+        return Ok(());
+    };
+    match (pack.radio_owned)().same_declaration(protocol.radio_owned()) {
+        true => Ok(()),
+        false => Err(DriverError::Pack(ProtoError::Spec {
+            step: "radio_owned".to_string(),
+            message: "the pack's radio_owned() hook does not return the radio_owned declaration of its \
+                      protocol.json (a set, part, mask, marker or write kind differs or is missing on one side); \
+                      every write and restore is refused"
+                .to_string(),
+        })),
+    }
+}
+
 /// The write kind of a run (P44): `clone` with the run's explicit `clone` option, which the pack's radio-owned
 /// declaration must have an entry for (`clone-not-declared` otherwise, before any line opens); none without it.
 pub(crate) fn write_kind(pack: &PackFns, clone: bool) -> Result<Option<WriteKind>, DriverError> {

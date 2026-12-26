@@ -1024,3 +1024,4 @@ def test_driver_requirements_follow_the_adrs():
     for word in ('volatile ranges', 'per-bit masks', 'commit-rewritten ranges'):
         assert word in r1013, word
     assert 'Requirement: R10.15 ' in r10 and 'Bluetooth' in req('R10.15')
+    assert 'Requirement: R10.16 ' in r10 and 'radio_owned' in req('R10.16')

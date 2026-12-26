@@ -319,6 +319,9 @@ impl DriverPack for Pipelined {
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
     }
+    fn radio_owned() -> rigpack_proto::RadioOwned {
+        TcGate::radio_owned()
+    }
     fn read_machine(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         Ok(Box::new(TwoAtOnce(0)))
     }

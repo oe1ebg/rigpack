@@ -1154,3 +1154,51 @@ fn the_driver_hands_out_the_events_of_its_last_run_and_a_refusal_has_none() {
     driver.identify(&mut opener, &mut b.clock()).unwrap();
     assert!(driver.take_events().is_empty());
 }
+
+// ------------------------------------------------------------------ the radio-owned declaration check (R10.16)
+
+/// The declared pack with a radio-owned hook left at its empty default while toyclone's dictionary declares the
+/// section.
+fn no_owned_hook_pack() -> PackFns {
+    let mut pack = declared_pack();
+    pack.radio_owned = rigpack_proto::RadioOwned::default;
+    pack
+}
+
+#[test]
+fn a_restore_with_a_hook_that_differs_from_the_dictionary_is_refused_at_the_write_step() {
+    for live in [false, true] {
+        let b = bench(|r| r.restarts_after(0));
+        let before = b.radio.borrow().image().to_vec();
+        let name = format!("owned-hook-{live}");
+        let e = run_with(
+            &no_owned_hook_pack(),
+            &b,
+            &name,
+            live,
+            &backup_c(),
+            &items(),
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "pack", "{e}");
+        assert!(e.to_string().contains("radio_owned"), "{e}");
+        assert_eq!(failed_step(&e), Some("write"), "live {live}");
+        assert!(b.opens().is_empty(), "live {live}");
+        assert!(b.sent().is_empty(), "live {live}");
+        assert_eq!(b.radio.borrow().image(), &before[..], "live {live}");
+    }
+}
+
+#[test]
+fn a_restore_with_the_pack_s_own_hook_passes_the_check() {
+    let b = bench(|r| r.restarts_after(0));
+    let r = run_with(
+        &declared_pack(),
+        &b,
+        "owned-hook-dry",
+        false,
+        &backup_c(),
+        &items(),
+    );
+    assert!(matches!(r, Ok(RestoreReport::DryRun(_))), "{r:?}");
+}
