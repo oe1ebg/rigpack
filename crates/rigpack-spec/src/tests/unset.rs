@@ -103,6 +103,21 @@ fn a_scaled_unset_value_must_be_a_stored_value() {
 }
 
 #[test]
+fn a_masked_unset_value_must_fit_the_mask() {
+    let masked = |value: i64| {
+        move |f: &mut Value| {
+            f["fields"][3]["mask"] = json!("0x0F");
+            f["fields"][3]["unset_value"] = json!(value);
+        }
+    };
+    build(files("1.4.0", masked(15))).expect("15 fits the mask 0x0F");
+    for value in [16, 200] {
+        let m = err(build(files("1.4.0", masked(value))));
+        assert!(m.contains("does not fit"), "{value}: {m}");
+    }
+}
+
+#[test]
 fn the_range_test_is_one_function_for_a_value_inside_the_unset_value_and_the_rest() {
     let s = build(files("1.4.0", |_| {})).unwrap();
     let f = count(&s);
