@@ -163,8 +163,9 @@ def test_every_mutant_differs_from_its_base_and_names_its_findings(files):
         if not p.startswith('toyclone/check/') or p.endswith('.json'):
             continue
         meta = json.loads(files[p.rsplit('.', 1)[0] + '.findings.json'])
-        # only the canonical-form case has no finding: its difference is a note of the report (ADR 0050)
-        assert meta['findings'] or p.endswith('linked_note_padding_zero.tcl'), p
+        # only the canonical-form case has no finding: its difference is a note of the report (ADR 0050); the value
+        # that means not set is stored without a finding (ADR 0052)
+        assert meta['findings'] or p.endswith(('linked_note_padding_zero.tcl', 'unset_value_stored.tcimg')), p
         base = meta['base']
         ext = {'tc_container': '.tcx', 'tc_banner': '.tcb', 'tc_linked': '.tcl', 'tc_zones': '.tcz'}.get(meta['format'], '.tcimg')
         assert data != files['toyclone/files/' + base + ext], p
@@ -1472,7 +1473,8 @@ def test_every_schema_case_follows_its_schema_has_one_mutation_and_names_a_path_
                 assert _walk(doc, parent) is not None, (p, parent)
             assert case['mutated'] == '' or case['mutated'] not in json.dumps(doc)
         assert {'wrong_type', 'enum_outside_list', 'number_outside_range', 'missing_required_key', 'unknown_property',
-                'too_many_entries', 'lossless_key_in_plain', 'secret_wrong_form'} == names
+                'too_many_entries', 'lossless_key_in_plain', 'secret_wrong_form'} | (
+                    {'unset_value_outside'} if pack == 'toyclone' else set()) == names
 
 
 def test_the_compatibility_driver_scenarios_pin_their_outcome_flags_and_written_bytes(files):
@@ -1687,3 +1689,22 @@ def test_the_mirror_transcript_names_the_selector_the_item_and_the_target_instan
     proto = json.loads((ROOT / 'packs/toyclone/spec/protocol.json').read_text(encoding='utf-8'))
     item = {i['key']: i for i in proto['items']}['channel_tone']
     assert item['mirror'] == {'record': target['record'], 'field': target['field'], 'selector': 'channel'}
+
+
+def test_the_unset_value_cases_follow_the_facts_of_the_fields(files):
+    """ADR 0052: the offset of a channel (range 5 to 50000, unset_value 0) stored as 0 gives no finding, 50005 gives one
+    field_range finding; a conversion carries the not-set timeout 0 to the step's unset_value 31875 without a note and
+    gives one out-of-range note for the squelch, which has none, and one for the clamped timeout."""
+    assert json.loads(files['toyclone/check/unset_value_stored.findings.json'])['findings'] == []
+    found = json.loads(files['toyclone/check/unset_value_range_exceeded.findings.json'])['findings']
+    assert [(f['code'], f['rule'], f['path']) for f in found] == [('value', 'field_range', 'channels.2.offset_khz')]
+    fields = json.loads((ROOT / 'packs' / 'toyclone' / 'spec' / 'fields.json').read_text(encoding='utf-8'))
+    unset = {f['key']: f['unset_value'] for f in fields['fields'] if 'unset_value' in f}
+    assert unset == {'tc.settings.step': 31875, 'tc.settings.timeout': 0, 'tc.channel_a.offset': 0,
+                     'tc.channel_b.group': 255}
+    for name in ('container_unset_template', 'container_unset_defaults'):
+        notes = json.loads(files['toyclone/convert/%s/expected.notes.json' % name])
+        shown = [(n['code'], n['path']) for n in notes if n['code'] == 'out-of-range']
+        assert shown == [('out-of-range', 'settings.squelch'), ('out-of-range', 'settings.timeout_s')], name
+    case = json.loads(files['toyclone/schema/unset_value_outside.json'])
+    assert case['violations'] == [{'path': '/channels/0/offset_khz', 'keyword': 'anyOf'}]

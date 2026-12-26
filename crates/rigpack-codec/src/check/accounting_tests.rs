@@ -1295,3 +1295,71 @@ fn a_range_with_its_own_place_is_checked_when_it_names_a_derived_field() {
         );
     }
 }
+
+// ------------------------------------------------------------------- a value that means not set (ADR 0052)
+
+/// The spec of [`spec`] with the schema 1.4.0, the level with `range` and the value `unset` that means not set, and a
+/// counted field `vals` (three bytes at offset 1 of the head, range 1 to 9, unset value 0).
+fn with_unset(range: Value, unset: Option<i64>) -> &'static Spec {
+    build_with(false, true, &[], None, &move |f| {
+        f["schema_version"] = json!("1.4.0");
+        let level = &mut f["fields"][5];
+        level["range"] = range.clone();
+        if let Some(u) = unset {
+            level["unset_value"] = json!(u);
+        }
+        f["fields"].as_array_mut().unwrap().push(marks(json!({
+            "key": "acct.head.vals", "record": "acct.head", "offset": 1, "size": 3, "count": 3,
+            "type": "u8", "kind": "decoded", "doc_key": "vals", "range": {"min": 1, "max": 9},
+            "unset_value": 0
+        })));
+    })
+}
+
+#[test]
+fn the_unset_value_gives_no_field_range_finding_and_any_other_value_outside_the_range_does() {
+    let s = with_unset(json!({"min": 1, "max": 9}), Some(0));
+    let mut b = good();
+    b[17] = 0;
+    b[1..4].copy_from_slice(&[1, 1, 1]);
+    assert!(findings(s, &b, 0).is_empty(), "{:?}", findings(s, &b, 0));
+    b[17] = 10;
+    assert_eq!(
+        summary(&findings(s, &b, 0)),
+        [("field_range", "value", Severity::Error, Some(17))]
+    );
+    // the same field without an unset value: the stored 0 is a finding, as before
+    let plain = with_unset(json!({"min": 1, "max": 9}), None);
+    b[17] = 0;
+    assert_eq!(
+        summary(&findings(plain, &b, 0)),
+        [("field_range", "value", Severity::Error, Some(17))]
+    );
+}
+
+#[test]
+fn the_unset_value_passes_also_off_the_step_grid() {
+    let s = with_unset(json!({"min": 2, "max": 8, "step": 2}), Some(1));
+    let mut b = good();
+    b[1..4].copy_from_slice(&[1, 1, 1]);
+    b[21] = 2;
+    b[17] = 1;
+    assert!(findings(s, &b, 0).is_empty(), "{:?}", findings(s, &b, 0));
+    b[17] = 3;
+    assert_eq!(
+        summary(&findings(s, &b, 0)),
+        [("field_range", "value", Severity::Error, Some(17))]
+    );
+}
+
+#[test]
+fn each_element_of_a_counted_field_is_tested_alone() {
+    let s = with_unset(json!({"min": 1, "max": 9}), Some(0));
+    let mut b = good();
+    b[17] = 5;
+    b[1..4].copy_from_slice(&[0, 5, 10]);
+    assert_eq!(
+        summary(&findings(s, &b, 0)),
+        [("field_range", "value", Severity::Error, Some(3))]
+    );
+}

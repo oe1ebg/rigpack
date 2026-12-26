@@ -129,7 +129,8 @@ regions of every fixed layout tile it without a gap.
 - **Records and fields.** A field has an offset, a size, a type and a `doc_key`, the dotted path in the document.
   Built-in types: integers of 8 to 64 bits in both byte orders, `bits`, `flag`, `bytes`, `bitmap` (`lsb0` or `msb0`),
   `bcd_le`, `bcd_be`, `ascii`, `utf8`, `utf16le`, `utf16be`, `record`, `union`. Options: `mask`, `scale`, `bias`, `enum`,
-  `range`, `padding`, `char_map`, `count`, `count_from`, `empty_text`, `secret`, `unit`, `default`, `default_param`.
+  `range`, `unset_value`, `padding`, `char_map`, `count`, `count_from`, `empty_text`, `secret`, `unit`, `default`,
+  `default_param`.
   A record can contain another record: the layout-b channel record is the layout-a record plus new fields.
   A field of type `record` without `element` is an **opaque record**: it reserves its bytes and the dictionary models
   no members of it. Its bytes are undecoded bytes like any other: a range of `undecoded.json` can list them, a
@@ -236,6 +237,14 @@ Three calls of `rigpack-codec` build a file without reading a radio. They never 
   the value), checked before any mapping. The loader refuses a duplicate key, a `multiply_param` that names no param,
   a mapping with both `multiply` and `multiply_param`, a param that no mapping uses and `min` above `max`; each error
   names the rule. Toyclone's rule `image_scaled` shows it.
+
+A source value that equals the `unset_value` of its source field (the field that the document path of the rule line's
+`from` names in the source pack) means "not set". If the target field has an `unset_value`, the target gets it; `multiply`
+and `multiply_param` do not apply and there is no note. If the target field has none, the mapping writes no value, the
+target keeps its default or the template's value, and one `out-of-range` note names the path (a secret field's note has
+no value). Any other source value converts as before, also when the number equals the target's `unset_value`. If no
+source field is found at that path, the source value has no `unset_value`. Counted fields are copied as before. Toyclone's
+rule `container_unset` shows both cases.
 
 Every call returns notes: `{code, path, from, to, text}` with the codes `out-of-range`, `enum-unmapped`,
 `text-charset`, `text-truncated`, `field-missing`, `entry-dropped`, `defaulted` and `rewritten` (the format wrote another
@@ -346,7 +355,8 @@ usually lists:
   `size` (also when it names a derived field), as usual. The field property `derived: true` is not the top-level
   `derived` list of `fields.json`, which describes values that the kit recomputes on a table edit.
 - The value rules of the accounting. An enum code that the enum lists neither as a value nor as a raw value is the rule
-  `field_enum`; a number below `min`, above `max` or off the `step` grid is the rule `field_range`. Each has its own
+  `field_enum`; a number below `min`, above `max` or off the `step` grid is the rule `field_range`, except exactly the
+  field's `unset_value` (below). Each has its own
   entry in `check.json` (code, severity, `fatal`). `field_value` is kept as a compatibility alias: the kit takes the
   entry of the specific key, else the entry of `field_value` (the finding then keeps the name `field_value`), else the
   defaults (code `value`, severity error, under the specific key). A finding carries `path`, the dotted document path
@@ -1532,6 +1542,16 @@ does not use them stays valid. The Rust loader (`rigpack-spec`) runs the semanti
   integer multiple of the scale; it refuses the number 0, any other string, a non-multiple and a raw value that does
   not fit. A refusal names the field key, the absolute offset of the field and the region. toyclone's
   `tc.banner_values.trim` is a half step and `tc.banner_values.hold` has `scale: 10` and `zero_value: "off"`.
+- **`unset_value`** (a field; F51, fields schema 1.4.0, ADR 0052). One integer document value outside the field's `range`
+  that means "not set": a radio can store a fixed value, often 0, in a number field that was never set. The check, the
+  edit functions, `default`, the values of a dependency rule (`condition`, `when`, `set`) and the generated document
+  schema accept exactly this value besides the range, also off the `step` grid; for a counted field each element.
+  Every other value outside the range stays an error. The document keeps the number: decode, encode, export, import and
+  build do not change. The loader refuses, naming the field: `unset_value` without a `range`, inside `min` to `max`
+  (a value off the `step` grid but inside `min` to `max` counts as inside), on a type that is not an integer type, with
+  a value that the type and size cannot store (after `scale` and `bias`), and together with `enum`, `zero_value` or
+  `value_select`. A file that uses it must declare `schema_version` 1.4.0 or higher. A wrong declaration hides an
+  error, so the evidence of the field must cover the value. Toyclone's `tc.settings.timeout` (0) shows it.
 - **`length_of`** (a field; F27). A non-empty list of region keys of an integer field. A build writes the size in bytes of
   the one listed region that the layout places, whatever the document holds. The loader checks that exactly one listed
   region is placed in every layout that uses the record and that its size fits the field. toyclone's

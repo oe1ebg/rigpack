@@ -2614,6 +2614,30 @@ def convert_fixtures(images, blob):
                {'source.tpimg': tp},
                image_bytes(default_image('b', 'TC1B', channels=chans, squelch=9, title='Base')),
                tp_notes + default_notes('b', 'TC1B', False))
+    # a value that means not set (ADR 0052, the rule image_unset): the timeout 0 of the source is its not-set value
+    # (unset_value 0), so the step of the target (unset_value 31875, raw 255) takes 31875 without a note, and the
+    # squelch (no unset_value) takes no value and keeps its default or the template's value, with one out-of-range
+    # note. The squelch 0 of the source has no unset_value: it is below the minimum 5 of the target timeout and is
+    # clamped.
+    unset_source = container_bytes(dict(a_empty, squelch=0, timeout_s=0), 1, 'TCW 2.1.0', blob,
+                                   *CONTAINER_INFO['container_a'])
+    squelch_note = note('out-of-range', 'settings.squelch', 0, None,
+                        'settings.squelch: the source value is not set and the target has no value for that; '
+                        'the default or the template\'s value is used')
+    timeout_note = note('out-of-range', 'settings.timeout_s', 0, 5,
+                        'settings.timeout_s: 0 is outside the target range; 5 is used')
+    case_files(files, 'convert', 'container_unset_template',
+               {'op': 'convert', 'source': 'source.tcx', 'target_pack': 'toyclone', 'target_format': 'tc_container',
+                'base': {'template': 'template.tcx'}},
+               {'source.tcx': unset_source, 'template.tcx': c_b},
+               container_bytes(dict(b_basic, step_hz=31875, timeout_s=5), 2, 'TCW 2.2.0', blob,
+                               *CONTAINER_INFO['container_b']), [squelch_note, timeout_note])
+    case_files(files, 'convert', 'container_unset_defaults',
+               {'op': 'convert', 'source': 'source.tcx', 'target_pack': 'toyclone', 'target_format': 'tc_container',
+                'base': {'defaults': {'model': 'TC1A', 'params': {'model': 'TC1A'}}}},
+               {'source.tcx': unset_source},
+               container_bytes(default_image('a', 'TC1A', step_hz=31875, timeout_s=5), 1, 'TCW 2.1.0', bytes(BLOB)),
+               [squelch_note, timeout_note] + default_notes('a', 'TC1A', True))
     return files
 
 
@@ -2758,6 +2782,13 @@ def build_fixtures():
     mutant('enum_out_of_range', '.tcimg', 'tc_image', 'image_a_basic', edit(a, at, bytes([(a[at] & ~7) | 5])),
            'the mode code of channel 2 is 5, outside the table',
            [finding('value', 'field_enum', at, 'tc_image.channels', 'mode code 5', 'channels.2.mode')])
+    # a value that means not set (ADR 0052): the offset of channel 2 (range 5 to 50000, unset_value 0)
+    unset_at = OFF_CH + 2 * 16 + 4
+    mutant('unset_value_stored', '.tcimg', 'tc_image', 'image_a_basic', edit(a, unset_at, struct.pack('<H', 0)),
+           'the offset of channel 2 is stored as 0, the value that means not set', [])
+    mutant('unset_value_range_exceeded', '.tcimg', 'tc_image', 'image_a_basic', edit(a, unset_at, struct.pack('<H', 10001)),
+           'the offset of channel 2 is 50005, above its range and not the value that means not set',
+           [finding('value', 'field_range', unset_at, 'tc_image.channels', 'offset 50005', 'channels.2.offset_khz')])
     # a stale slot (not in the used bitmap) keeps a leftover mode code outside the enum: the channel regions declare
     # in_use (schema 0.1.15), so only the used slot reports
     stale_at = OFF_CH + 20 * 16 + 6
@@ -2889,6 +2920,17 @@ def build_fixtures():
     files.update(ui_e2e_cases(images))
     files.update(make_fixtures_toypacket.build_fixtures())
     files.update(make_fixtures_toypacket.schema_cases('toyclone', files))
+    # a value that means not set (ADR 0052): the offset of channel 0 (range 5 to 50000, unset_value 0) holds 50005. The
+    # exports of the fixtures hold 0 and 600 there and are valid; only a number that is neither inside the range nor
+    # the value that means not set is refused, by the anyOf of the field.
+    doc = json.loads(files['toyclone/files/image_a_basic.plain.json'].decode('utf-8'))
+    doc['channels'][0]['offset_khz'] = 50005
+    files['toyclone/schema/unset_value_outside.json'] = (json.dumps(
+        {'name': 'unset_value_outside', 'format': 'tc_image', 'lossless': False, 'document': doc, 'mutated': '50005',
+         'description': 'A number field holds a value above its range that is not its value that means not set.',
+         'violations': [{'path': '/channels/0/offset_khz', 'keyword': 'anyOf'}],
+         'schema_version': make_fixtures_toypacket.SCHEMA_CASE_VERSION},
+        indent=1, sort_keys=True, ensure_ascii=False) + '\n').encode('utf-8')
     files.update(convert_fixtures(images, blob))
     files.update(make_fixtures_captures.fixtures(sys.modules[__name__]))
     files.update(make_fixtures_pcapng.fixtures(files))

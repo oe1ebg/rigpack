@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 
 use rigpack_spec::{ConversionMap, ConversionRule, Error, Field, Result, Spec};
 
-use crate::defaults::Params;
+use crate::defaults::{section_of, Params};
 use crate::document::{ExportMode, ExportOptions, Parsed};
 use crate::format::walker::{get_path, set_path};
 use crate::notes::{code, Note};
@@ -147,6 +147,22 @@ fn capacity(spec: &Spec, format: &str, field: &Field) -> Option<usize> {
         .max()
 }
 
+/// The `unset_value` of the source field that the document path `from` of a rule line names (ADR 0052): the field
+/// whose document key is the rest of the path and whose record the section of the path holds in `doc`. `None`: no
+/// such field, or it has no `unset_value`.
+fn source_unset(spec: &Spec, doc: &Value, from: &str) -> Option<i64> {
+    let (section, key) = match split_path(from) {
+        (Some(prefix), rest) => (prefix, rest),
+        (None, p) => p.split_once('.')?,
+    };
+    spec.fields
+        .iter()
+        .find(|f| {
+            f.doc_key.as_deref() == Some(key) && section_of(spec, doc, &f.record) == Some(section)
+        })
+        .and_then(|f| f.unset_value)
+}
+
 struct Ctx<'a> {
     spec: &'a Spec,
     rule: &'a ConversionRule,
@@ -186,9 +202,21 @@ impl Ctx<'_> {
         f: &Field,
         m: &ConversionMap,
         v: &Value,
-        path: &str,
+        (path, src_unset): (&str, Option<i64>),
     ) -> Result<Option<Value>> {
         if v.is_null() || is_marker(v) {
+            return Ok(None);
+        }
+        // a source value that is the source field's unset_value means not set (ADR 0052)
+        if src_unset.is_some() && v.as_i64() == src_unset {
+            if let Some(u) = f.unset_value {
+                return Ok(Some(Value::from(u)));
+            }
+            let text = format!(
+                "{path}: the source value is not set and the target has no value for that; the default or the template's value is used"
+            );
+            let n = self.make(f, code::OUT_OF_RANGE, path, v, &Value::Null, text);
+            self.note(n)?;
             return Ok(None);
         }
         if let Some(e) = f.enum_key.as_deref() {
@@ -448,7 +476,9 @@ impl Kit {
             }
         }
         let mut beyond: BTreeSet<(String, usize)> = BTreeSet::new();
+        let sspec = self.pack(&d.pack).map(|p| p.spec());
         for m in &rule.fields {
+            let unset = sspec.and_then(|s| source_unset(s, &sdoc, &m.from));
             let f = spec
                 .field(&m.to)
                 .ok_or_else(|| Error::Spec(format!("rule {}: unknown field {}", rule.key, m.to)))?;
@@ -479,7 +509,7 @@ impl Kit {
                             continue;
                         }
                         let Some(v) = get_path(e, rest) else { continue };
-                        if let Some(out) = cx.value(f, m, v, &concrete(&m.to_path, i))? {
+                        if let Some(out) = cx.value(f, m, v, (&concrete(&m.to_path, i), unset))? {
                             put(&mut target, &m.to_path, Some(i), out);
                         }
                     }
@@ -488,7 +518,7 @@ impl Kit {
                     let Some(v) = get_path(&sdoc, &m.from) else {
                         continue;
                     };
-                    if let Some(out) = cx.value(f, m, v, &m.to_path)? {
+                    if let Some(out) = cx.value(f, m, v, (&m.to_path, unset))? {
                         put(&mut target, &m.to_path, None, out);
                     }
                 }

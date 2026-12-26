@@ -318,6 +318,10 @@ fn number_schema(ctx: &SchemaCtx, f: &Field) -> Result<Value> {
     if let Some(z) = &f.zero_value {
         alts.push(json!({ "const": z }));
     }
+    // the one value outside the range that means not set (ADR 0052)
+    if let Some(u) = f.unset_value {
+        alts.push(json!({ "const": u }));
+    }
     Ok(any_of(alts))
 }
 

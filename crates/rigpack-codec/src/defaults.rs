@@ -124,7 +124,7 @@ fn record_keys(spec: &Spec, record: &str, out: &mut Vec<String>) {
 }
 
 /// The one top-level section of `doc` whose entries hold every key of `record` (`None`: none, or more than one).
-fn section_of<'a>(spec: &Spec, doc: &'a Value, record: &str) -> Option<&'a str> {
+pub(crate) fn section_of<'a>(spec: &Spec, doc: &'a Value, record: &str) -> Option<&'a str> {
     let mut keys = Vec::new();
     record_keys(spec, record, &mut keys);
     if keys.is_empty() {

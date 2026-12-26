@@ -553,3 +553,149 @@ fn the_notes_of_the_format_come_after_the_mapping_notes_for_both_bases() {
         1
     );
 }
+
+// ---------------------------------------------------------------------------- a value that means not set (ADR 0052)
+
+/// The conversion of a source image with the level `source_level` (and the pin `source_pin`) by the rule `from_mini2`
+/// over a template or the defaults. `source` and `target` change the fields of the two packs; the rule line of the
+/// level multiplies by 10.
+fn unset_run(
+    source: impl FnOnce(&mut Value),
+    target: impl FnOnce(&mut Value),
+    stored: (u8, u8),
+    template: bool,
+) -> (Vec<u8>, Vec<crate::notes::Note>) {
+    fn edit_fields(f: impl FnOnce(&mut Value)) -> impl FnOnce(&mut Value) {
+        move |v: &mut Value| {
+            v["schema_version"] = json!("1.4.0");
+            f(v);
+        }
+    }
+    let src_pack = mini::pack(
+        "mini2",
+        mini::edit(mini::files(), "fields.json", edit_fields(source)),
+    );
+    let mut files = mini::edit(mini::files(), "fields.json", edit_fields(target));
+    files = mini::edit(files, "conversion.json", |c| {
+        let i = rule_of(c, "from_mini2");
+        c["rules"][i]["fields"][0]["multiply"] = json!(10);
+    });
+    let tgt_pack = mini::pack("mini", files);
+    let kit = mini::kit(vec![tgt_pack, src_pack]);
+    kit.validate().unwrap();
+    let mut bytes = mini::image("M1", [(100, 0, b'a'); 4], [1, 2, 3, 4]);
+    bytes[4] = stored.0;
+    bytes[8] = stored.1;
+    let f = src_pack.formats()[0];
+    let source = f.parse(f.detect(&bytes).unwrap(), &bytes).unwrap();
+    let p = params();
+    if template {
+        let mut t = mini::image("M1", [(7, 0, b'q'); 4], [9, 9, 9, 9]);
+        t[4] = 77;
+        t[8] = 3;
+        let tf = tgt_pack.formats()[0];
+        let t = tf.parse(tf.detect(&t).unwrap(), &t).unwrap();
+        kit.convert(
+            &source,
+            "mini",
+            "mini_image",
+            &ConvertBase::Template(&t, &Params::new()),
+        )
+    } else {
+        kit.convert(&source, "mini", "mini_image", &defaults(&p))
+    }
+    .unwrap()
+}
+
+fn out_of_range(notes: &[crate::notes::Note]) -> Vec<&crate::notes::Note> {
+    notes
+        .iter()
+        .filter(|n| n.code == code::OUT_OF_RANGE)
+        .collect()
+}
+
+/// The level of the made-up fields: range 1 to 9 and the value 0 that means not set (the source), or range 10 to 90,
+/// default 50 and the value 255 that means not set (the target).
+fn level(range: Value, unset: Option<i64>, default: i64) -> impl FnOnce(&mut Value) {
+    move |f| {
+        f["fields"][2]["range"] = range;
+        f["fields"][2]["default"] = json!(default);
+        if let Some(u) = unset {
+            f["fields"][2]["unset_value"] = json!(u);
+        }
+    }
+}
+
+fn source_unset() -> impl FnOnce(&mut Value) {
+    level(json!({"min": 1, "max": 9}), Some(0), 5)
+}
+
+fn target_unset() -> impl FnOnce(&mut Value) {
+    level(json!({"min": 10, "max": 90}), Some(255), 50)
+}
+
+fn target_plain() -> impl FnOnce(&mut Value) {
+    level(json!({"min": 10, "max": 90}), None, 50)
+}
+
+#[test]
+fn a_not_set_source_value_becomes_the_unset_value_of_the_target_without_a_note() {
+    for template in [true, false] {
+        let (bytes, notes) = unset_run(source_unset(), target_unset(), (0, 7), template);
+        assert_eq!(bytes[4], 255, "template {template}");
+        assert!(out_of_range(&notes).is_empty(), "{notes:?}");
+        // any other source value converts as before, multiplied
+        let (bytes, notes) = unset_run(source_unset(), target_unset(), (5, 7), template);
+        assert_eq!(bytes[4], 50);
+        assert!(out_of_range(&notes).is_empty(), "{notes:?}");
+    }
+}
+
+#[test]
+fn a_not_set_source_value_without_a_target_unset_value_keeps_the_default_or_the_template_value() {
+    let (bytes, notes) = unset_run(source_unset(), target_plain(), (0, 7), false);
+    assert_eq!(bytes[4], 50, "the default of the target");
+    let n = out_of_range(&notes);
+    assert_eq!(n.len(), 1, "{notes:?}");
+    assert_eq!(n[0].path, "header.level");
+    let (bytes, notes) = unset_run(source_unset(), target_plain(), (0, 7), true);
+    assert_eq!(bytes[4], 77, "the value of the template");
+    assert_eq!(out_of_range(&notes).len(), 1, "{notes:?}");
+    // the number 255 of a source without unset_value is no unset value: it converts as before
+    let (bytes, _) = unset_run(source_unset(), target_unset(), (255, 7), true);
+    assert_eq!(bytes[4], 90, "clamped to the range, as before");
+}
+
+#[test]
+fn a_zero_of_a_source_without_an_unset_value_is_clamped_as_before() {
+    let plain = level(json!({"min": 0, "max": 9}), None, 5);
+    let target = level(json!({"min": 1, "max": 9}), Some(0), 5);
+    let (bytes, notes) = unset_run(plain, target, (0, 7), true);
+    assert_eq!(
+        bytes[4], 1,
+        "0 is clamped to the minimum of the target range"
+    );
+    let n = out_of_range(&notes);
+    assert_eq!(n.len(), 1, "{notes:?}");
+}
+
+#[test]
+fn the_note_of_a_not_set_secret_value_holds_no_value() {
+    let secret_pin = |unset: Option<i64>, min: i64| {
+        move |f: &mut Value| {
+            f["fields"][5]["range"] = json!({"min": min, "max": 9});
+            if let Some(u) = unset {
+                f["fields"][5]["unset_value"] = json!(u);
+            }
+        }
+    };
+    let (bytes, notes) = unset_run(secret_pin(Some(0), 1), secret_pin(None, 0), (5, 0), true);
+    assert_eq!(bytes[8], 3, "the pin of the template stays");
+    let n: Vec<_> = out_of_range(&notes)
+        .into_iter()
+        .filter(|n| n.path == "header.pin")
+        .collect();
+    assert_eq!(n.len(), 1, "{notes:?}");
+    assert!(n[0].from.is_null() && n[0].to.is_null(), "{:?}", n[0]);
+    assert!(!n[0].text.contains('0'), "{}", n[0].text);
+}

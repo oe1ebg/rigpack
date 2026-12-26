@@ -2930,3 +2930,6 @@ mod list_rule_tests;
 
 #[path = "table_name_tests.rs"]
 mod table_name_tests;
+
+#[path = "tests/unset.rs"]
+mod unset;

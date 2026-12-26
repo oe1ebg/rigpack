@@ -265,12 +265,8 @@ impl Spec {
                 let Some(n) = v.as_f64() else {
                     return Err("a value is not a number".into());
                 };
-                if let Some(r) = &f.range {
-                    let lo = r.get("min").and_then(Value::as_f64);
-                    let hi = r.get("max").and_then(Value::as_f64);
-                    if lo.is_some_and(|m| n < m) || hi.is_some_and(|m| n > m) {
-                        return Err("a value is outside the range of the field".into());
-                    }
+                if !f.in_range_or_unset(n, false) {
+                    return Err("a value is outside the range of the field".into());
                 }
                 Ok(())
             }

@@ -532,6 +532,40 @@ impl ValueSelect {
     }
 }
 
+impl Field {
+    /// Is the number `x` inside `min` to `max` of the field's range? A field without a range, or a range without
+    /// that bound, has no limit there. The `step` is not looked at.
+    pub fn inside_range(&self, x: f64) -> bool {
+        let Some(r) = &self.range else { return true };
+        let get = |k: &str| r.get(k).and_then(Value::as_f64);
+        !(get("min").is_some_and(|m| x < m) || get("max").is_some_and(|m| x > m))
+    }
+
+    /// The one test of the range of a number (ADR 0052): is `x` inside the range, or exactly the `unset_value` of the
+    /// field? With `grid`, a value inside `min` to `max` must also lie on the `step` grid. The `unset_value` passes
+    /// also when it is off the grid. Used by the check, the edit functions, the defaults, the dependency rules and the
+    /// document schema.
+    pub fn in_range_or_unset(&self, x: f64, grid: bool) -> bool {
+        if self.unset_value.is_some_and(|u| u as f64 == x) {
+            return true;
+        }
+        if !self.inside_range(x) {
+            return false;
+        }
+        if grid {
+            if let Some(r) = &self.range {
+                let get = |k: &str| r.get(k).and_then(Value::as_f64);
+                if get("step").is_some_and(|s| {
+                    s > 0.0 && ((x - get("min").unwrap_or(0.0)) / s).fract().abs() > 1e-9
+                }) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
 /// An entry of `fields`: a value at an offset (and optionally a bit mask) of a record.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Field {
@@ -562,6 +596,9 @@ pub struct Field {
     pub zero_value: Option<String>,
     #[serde(default)]
     pub range: Option<Value>,
+    /// The one document value outside `range` that means "not set" (schema 1.4.0, ADR 0052).
+    #[serde(default)]
+    pub unset_value: Option<i64>,
     #[serde(default)]
     pub chars: Option<usize>,
     /// Text padding: `U+XXXX` (a character) or `0xNN` (a byte value).
@@ -1102,6 +1139,16 @@ impl Spec {
                 used.map(|x| x.key.as_str()),
             )?;
         }
+        schema::check_property_version(
+            "fields.json",
+            &f.schema_version,
+            (1, 4, 0),
+            "unset_value",
+            f.fields
+                .iter()
+                .find(|x| x.unset_value.is_some())
+                .map(|x| x.key.as_str()),
+        )?;
         check_list_rule_versions(need("fields.json")?, &f.schema_version)?;
         let info: VersionInfo = parse_file("version.json", need("version.json")?)?;
         if info.spec_version != f.spec_version {
