@@ -1936,7 +1936,7 @@ def generation_fixtures(images):
 
 # ---- the differential gate corpus (conformance/toyclone/gate/corpus.json, ADR 0012)
 # Frames are built from the protocol facts above and the made-up live commands; the decisions come from the reference
-# twin over packs/toyclone/spec/protocol.json. The Rust gate replays the corpus (crates/rigpack-proto/tests/integration).
+# twin over packs/toyclone/spec/protocol.json. The Rust gate replays the corpus in the integration tier of the pack (packs/toyclone/tests/integration).
 GATE_SEED = 0x7C1A
 LIVE_KEYS = ('VOL', 'SQL', 'BL')
 GATE_CONFIGS = [
