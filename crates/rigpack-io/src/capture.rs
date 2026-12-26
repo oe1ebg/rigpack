@@ -18,7 +18,11 @@
 //! <ms> timeout
 //! <ms> disconnect
 //! <ms> control <json>
+//! <ms> observe <endpoint> <hex>
 //! ```
+//!
+//! An `observe` line is a packet collected on the observed IN endpoint of a USB radio (`0x83` form of the endpoint
+//! address). It is no event of the protocol: [`parse_capture`] skips it, so replay and `capture decode` never see it.
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -59,6 +63,11 @@ pub(crate) mod sealed {
         /// The secret spans `(slot key, offset, size)` that the tap has already replaced in the bytes of the send
         /// event that follows (ADR 0040). A sink that keeps redactions records them with the kind `secret`.
         fn secret_spans(&mut self, _spans: Vec<PrivateSpan>) {}
+
+        /// A packet of the observed endpoint, collected at `time`. Only a sink that writes debug lines keeps it.
+        fn observed(&mut self, _time: Millis, _endpoint: u8, _bytes: &[u8]) -> Result<()> {
+            Ok(())
+        }
     }
 }
 use sealed::Sink;
@@ -172,6 +181,23 @@ impl<W: Write> Sink for Lines<W> {
 
     fn redact_hosts(&mut self, values: Vec<HostValue>) {
         self.hosts = values;
+    }
+
+    fn observed(&mut self, time: Millis, endpoint: u8, bytes: &[u8]) -> Result<()> {
+        let bytes = redact_bytes(bytes, &self.hosts).0;
+        let writer = self
+            .writer
+            .as_mut()
+            .expect("the writer is held until it is given back");
+        writeln!(
+            writer,
+            "{time} observe {endpoint:#04x} {}",
+            hex::encode(&bytes)
+        )
+        .map_err(|e| IoError::Io {
+            operation: "capture".into(),
+            source: e,
+        })
     }
 }
 
@@ -566,6 +592,16 @@ impl<T, S: Sink> Tap<T, S> {
     }
 }
 
+impl<T: PacketTransport, S: Sink> Tap<T, S> {
+    /// Give the sink the packets that the inner transport collected on its observed endpoint, in arrival order.
+    fn note_observed(&mut self) -> Result<()> {
+        for (endpoint, time, bytes) in self.inner.observed() {
+            self.sink.observed(time, endpoint, &bytes)?;
+        }
+        Ok(())
+    }
+}
+
 impl<T, S: Sink> Drop for Tap<T, S> {
     fn drop(&mut self) {
         let _ = self.flush_held();
@@ -604,21 +640,30 @@ impl<T: PacketTransport, S: Sink> PacketTransport for Tap<T, S> {
     fn send(&mut self, frame: GatedFrame) -> Result<()> {
         let (raw, v) = (frame.bytes().to_vec(), verdict(&frame));
         let (bytes, secret) = redact_secret(&frame);
-        self.inner.send(frame)?;
-        self.note_sent(&raw);
-        let now = PacketTransport::now(&self.inner);
-        self.sent(now, bytes, secret, v)
+        let sent = self.inner.send(frame);
+        if sent.is_ok() {
+            self.note_sent(&raw);
+            let now = PacketTransport::now(&self.inner);
+            self.sent(now, bytes, secret, v)?;
+        }
+        self.note_observed()?;
+        sent
     }
 
     fn recv(&mut self, timeout: Millis, max_len: usize) -> Result<Vec<u8>> {
         let got = self.inner.recv(timeout, max_len);
         let at = PacketTransport::now(&self.inner);
         self.answered(at, &got)?;
+        self.note_observed()?;
         got
     }
 
     fn now(&self) -> Millis {
         self.inner.now()
+    }
+
+    fn observed(&mut self) -> Vec<(u8, Millis, Vec<u8>)> {
+        self.inner.observed()
     }
 
     fn apply(&mut self, control: Control) -> Result<()> {
@@ -660,6 +705,8 @@ pub fn parse_capture(text: &str, kind: Kind) -> Result<Transcript> {
                 at: time,
                 bytes: frame()?,
             },
+            // a packet of an observed endpoint is no event of the protocol
+            "observe" => continue,
             "timeout" => Event::Tick(time),
             "disconnect" => Event::Disconnect,
             "control" => {

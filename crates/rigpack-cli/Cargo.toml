@@ -32,6 +32,8 @@ rpassword.workspace = true
 rigpack-conformance = { path = "../rigpack-conformance" }
 rigpack-pack-toyclone = { path = "../../packs/toyclone" }
 rigpack-pack-toypacket = { path = "../../packs/toypacket" }
+# the fake USB backend of rigpack-io (its `integration` feature), for the observed endpoint
+rigpack-io = { path = "../rigpack-io", features = ["integration"] }
 
 [[test]]
 name = "integration"

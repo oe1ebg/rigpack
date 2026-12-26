@@ -4,6 +4,12 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **cli:** `report` writes one support report file for a pack developer, from a radio file or from one read-only
+  session with a radio (schema `support_report`): versions, identity, public device-info entries, check findings
+  without texts, unseen undecoded ranges, unexplained frames and the exchange log, with no frame bytes, secrets,
+  private values or decoded values. A failed session still writes it, with the failure and the missing parts. The
+  `--capture` file holds the packets of an observed USB endpoint as `observe` lines that replay skips.
+
 - **restore:** the restore run works over packet radios (`Driver::restore_packets` and its interruptible form); the CLI,
   the MCP restore tools and Python restore accept them, with no port. In the packet restart wait a failed device open is
   waited out; streams are unchanged. toypacket has a made-up restore declaration.

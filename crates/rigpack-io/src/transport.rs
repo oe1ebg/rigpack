@@ -169,6 +169,12 @@ pub trait PacketTransport {
     fn vendor(&mut self, request: GatedVendorRequest) -> Result<Vec<u8>> {
         no_vendor(request)
     }
+    /// The packets collected on an observed endpoint since the last call, as `(endpoint, time, bytes)` in arrival
+    /// order, and cleared. They are no receive and never reach the protocol: only a capture lists them (a debug
+    /// line `observe`). A transport without an observed endpoint, the default, has none.
+    fn observed(&mut self) -> Vec<(u8, Millis, Vec<u8>)> {
+        Vec::new()
+    }
 }
 
 /// A borrowed stream transport is one: a caller keeps its transport and lends it to a session link.
@@ -215,6 +221,9 @@ impl<T: PacketTransport + ?Sized> PacketTransport for &mut T {
     }
     fn vendor(&mut self, request: GatedVendorRequest) -> Result<Vec<u8>> {
         (**self).vendor(request)
+    }
+    fn observed(&mut self) -> Vec<(u8, Millis, Vec<u8>)> {
+        (**self).observed()
     }
 }
 
