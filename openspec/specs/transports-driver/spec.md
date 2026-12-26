@@ -224,7 +224,7 @@ Tests: crates/rigpack-io/src/tests/ble.rs, crates/rigpack-io/tests/integration/b
 - **AND** without an `mtu` the transport uses the declared minimum
 
 ### Requirement: R10.16 The radio-owned hook must match the dictionary
-Before any line opens, also in a dry run, the write driver SHALL compare the radio-owned declaration that the pack's `DriverPack::radio_owned()` returns with the `radio_owned` section of the pack's `GatePack::PROTOCOL` dictionary, in both directions (sets, parts, masks, markers and write kinds), and leave out the resolved marker position. A difference SHALL end the run with a `pack` error that names `radio_owned`, with no line opened, no backup saved and no frame sent. A restore's write step SHALL go through the same check. No option, binding, client or environment variable SHALL turn the check off. See docs/SAFETY.md.
+Before any line opens, the write driver SHALL compare `DriverPack::radio_owned()` with the `radio_owned` section of `GatePack::PROTOCOL`, also in a dry run and a restore. A difference SHALL end the run with a `pack` error.
 
 Tests: crates/rigpack-io/src/tests/owned_hook.rs, crates/rigpack-io/tests/integration/owned_hook.rs, crates/rigpack-io/src/driver/restore_tests.rs, crates/rigpack-cli/tests/integration/radio.rs, crates/rigpack-proto/src/tests/preserve.rs
 
