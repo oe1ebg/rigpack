@@ -353,7 +353,9 @@ workspace of its own, outside the kit workspace. Copy it as the start of a produ
 - The workspace manifest names every kit crate once, in `[workspace.dependencies]`, as a git dependency at one URL and one
   tag: `rigpack-spec`, `rigpack-codec`, `rigpack-proto` and `rigpack-conformance`. The pack and product crates take them
   with `workspace = true`. Nothing refers to the kit by a path. `KIT_GIT_URL` and `KIT_TAG` are placeholders: replace them
-  with the kit's repository and a release tag of it (a tag names one commit).
+  with the kit's repository and a release tag of it (a tag names one commit). The example needs a kit release that
+  carries the 1.x kit schemas; v0.2.0 is too old. Until such a release exists, a product pins one commit with `rev` in
+  every kit dependency.
 - The pack crate (`packs/toyexample`) embeds its dictionaries with `embed_spec!` and implements `Pack` and `GatePack`.
   The product crate (`product`) holds the static `Kit` and a test that calls `Kit::validate()`.
 - `rigpack-conformance` is a dev-dependency of the product crate only. Its integration test runs `files::run` and

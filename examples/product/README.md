@@ -14,13 +14,15 @@ only through git dependencies at one tag (SPEC R7.10). Everything in it is made 
 
 ## Adapt it
 
-1. Copy the folder to the new repository. Replace `KIT_GIT_URL` and `KIT_TAG` in `Cargo.toml` with the kit's repository
-   and a release tag of it.
+1. Copy the folder to the new repository. Replace `KIT_GIT_URL` in `Cargo.toml` with the kit's repository. The example
+   needs a kit release that carries the 1.x kit schemas. The tag v0.2.0 is too old and the example fails with it. Until
+   such a release exists, pin one kit commit: in every kit dependency, replace `tag = "KIT_TAG"` with `rev = "<commit>"`.
 2. Rename the pack, its id (`GatePack::ID` and `Pack::id` are the same constant) and its spec. Replace the made-up facts.
    Mark every statement with evidence (`C`, `E` or `?`).
 3. Change the facts in `tools/make_fixtures.py` to match. The generator keeps its own copy of the facts, so it checks the
    pack and does not repeat it.
-4. Commit `Cargo.lock` and `conformance/`. This example leaves them out because it generates them.
+4. Commit `Cargo.lock` and `conformance/`. This example leaves them out because it generates them: remove the lines
+   `/conformance/` and `/Cargo.lock` from the copied `.gitignore`.
 
 ## Fixtures
 

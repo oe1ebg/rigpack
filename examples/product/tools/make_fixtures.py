@@ -42,7 +42,9 @@ def find_kit_root(explicit):
         root = pathlib.Path(explicit).resolve()
     else:
         out = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--manifest-path',
-                              str(ROOT / 'Cargo.toml')], check=True, capture_output=True, encoding='utf-8')
+                              str(ROOT / 'Cargo.toml')], capture_output=True, encoding='utf-8')
+        if out.returncode != 0:
+            raise SystemExit('cargo metadata failed:\n' + out.stderr.strip())
         manifest = next(p['manifest_path'] for p in json.loads(out.stdout)['packages'] if p['name'] == 'rigpack-codec')
         root = pathlib.Path(manifest).resolve().parent
         while not (root / 'tools' / 'protocol_gate.py').is_file():
@@ -290,6 +292,10 @@ def main(argv=None):
     if args.check:
         have = stored(out) if out.is_dir() else {}
         bad = sorted(k for k in set(fresh) | set(have) if fresh.get(k) != have.get(k))
+        old = sorted({k.split('/')[0] for k in have if '/' in k} - {k.split('/')[0] for k in fresh})
+        for d in old:
+            print('leftover folder %s/ is not made by this generator (renamed pack?): delete it by hand' % (out / d),
+                  file=sys.stderr)
         for k in bad:
             print('differs: %s' % k, file=sys.stderr)
         if bad:
