@@ -1,0 +1,3 @@
+# Design
+
+No new decision. The wording follows [ADR 0015](../../../docs/adr/0015-vendor-control-requests-and-packet-stream-adapter.md), [ADR 0027](../../../docs/adr/0027-soft-model-mismatch.md), [ADR 0032](../../../docs/adr/0032-capability-rows-for-1-0.md), [ADR 0037](../../../docs/adr/0037-bluetooth-transport.md), [ADR 0038](../../../docs/adr/0038-web-bluetooth-backend.md) and [ADR 0039](../../../docs/adr/0039-read-back-record-scope-and-verification-read.md), and invariants 1, 6 and 7 and the Bluetooth section of `docs/SAFETY.md`. The requirements link to them and do not restate them. The other refusal codes of invariant 6 are named by the link only.
