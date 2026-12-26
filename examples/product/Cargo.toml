@@ -1,0 +1,19 @@
+# A product in the shape of its own repository: a Cargo workspace of its own, outside the kit workspace. It names every
+# kit crate once, below, as a git dependency at one URL and one tag (SPEC R7.10). KIT_GIT_URL and KIT_TAG are
+# placeholders: replace them with the URL of the kit repository and a release tag of the kit.
+[workspace]
+resolver = "2"
+members = ["packs/toyexample", "product"]
+
+[workspace.dependencies]
+rigpack-spec = { git = "KIT_GIT_URL", tag = "KIT_TAG" }
+rigpack-codec = { git = "KIT_GIT_URL", tag = "KIT_TAG" }
+rigpack-proto = { git = "KIT_GIT_URL", tag = "KIT_TAG" }
+# the shared conformance runner and gate replay: dev-dependencies only
+rigpack-conformance = { git = "KIT_GIT_URL", tag = "KIT_TAG" }
+# a registry crate: its version stays at the one of the kit lock
+serde_json = "1.0.154"
+toyexample = { path = "packs/toyexample" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

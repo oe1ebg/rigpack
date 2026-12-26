@@ -1,0 +1,235 @@
+{
+ "schema_version": "1.3.0",
+ "spec_version": "1.0.0",
+ "formats": [
+  {
+   "key": "ex_plan",
+   "name": "TX-1 plan file (.exp)",
+   "radio": "TX-1",
+   "doc": "Made up: a 12-byte header (magic, model code, version, pin, volume) and four channel records of four bytes.",
+   "detect": {
+    "rules": [
+     {
+      "key": "magic",
+      "kind": "bytes_at",
+      "offset": 0,
+      "hex": "45585031",
+      "evidence": "?",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "model",
+      "kind": "model_code",
+      "offset": 4,
+      "size": 4,
+      "evidence": "?",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "size",
+      "kind": "layout_size",
+      "evidence": "?",
+      "source": [
+       "capture"
+      ]
+     }
+    ],
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   },
+   "layouts": [
+    {
+     "name": "main",
+     "size": 28,
+     "models": [
+      "TX1A",
+      "TX1B"
+     ]
+    }
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "regions": [
+  {
+   "key": "ex_plan.header",
+   "format": "ex_plan",
+   "layouts": [
+    "main"
+   ],
+   "offset": 0,
+   "size": 12,
+   "kind": "structure",
+   "name": "Header",
+   "record": "ex.header",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "ex_plan.channels",
+   "format": "ex_plan",
+   "layouts": [
+    "main"
+   ],
+   "offset": 12,
+   "size": 16,
+   "kind": "decoded",
+   "name": "Channels",
+   "record": "ex.channel",
+   "count": 4,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "records": [
+  {
+   "key": "ex.header",
+   "name": "Header",
+   "size": 12,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "ex.channel",
+   "name": "Channel record",
+   "size": 4,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "fields": [
+  {
+   "key": "ex.header.magic",
+   "record": "ex.header",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "magic",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "ex.header.model_code",
+   "record": "ex.header",
+   "offset": 4,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "model",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "ex.header.version",
+   "record": "ex.header",
+   "offset": 8,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "version",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "ex.header.pin",
+   "record": "ex.header",
+   "offset": 9,
+   "size": 2,
+   "type": "bcd_be",
+   "kind": "decoded",
+   "doc_key": "pin",
+   "secret": true,
+   "doc": "Four decimal digits.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "ex.header.volume",
+   "record": "ex.header",
+   "offset": 11,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "volume",
+   "range": {
+    "min": 0,
+    "max": 9
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "ex.channel.freq_khz",
+   "record": "ex.channel",
+   "offset": 0,
+   "size": 2,
+   "type": "u16be",
+   "kind": "decoded",
+   "doc_key": "freq_khz",
+   "unit": "kHz",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "ex.channel.mode",
+   "record": "ex.channel",
+   "offset": 2,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "mode",
+   "enum": "tx.mode",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "ex.channel.power",
+   "record": "ex.channel",
+   "offset": 3,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "power",
+   "range": {
+    "min": 0,
+    "max": 3
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}

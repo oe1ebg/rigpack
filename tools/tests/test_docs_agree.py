@@ -1007,3 +1007,20 @@ def test_editor_needs_table_is_well_formed():
         assert row[3] in ('none', 'open') or all(i in matrix for i in row[3].split(', ')), row[0]
         assert row[4] == 'not assigned' or all(s in ('#350', '#351', '#352') for s in row[4].split(', ')), row[0]
     assert '- N3:' in caps and '- F49:' in caps and '- F50:' in caps
+
+
+def test_driver_requirements_follow_the_adrs():
+    r10 = capability('transports-driver')
+
+    def req(rid):
+        return r10.split('### Requirement: %s ' % rid)[1].split('\n### Requirement: ')[0]
+
+    r101 = req('R10.1')
+    assert 'typed control values' in r101 and 'only vendor requests that the gate created' in r101
+    assert 'raw fields of a control transfer' in r101 and 'with control transfers' not in r101
+    r1012 = req('R10.12')
+    assert 'operator confirms for this write' in r1012 and 'model_compatibility' in r1012
+    r1013 = req('R10.13')
+    for word in ('volatile ranges', 'per-bit masks', 'commit-rewritten ranges'):
+        assert word in r1013, word
+    assert 'Requirement: R10.15 ' in r10 and 'Bluetooth' in req('R10.15')

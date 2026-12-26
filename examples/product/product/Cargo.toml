@@ -1,0 +1,17 @@
+[package]
+name = "toyexample-product"
+description = "The product of the worked example: a static list of packs (SPEC R7.7)"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rigpack-codec.workspace = true
+toyexample.workspace = true
+
+[dev-dependencies]
+# a dev-dependency only: the product's integration tests use the shared runner and the gate replay
+rigpack-conformance.workspace = true
+
+[lints]
+workspace = true
