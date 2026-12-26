@@ -25,6 +25,9 @@ pub const REGION: &str = "prepared_read";
 /// The step name of a failure of the size taken from the prepare answer.
 pub const SIZE_SOURCE: &str = "prepared_read.size";
 
+/// The members of schema 1.1.0 that the schema admits and the machine does not run yet (issue 474).
+const NOT_RUN: [&str; 3] = ["enter_step", "leave_step", "block_retry"];
+
 /// The `prepared_read` object.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PreparedDecl {
@@ -68,6 +71,12 @@ pub(crate) fn check(
         return Err(bad(
             "prepared_read needs a schema_version of 0.3.20 or above".to_string(),
         ));
+    }
+    // reading without a declared mode or retry would be a silent misreading of the pack
+    if let Some(member) = NOT_RUN.into_iter().find(|m| raw.get(m).is_some()) {
+        return Err(bad(format!(
+            "{member} is declared, but this kit does not run enter_step, leave_step or block_retry yet (issue 474)"
+        )));
     }
     let d: PreparedDecl = serde_json::from_value(raw.clone()).map_err(|e| bad(e.to_string()))?;
     for s in [&d.prepare_step, &d.block_step] {
