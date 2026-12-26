@@ -110,12 +110,16 @@
       "sha256": "e13b0ffcb5f9672a1a1fdf09fd424f4d915d47495eb96af5bfd9c9239f9c0919"
     },
     "protocol.schema.json": {
-      "version": "1.0.0",
-      "sha256": "845ccab6c29c0839b0d57643b0bc144f34baab89c34e2e8a25018cd51e602a0f"
+      "version": "1.1.0",
+      "sha256": "cdf6966ce3112b198cf599d28c9db5c6ac7df11f711f8dca66fed0e73dbb47c8"
     },
     "schema_case.schema.json": {
       "version": "1.0.0",
       "sha256": "73f5f594d46b43dc2005c34a39845975b5cb6f0dae48ec4755daed0acaf7ca11"
+    },
+    "support_report.schema.json": {
+      "version": "1.0.0",
+      "sha256": "b9cd71fc9f9bee5f48c1f4821e5a435782fae12af54002adfdffebdbab884dbb"
     },
     "transcript.schema.json": {
       "version": "1.0.1",
