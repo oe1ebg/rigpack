@@ -1229,3 +1229,38 @@ fn a_cleared_list_element_fires_the_referrers_effects() {
     let (done, _) = run(json!([1, 3, 3]), json!([1, 2, 2]));
     assert!(done.expect("no lock").is_empty());
 }
+
+// ---------------------------------------------------------------------------- a value that means not set (ADR 0052)
+
+#[test]
+fn an_edit_accepts_exactly_the_unset_value_besides_the_range() {
+    let files = |unset: bool| {
+        mini::edit(mini::files(), "fields.json", move |f| {
+            f["schema_version"] = json!("1.4.0");
+            f["fields"][2]["range"] = json!({"min": 1, "max": 9});
+            if unset {
+                f["fields"][2]["unset_value"] = json!(0);
+            }
+        })
+    };
+    let spec = mini::spec(files(true)).unwrap();
+    let f = spec.field("mini.header.level").unwrap();
+    for ok in [json!(0), json!(1), json!(9), json!([0, 5, 9])] {
+        check_value(spec, f, "level", &ok).unwrap();
+    }
+    let outside = request_error(check_value(spec, f, "level", &json!(10)));
+    assert_eq!(outside, "level: outside the range 1 to 9");
+    assert_eq!(
+        request_error(check_value(spec, f, "level", &json!([0, 5, 10]))),
+        outside,
+        "each element of a counted field"
+    );
+    assert!(check_value(spec, f, "level", &json!(-1)).is_err());
+    // without an unset value the 0 is refused with the same message as 10
+    let plain = mini::spec(files(false)).unwrap();
+    let f = plain.field("mini.header.level").unwrap();
+    assert_eq!(
+        request_error(check_value(plain, f, "level", &json!(0))),
+        outside
+    );
+}

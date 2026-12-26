@@ -351,3 +351,21 @@ fn an_opaque_record_field_has_no_property_in_the_document_schema() {
         assert!(!props.keys().any(|k| k.contains("blob")), "{schema}");
     }
 }
+
+#[test]
+fn a_field_with_an_unset_value_accepts_a_number_inside_the_range_or_exactly_that_value() {
+    let f = field(json!({"range": {"min": 1, "max": 9}, "unset_value": 0}));
+    assert!(accepts(&f, json!(0)) && accepts(&f, json!(5)) && accepts(&f, json!(9)));
+    assert!(!accepts(&f, json!(10)) && !accepts(&f, json!(-1)) && !accepts(&f, json!("0")));
+    // a field without the property keeps today's schema
+    let plain = field(json!({"range": {"min": 1, "max": 9}}));
+    assert_eq!(
+        field_value(&ctx(false), &plain).unwrap(),
+        json!({"type": "integer", "minimum": 1.0, "maximum": 9.0})
+    );
+    assert!(!accepts(&plain, json!(0)));
+    // a counted field: each element
+    let counted =
+        field(json!({"size": 3, "count": 3, "range": {"min": 1, "max": 9}, "unset_value": 0}));
+    assert!(accepts(&counted, json!([0, 5, 9])) && !accepts(&counted, json!([0, 5, 10])));
+}

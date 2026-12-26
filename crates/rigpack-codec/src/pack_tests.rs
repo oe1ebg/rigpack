@@ -827,6 +827,24 @@ mod defaults_and_rules {
     }
 
     #[test]
+    fn a_default_may_be_the_unset_value_of_its_field_and_no_other_value_outside_the_range() {
+        let unset = |default: i64| {
+            kit_with("fields.json", move |f| {
+                f["schema_version"] = json!("1.4.0");
+                f["fields"][2]["range"] = json!({"min": 1, "max": 9});
+                f["fields"][2]["unset_value"] = json!(0);
+                f["fields"][2]["default"] = json!(default);
+            })
+        };
+        unset(0).validate().unwrap();
+        let e = unset(10).validate().unwrap_err().to_string();
+        assert!(
+            e.contains("mini.header.level") && e.contains("outside the range"),
+            "{e}"
+        );
+    }
+
+    #[test]
     fn a_conversion_rule_is_checked_against_the_source_pack_when_it_is_in_the_kit() {
         let source = mini::pack("mini2", mini::files());
         let target = mini::pack("mini", mini::files());

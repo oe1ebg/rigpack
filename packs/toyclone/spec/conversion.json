@@ -446,6 +446,64 @@
      "doc": "The factor from the source offset unit to the target offset unit."
     }
    ]
+  },
+  {
+   "key": "container_unset",
+   "doc": "A container over a template or the defaults, with the step and the squelch taken from the timeout and the timeout from the squelch of the source container (made up: it shows a value that means not set).",
+   "source": {
+    "pack": "toyclone",
+    "format": "tc_container"
+   },
+   "target": "tc_container",
+   "fields": [
+    {
+     "from": "settings.timeout_s",
+     "to": "tc.settings.step",
+     "to_path": "settings.step_hz"
+    },
+    {
+     "from": "settings.timeout_s",
+     "to": "tc.settings.squelch",
+     "to_path": "settings.squelch"
+    },
+    {
+     "from": "settings.squelch",
+     "to": "tc.settings.timeout",
+     "to_path": "settings.timeout_s"
+    }
+   ],
+   "ignore": [
+    "channels[].busy_lock",
+    "channels[].high_power",
+    "channels[].mode",
+    "channels[].name",
+    "channels[].offset_khz",
+    "channels[].rx_hz",
+    "channels[].scramble",
+    "channels[].tone",
+    "channels[].tone_mode",
+    "container.load_len",
+    "container.magic",
+    "container.model_code",
+    "container.save_count",
+    "container.state",
+    "container.tool_version",
+    "container.version",
+    "header.backlight",
+    "header.beep",
+    "header.build",
+    "header.firmware",
+    "header.magic",
+    "header.model_code",
+    "header.serial",
+    "settings.lock_code",
+    "settings.scan_list",
+    "settings.scan_list_tail_hex",
+    "settings.step_hz",
+    "settings.title",
+    "slots.skip",
+    "slots.used"
+   ]
   }
  ]
 }
