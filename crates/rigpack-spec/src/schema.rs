@@ -297,14 +297,14 @@ mod tests {
             // owner-approved changes after the freeze: the transcript editorial patch 1.0.1 (issue 328), the additive
             // minor 1.1.0 of the two result schemas (ADR 0044 S2, issue 377) and the minors for the edit API additions
             // and the presentation data (ADR 0043 decisions 3 and 5, issue 385), the minor 1.2.0 for the list limits and
-            // reference targets (ADR 0046), and the minor 1.3.0 for the table name and the delete effects (ADR 0048)
+            // reference targets (ADR 0046), the minor 1.3.0 for the table name and the delete effects (ADR 0048), and the
+            // minor 1.4.0 of the fields schema for the value that means not set (ADR 0052)
             let kit = match *name {
                 "transcript.schema.json" => "1.0.1",
                 "machine_results.schema.json" | "api_edit_case.schema.json" => "1.1.0",
                 "mcp_results.schema.json" => "1.2.0",
-                "fields.schema.json" | "binding_api.schema.json" | "cli_results.schema.json" => {
-                    "1.3.0"
-                }
+                "binding_api.schema.json" | "cli_results.schema.json" => "1.3.0",
+                "fields.schema.json" => "1.4.0",
                 _ => "1.0.0",
             };
             assert_eq!(schema_version(name).unwrap(), kit, "{name}");
