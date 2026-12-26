@@ -345,6 +345,33 @@ await initRigpack(glue, wasmUrl);
 
 A call before `initRigpack` throws a `RigpackError` of kind `internal`.
 
+## Using the kit crates from a product (SPEC R7.10 and R7.11)
+
+`examples/product/` is a worked example of a pack and a product in the shape of their own repository. It is a Cargo
+workspace of its own, outside the kit workspace. Copy it as the start of a product repository.
+
+- The workspace manifest names every kit crate once, in `[workspace.dependencies]`, as a git dependency at one URL and one
+  tag: `rigpack-spec`, `rigpack-codec`, `rigpack-proto` and `rigpack-conformance`. The pack and product crates take them
+  with `workspace = true`. Nothing refers to the kit by a path. `KIT_GIT_URL` and `KIT_TAG` are placeholders: replace them
+  with the kit's repository and a release tag of it (a tag names one commit).
+- The pack crate (`packs/toyexample`) embeds its dictionaries with `embed_spec!` and implements `Pack` and `GatePack`.
+  The product crate (`product`) holds the static `Kit` and a test that calls `Kit::validate()`.
+- `rigpack-conformance` is a dev-dependency of the product crate only. Its integration test runs `files::run` and
+  `gate::replay` over the product's own `conformance/toyexample/` folder and `conformance/MANIFEST.json`, and carries no
+  copy of the harness helpers.
+- The product makes its fixtures with its own generator, `tools/make_fixtures.py` (Python 3.9+, standard library only),
+  which holds its own copy of the made-up facts. It runs before any build of the product: it finds the kit checkout of
+  the pinned tag with `cargo metadata` (which resolves the git dependencies and compiles nothing; `--kit-root PATH`
+  names a checkout instead) and imports that checkout's `tools/protocol_gate.py`, the reference gate twin, to decide every
+  case of the gate corpus. `--check` compares the stored folder with a fresh run.
+- The example does not track its generated `conformance/` folder or its `Cargo.lock`. A real product commits both.
+
+`tools/tests/test_example_product.py` (integration tier) shows that this works from a clean directory. It snapshots the
+kit working tree into a temporary git repository and tags it, copies the example into an empty folder, rewrites the URL
+and tag placeholders, seeds the lock from the kit's `Cargo.lock` so that registry crates keep the kit's versions, runs the
+generator twice (the output must be identical), and runs `cargo fmt --check` and `cargo test`. Cargo fetches the kit
+crates from the local snapshot, so this test cannot run in Cargo's offline mode. A missing tool fails it.
+
 ## The command line and MCP binary of the test product
 
 `products/testkit/cli` (package `rigpack-testkit-cli`) builds the binary `rigpack-testkit`: toyclone and toypacket behind

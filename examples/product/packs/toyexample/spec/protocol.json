@@ -1,0 +1,444 @@
+{
+ "schema_version": "1.0.0",
+ "spec_version": "1.0.0",
+ "transport": {
+  "rate": 9600,
+  "data_bits": 8,
+  "parity": "none",
+  "stop_bits": 1,
+  "inter_frame_ms": 10,
+  "flow_control": "none",
+  "evidence": "?",
+  "source": [
+   "capture"
+  ],
+  "doc": "Made-up serial settings of the toy cable; they describe no real radio."
+ },
+ "framings": [
+  {
+   "key": "tx_answer",
+   "kind": "length_prefixed",
+   "length_offset": 1,
+   "length_width": 1,
+   "byte_order": "be",
+   "adjust": 3,
+   "max_length": 64,
+   "doc": "Every answer is one envelope: sync byte, payload length, payload, checksum. The frame is the payload length plus 3 bytes.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "block_plan": {
+  "image_size": 28,
+  "block_size": 16,
+  "read": [
+   {
+    "start": 0,
+    "length": 28
+   }
+  ],
+  "write": [
+   {
+    "start": 12,
+    "length": 16
+   }
+  ],
+  "doc": "The made-up image of the TX-1: 28 bytes in blocks of 16 bytes. Only the channel area is written.",
+  "evidence": "?",
+  "source": [
+   "capture"
+  ]
+ },
+ "steps": [
+  {
+   "key": "ident",
+   "framing": "tx_answer",
+   "timeout_ms": 500,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "read_block",
+   "framing": "tx_answer",
+   "timeout_ms": 800,
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "sequences": [
+  {
+   "key": "tx_read_image",
+   "kind": "packet",
+   "steps": [
+    "ident",
+    "read_block"
+   ],
+   "hints": [
+    "Connect the toy cable."
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "frame_layouts": [
+  {
+   "key": "tx_frame",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "sync",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "length",
+     "offset": 1,
+     "width": 1
+    }
+   ],
+   "length": {
+    "field": "length",
+    "adjust": 3
+   },
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "end": -1,
+    "at": -1
+   },
+   "payload": {
+    "start": 2,
+    "end": -1,
+    "layout": "tx_msg"
+   },
+   "doc": "Envelope: sync byte, payload length (frame = length + 3), the inner message, sum8 over everything before it.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tx_frame_data",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "sync",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "length",
+     "offset": 1,
+     "width": 1
+    }
+   ],
+   "length": {
+    "field": "length",
+    "adjust": 3
+   },
+   "checksum": {
+    "kind": "sum8",
+    "start": 0,
+    "end": -1,
+    "at": -1
+   },
+   "payload": {
+    "start": 2,
+    "end": -1,
+    "layout": "tx_data_msg"
+   },
+   "doc": "The same envelope around an inner message that carries data.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tx_msg",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "cmd",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "address",
+     "offset": 1,
+     "width": 1
+    },
+    {
+     "name": "count",
+     "offset": 2,
+     "width": 1
+    }
+   ],
+   "doc": "Inner message: command, address and count (3 bytes).",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tx_data_msg",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "cmd",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "address",
+     "offset": 1,
+     "width": 1
+    },
+    {
+     "name": "count",
+     "offset": 2,
+     "width": 1
+    }
+   ],
+   "length": {
+    "field": "count",
+    "adjust": 3
+   },
+   "doc": "Inner message with data: 3 bytes, then count bytes of data.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "opt_ins": [
+  {
+   "id": "tx_beep",
+   "description": "Allows switching the key beep of the toy radio.",
+   "paths": [
+    "write"
+   ],
+   "doc": "A write-only opt-in.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "read_allowlist": [
+  {
+   "id": "rd_ident",
+   "match": {
+    "kind": "structured",
+    "layout": "tx_frame",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 16
+       },
+       {
+        "frame_length": [
+         3,
+         3
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "doc": "The ident request.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "id": "rd_block",
+   "match": {
+    "kind": "structured",
+    "layout": "tx_frame",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 17
+       },
+       {
+        "frame_length": [
+         3,
+         3
+        ]
+       },
+       {
+        "field": "count",
+        "range": [
+         1,
+         16
+        ]
+       },
+       {
+        "address_range": {
+         "address": "address",
+         "length": "count",
+         "lo": 0,
+         "hi": 28,
+         "bound": "image_length"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "doc": "A block read inside the image; the session bound image_length caps the end.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "write_set": [
+  {
+   "id": "wr_block",
+   "match": {
+    "kind": "structured",
+    "layout": "tx_frame_data",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 32
+       },
+       {
+        "field": "count",
+        "range": [
+         1,
+         16
+        ]
+       },
+       {
+        "address_range": {
+         "address": "address",
+         "length": "count",
+         "lo": 12,
+         "hi": 28,
+         "bound": "transfer_length"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    "TX1A",
+    "TX1B"
+   ],
+   "doc": "A block of the channel area; the session bound transfer_length caps the end.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "id": "wr_beep",
+   "match": {
+    "kind": "structured",
+    "layout": "tx_frame",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 33
+       },
+       {
+        "frame_length": [
+         3,
+         3
+        ]
+       },
+       {
+        "field": "address",
+        "range": [
+         0,
+         1
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "opt_in": "tx_beep",
+   "doc": "Switch the key beep; only with the opt-in tx_beep.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "deny": [
+  {
+   "id": "dn_erase",
+   "match": {
+    "kind": "structured",
+    "layout": "tx_frame",
+    "where": [
+     {
+      "payload": [
+       {
+        "field": "cmd",
+        "equals": 48
+       }
+      ]
+     }
+    ]
+   },
+   "doc": "An erase frame is refused on every path.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ],
+ "image_policy": {
+  "writable": [
+   {
+    "id": "channels",
+    "start": 12,
+    "length": 16,
+    "doc": "The channel area.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
+  ],
+  "preserved": [
+   {
+    "id": "header",
+    "start": 0,
+    "length": 12,
+    "doc": "The header with the magic and the model code.",
+    "evidence": "?",
+    "source": [
+     "capture"
+    ]
+   }
+  ],
+  "doc": "A write may change the channel area; the header stays as in the backup.",
+  "evidence": "?",
+  "source": [
+   "capture"
+  ]
+ }
+}

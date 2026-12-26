@@ -4,6 +4,9 @@ A pack is a Rust crate that adds one radio family to a product. It holds the rad
 code that data cannot express. A product links its packs at compile time from a static list (ADR 0003). No function of
 the kit takes a spec, a pack or an allowlist at run time (SPEC R7).
 
+A worked example of a pack and a product in a repository of their own, with git dependencies on the kit at one tag, is
+in [`examples/product/`](../examples/product/README.md) (`docs/DEVELOPMENT.md`, "Using the kit crates from a product").
+
 The reference pack is `packs/toyclone` (crate `rigpack-pack-toyclone`). Its radio, the "TC-1", is made up. Every
 layout, value and name in it is invented, and it describes no real radio. This page uses it as the example.
 
