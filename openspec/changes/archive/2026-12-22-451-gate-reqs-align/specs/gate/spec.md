@@ -1,0 +1,170 @@
+## RENAMED Requirements
+
+- FROM: `### Requirement: R9.6 Packs may add matchers`
+- TO: `### Requirement: R9.6 Pack refinements only narrow`
+
+## MODIFIED Requirements
+
+### Requirement: R9.1 Read path admits only enabled read_allowlist entries
+The read path SHALL admit only the enabled entries of the pack's `read_allowlist`, plus only the lists that R9.17 and R9.18 name for it. Opt-ins, targets and bounds SHALL only narrow. See invariant 1 of [SAFETY](../../../docs/SAFETY.md), ADR 0012, ADR 0040 and the SAFETY section "Credential frames and the per-run secret".
+
+Tests: crates/rigpack-proto/src/tests/gate.rs, packs/toyclone/src/tests.rs, packs/toypacket/src/radio_tests.rs, packs/toypacket/tests/integration/radio.rs
+
+#### Scenario: A command outside the allowlist never reaches a transport
+- **WHEN** a read-path session of the `toyclone` or the `toypacket` pack tries to send a command outside the pack's `read_allowlist`
+- **THEN** the gate refuses it and nothing reaches the fake radio's transport
+
+#### Scenario: A set form is refused on the read path
+- **WHEN** a read-path session of the `toyclone` or the `toypacket` pack tries to send a set form
+- **THEN** the gate refuses it before it reaches the transport
+
+### Requirement: R9.2 Write path admits write_set plus the read path
+The write path SHALL admit the enabled entries of its `write_set`, plus the read path, plus only the compiled-in lists that R9.17 and R9.18 name for the write path. Every set form outside the `write_set` SHALL be refused before it reaches a transport. See invariant 1 of [docs/SAFETY.md](../../../docs/SAFETY.md), ADR 0040 and the SAFETY section "Credential frames and the per-run secret".
+
+Tests: crates/rigpack-proto/src/tests/gate.rs, packs/toyclone/src/tests.rs, tools/tests/test_protocol_gate.py
+
+#### Scenario: A read-path frame is admitted on the write path
+- **WHEN** a write-path gate of the `toyclone` pack checks a frame that the `read_allowlist` admits
+- **THEN** the gate admits it
+
+#### Scenario: A set form outside the write set is refused
+- **WHEN** a write-path gate of the `toyclone` pack checks a set form that no `write_set` entry admits
+- **THEN** the gate refuses it before it reaches a transport
+
+### Requirement: R9.3 Deny wins
+A `deny` entry SHALL win over every admitting entry, unless every admitting entry is in the `except` list of that deny entry. A USB vendor deny entry SHALL always win; it has no `except` list. See invariant 1 of [docs/SAFETY.md](../../../docs/SAFETY.md) and [ADR 0015](../../../docs/adr/0015-vendor-control-requests-and-packet-stream-adapter.md).
+
+Tests: crates/rigpack-proto/src/tests/gate.rs, tools/tests/test_protocol_gate.py
+
+#### Scenario: A denied frame is refused although an entry admits it
+- **WHEN** a frame matches an entry of the `toyclone` pack's `read_allowlist` and also a `deny` entry
+- **THEN** the gate refuses the frame and names the deny entry
+
+#### Scenario: Every admitter is excepted
+- **WHEN** a frame matches a `deny` entry and every entry that admits it is in the `except` list of that deny entry
+- **THEN** the gate admits the frame
+
+#### Scenario: A vendor deny entry refuses
+- **WHEN** a vendor control request matches a vendor entry that admits it and also a vendor deny entry
+- **THEN** the gate refuses the request and names the deny entry
+
+### Requirement: R9.6 Pack refinements only narrow
+A pack MAY add a refinement: a named, compiled-in predicate that the gate ANDs with the kit matcher of an entry. A refinement SHALL only narrow: it never admits a frame that the kit matcher refuses. A `deny` entry SHALL NOT have a refinement. See "Pack refinements" in [ADR 0012](../../../docs/adr/0012-gate-matcher-model-and-image-write-policy.md) (option 3) and invariant 1 of [docs/SAFETY.md](../../../docs/SAFETY.md).
+
+Tests: crates/rigpack-proto/src/tests/gate.rs
+
+#### Scenario: A refinement that refuses narrows the entry
+- **WHEN** an entry of the `toyclone` pack names a refinement and the refinement refuses a frame that the kit matcher of the entry matches
+- **THEN** the gate does not admit the frame with that entry
+
+#### Scenario: A refinement never admits more
+- **WHEN** the kit matcher of an entry refuses a frame and the refinement of the entry would accept it
+- **THEN** the gate does not admit the frame with that entry
+
+#### Scenario: A deny entry with a refinement does not load
+- **WHEN** a protocol dictionary has a `deny` entry that names a refinement
+- **THEN** the dictionary does not load and the error names the entry
+
+### Requirement: R9.9 Gate coverage
+The Rust gate and the write policy SHALL have 100% line and region coverage, and the Python twin SHALL have 100% branch coverage, as `tools/coverage_floors.json` enforces. See invariant 10 of [docs/SAFETY.md](../../../docs/SAFETY.md).
+
+Tests: tools/check_coverage.py, tools/coverage_floors.json
+
+#### Scenario: The coverage check enforces the floors
+- **WHEN** `tools/ci.sh --coverage` runs and a gate or write-policy file is below 100% lines or regions, or the twin is below 100% branches
+- **THEN** the coverage check fails
+
+### Requirement: R9.10 Reference gate driven only by the dictionary
+A repo-internal Python reference gate in `tools/` SHALL be driven only by the protocol dictionary of a synthetic pack: its allow, write, deny and opt-in lists, its layouts, its image policy, its `vendor_control` table, its `request_framing` and its credential section. It SHALL implement no pack refinement.
+
+Tests: tools/tests/test_protocol_gate.py
+
+#### Scenario: The twin decides from the toyclone dictionary
+- **WHEN** the reference gate `tools/protocol_gate.py` loads the protocol dictionary of the `toyclone` pack and checks a frame
+- **THEN** it decides from that dictionary alone
+
+### Requirement: R9.12 Fixed-seed differential corpora
+Three fixed-seed differential corpora SHALL be generated with the other conformance fixtures: the `toyclone` corpus of random and mutated frames and the `toyclone` vendor corpus of vendor control requests, both by `tools/make_fixtures.py`, and the `toypacket` corpus by `tools/make_fixtures_toypacket.py`. Each corpus holds its cases under several gate configurations.
+
+Tests: tools/tests/test_make_fixtures.py
+
+#### Scenario: The corpora are generated with the fixtures
+- **WHEN** `tools/make_fixtures.py` runs twice
+- **THEN** it writes the same `toyclone` corpus and the same `toyclone` vendor corpus both times
+
+### Requirement: R9.13 Corpora listed in MANIFEST.json
+The three differential corpora SHALL be listed in `MANIFEST.json`.
+
+Tests: tools/tests/test_make_fixtures.py
+
+#### Scenario: The corpora are in the manifest
+- **WHEN** the conformance fixtures are generated
+- **THEN** `conformance/MANIFEST.json` lists the `toyclone` corpus, the `toyclone` vendor corpus and the `toypacket` corpus
+
+### Requirement: R9.14 Refined decisions are a subset of the twin
+For every frame of the `toyclone` and `toypacket` corpora and every configuration whose decision rests on a pack refinement, every frame the Rust gate admits SHALL also be admitted by the twin with the same entry (Rust admits are a subset of twin admits). The vendor corpus is covered by R9.19.
+
+Tests: crates/rigpack-conformance/src/gate.rs, packs/toyclone/tests/integration/main.rs, packs/toypacket/tests/integration/radio.rs
+
+#### Scenario: A refined admit is a twin admit
+- **WHEN** the gate of the `toyclone` or the `toypacket` pack admits a corpus frame whose decision rests on a pack refinement
+- **THEN** the twin admits the same frame under the same configuration with the same entry
+
+### Requirement: R9.15 Other decisions are exactly equal
+For every other frame of the `toyclone` and `toypacket` corpora and every configuration, the decision and the admitting or deny entry SHALL be exactly equal. The vendor corpus is covered by R9.19.
+
+Tests: crates/rigpack-conformance/src/gate.rs, packs/toyclone/tests/integration/main.rs, packs/toypacket/tests/integration/radio.rs, tools/tests/test_protocol_gate.py
+
+#### Scenario: An unrefined decision is the twin's decision
+- **WHEN** the gate of the `toyclone` or the `toypacket` pack checks a corpus frame whose decision does not rest on a pack refinement
+- **THEN** its decision and its admitting or deny entry are exactly equal to the twin's
+
+### Requirement: R9.16 Integration replay of the corpora
+The integration tier of each pack SHALL replay the corpora of that pack against its Rust gate through the shared replay of `rigpack-conformance`: `toyclone` replays its corpus and its vendor corpus, and `toypacket` replays its corpus.
+
+Tests: packs/toyclone/tests/integration/main.rs, packs/toypacket/tests/integration/radio.rs
+
+#### Scenario: The toyclone tier replays its corpora
+- **WHEN** the integration tier of the `toyclone` pack runs
+- **THEN** it replays every case of `conformance/toyclone/gate/corpus.json` and of `conformance/toyclone/gate/vendor_corpus.json` against the Rust gate
+
+#### Scenario: The toypacket tier replays its corpus
+- **WHEN** the integration tier of the `toypacket` pack runs
+- **THEN** it replays every case of `conformance/toypacket/gate/corpus.json` against the Rust gate
+
+## ADDED Requirements
+
+### Requirement: R9.17 Credential allowlist needs the per-run secret
+The gate SHALL admit the compiled-in `credential_allowlist` (the unlock and re-lock frames) only when it is built with the per-run secret. A gate built without the secret SHALL admit none of these entries. See invariant 1 of [docs/SAFETY.md](../../../docs/SAFETY.md) and [ADR 0040](../../../docs/adr/0040-secret-unlock-registration-events-and-firmware-patch.md).
+
+Tests: crates/rigpack-proto/src/tests/credential.rs, packs/toypacket/tests/integration/unlock.rs, tools/tests/test_protocol_gate.py
+
+#### Scenario: A gate with the secret admits an unlock frame
+- **WHEN** a gate of the `toypacket` pack is built with the per-run secret and checks a frame of its `credential_allowlist`
+- **THEN** the gate admits the frame
+
+#### Scenario: A gate without the secret refuses it
+- **WHEN** a gate of the `toypacket` pack is built without the secret and checks the same frame
+- **THEN** the gate refuses the frame
+
+### Requirement: R9.18 A vendor control request comes from the vendor table
+A USB vendor control request SHALL reach a device only as a gated vendor request from the compiled-in `vendor_control` table: an enabled entry whose paths hold the path SHALL match direction, request, value, index and length. See [SAFETY](../../../docs/SAFETY.md) invariant 1 and [ADR 0015](../../../docs/adr/0015-vendor-control-requests-and-packet-stream-adapter.md).
+
+Tests: crates/rigpack-proto/src/tests/gate.rs, packs/toyclone/tests/integration/main.rs, tools/tests/test_protocol_gate.py
+
+#### Scenario: A request that an entry matches is admitted
+- **WHEN** a `toyclone` gate checks a vendor request whose direction, request, value, index and length match an enabled entry for the path
+- **THEN** the gate creates the gated vendor request
+
+#### Scenario: A request that no entry matches is refused
+- **WHEN** a `toyclone` gate checks a vendor request that differs from every enabled entry for the path in one of these fields
+- **THEN** the gate refuses it and nothing reaches the transport
+
+### Requirement: R9.19 The vendor corpus is exactly equal
+For every case of the `toyclone` vendor corpus, the decision of the Rust gate and its entry SHALL be exactly equal to the decision of the twin. The subset rule of R9.14 SHALL NOT apply to this corpus. See invariant 10 of [docs/SAFETY.md](../../../docs/SAFETY.md) and [ADR 0015](../../../docs/adr/0015-vendor-control-requests-and-packet-stream-adapter.md).
+
+Tests: crates/rigpack-conformance/src/gate.rs, packs/toyclone/tests/integration/main.rs, tools/tests/test_protocol_gate.py
+
+#### Scenario: A vendor decision is the twin's decision
+- **WHEN** the Rust gate checks a case of `conformance/toyclone/gate/vendor_corpus.json`
+- **THEN** its decision and its entry are exactly equal to those of the twin
