@@ -71,9 +71,9 @@ Tests: packs/toyclone/tests/integration/main.rs, packs/toypacket/tests/integrati
 - **THEN** the findings equal the expected findings in code, severity, rule, offset, region and path
 
 ### Requirement: R6.5 One value outside the range that means not set
-A field of an integer type with a `range` SHALL be able to declare one `unset_value` outside that range (fields schema 1.4.0, ADR 0052). The check, the edit functions, the defaults, the dependency rules and the generated document schema SHALL accept exactly this value besides the range, for each element of a counted field. A conversion SHALL carry a source value that equals the `unset_value` of its source field to the `unset_value` of the target field; a target field without one SHALL keep its default or the value of the template and get one out-of-range note. Decode, encode and the document do not change. See [docs/PACKS.md](../../../docs/PACKS.md).
+A field of an integer type with a `range` SHALL be able to declare one `unset_value` outside that range (ADR 0052). The check, edits, defaults, dependency rules, document schema and conversion SHALL accept exactly this value besides the range.
 
-Tests: crates/rigpack-spec/src/tests/unset.rs, crates/rigpack-codec/src/check/accounting_tests.rs, crates/rigpack-codec/src/edit_api_tests.rs, crates/rigpack-codec/src/doc_schema_tests.rs, crates/rigpack-codec/src/convert_tests.rs, crates/rigpack-codec/src/pack_tests.rs, packs/toyclone/tests/integration/main.rs, packs/toyclone/tests/integration/unset.rs
+Tests: crates/rigpack-spec/src/tests/unset.rs, crates/rigpack-codec/src/convert_tests.rs, packs/toyclone/tests/integration/unset.rs
 
 #### Scenario: The check accepts the unset value
 - **WHEN** a field with the range 1 to 9 and the `unset_value` 0 holds 0, and another holds 10
