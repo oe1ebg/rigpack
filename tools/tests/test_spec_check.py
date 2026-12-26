@@ -1254,3 +1254,137 @@ def test_an_event_result_with_and_without_decoded_fields_validates():
 ])
 def test_a_malformed_decoded_member_does_not_validate(decoded):
     assert _result_errors('event', dict(RESULT_EVENT, decoded=decoded)) != []
+
+
+# ------------------------------------------------------------------ the support report (1.0.0, issue 466)
+
+def _report_errors(document, definition=None):
+    from jsonschema import Draft202012Validator
+    schemas = {p.name: load(p) for p in (ROOT / 'spec' / 'schema').glob('*.schema.json')}
+    registry = sc.make_registry(schemas)
+    ref = schemas['support_report.schema.json']['$id'] + ('#/$defs/' + definition if definition else '')
+    return list(Draft202012Validator({'$ref': ref}, registry=registry).iter_errors(document))
+
+
+FILE_REPORT = {
+    'schema_version': '1.0.0', 'kit_version': '1.0.0', 'pack': {'id': 'toy', 'spec_version': '1.0.0'},
+    'source': 'file', 'failure': None, 'identity': {'model': None, 'firmware': None, 'size': 16},
+    'model_status': None, 'device_info': None,
+    'findings': [{'code': 'known-undecoded', 'severity': 'warning', 'region': 'toy.tail', 'offset': 8},
+                 {'code': 'value', 'severity': 'error', 'region': 'toy', 'offset': None, 'path': '$.settings.x'}],
+    'unseen_values': [{'key': 'toy.tail', 'region': 'toy.tail', 'offset': 8, 'size': 2, 'content': '0a0b'},
+                      {'key': 'toy.rec', 'field': 'toy.rec.raw', 'region': 'toy.recs', 'offset': 12, 'size': 1,
+                       'withheld': True}],
+    'unexplained_frames': [], 'exchange': []}
+RADIO_REPORT = dict(
+    FILE_REPORT, source='radio', identity={'model': 'TOY1', 'firmware': '1.00', 'size': 16}, model_status='unverified',
+    device_info=[{'name': 'build', 'type': 'text', 'value': 'toy'}, {'name': 'boots', 'type': 'uint', 'value': 3},
+                 {'name': 'flags', 'type': 'bytes', 'value': '00ff'}, {'name': 'unit.serial', 'redacted': True}],
+    unexplained_frames=[{'side': 'radio', 'reason': 'extra_answer_bytes', 'at_ms': 5, 'length': 4},
+                        {'side': 'radio', 'reason': 'observed_endpoint', 'at_ms': 6, 'length': 8}],
+    exchange=[{'at_ms': 0, 'direction': 'control', 'length': 0},
+              {'at_ms': 1, 'direction': 'send', 'length': 5, 'gate': {'path': 'read', 'entry': 'rd_ident'}},
+              {'at_ms': 5, 'direction': 'recv', 'length': 9, 'step': 'ident'},
+              {'at_ms': 5, 'direction': 'recv', 'length': 4, 'step': None},
+              {'at_ms': 6, 'direction': 'observe', 'length': 8},
+              {'at_ms': 90, 'direction': 'timeout', 'length': 0},
+              {'at_ms': 91, 'direction': 'disconnect', 'length': 0}])
+# a session that failed before anything was known: the parts it did not obtain are null, not empty
+FAILED_REPORT = dict(
+    RADIO_REPORT, identity=None, model_status=None, device_info=None, findings=None, unseen_values=None,
+    failure={'code': 'machine-failed', 'reason': 'timeout', 'step': 'ident',
+             'missing': ['identity', 'model_status', 'device_info', 'findings', 'unseen_values']})
+
+
+def test_a_support_report_of_a_file_and_of_a_radio_validates():
+    assert load(ROOT / 'spec' / 'schema' / 'support_report.schema.json')['x-schema-version'] == '1.0.0'
+    assert _report_errors(FILE_REPORT) == []
+    assert _report_errors(RADIO_REPORT) == []
+    assert _report_errors(dict(RADIO_REPORT, device_info=None)) == []
+    assert _report_errors({'source': 'file', 'output': 'report.json'}, 'summary') == []
+    assert _report_errors({'source': 'file', 'output': 'report.json', 'extra': 1}, 'summary') != []
+
+
+def test_a_support_report_of_a_failed_session_validates():
+    assert _report_errors(FAILED_REPORT) == []
+    no_size = dict(FAILED_REPORT, identity={'model': 'TOY1', 'firmware': None, 'size': None}, model_status='unknown')
+    no_size['failure'] = dict(FAILED_REPORT['failure'], missing=['device_info', 'findings', 'unseen_values'])
+    assert _report_errors(no_size) == []
+    no_port = {'code': 'io', 'reason': None, 'step': None, 'missing': FAILED_REPORT['failure']['missing']}
+    assert _report_errors(dict(FAILED_REPORT, failure=no_port, exchange=[], unexplained_frames=[])) == []
+    # a failure after the image was read keeps what was obtained
+    late = {'code': 'relock-failed', 'reason': None, 'step': None, 'missing': []}
+    assert _report_errors(dict(RADIO_REPORT, failure=late)) == []
+
+
+@pytest.mark.parametrize('report', [FILE_REPORT, RADIO_REPORT])
+@pytest.mark.parametrize('part', ['identity', 'findings', 'unseen_values'])
+def test_only_a_failed_session_leaves_a_part_out(report, part):
+    assert _report_errors(dict(report, **{part: None})) != []
+
+
+def test_a_file_has_no_failure_and_the_size_is_missing_only_after_one():
+    assert _report_errors(dict(FILE_REPORT, failure=FAILED_REPORT['failure'])) != []
+    assert _report_errors(dict(RADIO_REPORT, identity=dict(RADIO_REPORT['identity'], size=None))) != []
+
+
+@pytest.mark.parametrize('change', [
+    lambda f: f.update(code='other'), lambda f: f.update(reason='other'), lambda f: f.update(step='Not A Key'),
+    lambda f: f.update(message='x'), lambda f: f.update(hex='00'), lambda f: f.update(missing=['exchange']),
+    lambda f: f.update(missing=['findings', 'findings']), lambda f: f.pop('code'), lambda f: f.pop('reason'),
+    lambda f: f.pop('step'), lambda f: f.pop('missing'),
+])
+def test_a_failure_with_a_wrong_shape_does_not_validate(change):
+    report = copy.deepcopy(FAILED_REPORT)
+    change(report['failure'])
+    assert _report_errors(report) != []
+
+
+@pytest.mark.parametrize('key', sorted(FILE_REPORT))
+def test_a_support_report_needs_every_section(key):
+    assert _report_errors(_without(RADIO_REPORT, key)) != []
+
+
+@pytest.mark.parametrize('section', ['device_info', 'unexplained_frames', 'exchange'])
+def test_a_support_report_of_a_file_has_no_session(section):
+    assert _report_errors(dict(FILE_REPORT, **{section: RADIO_REPORT[section]})) != []
+
+
+@pytest.mark.parametrize('change', [
+    lambda d: d.update(document={}),
+    lambda d: d.update(source='capture'),
+    lambda d: d.update(kit_version=''),
+    lambda d: d['pack'].pop('spec_version'),
+    lambda d: d['pack'].update(id='Not A Key'),
+    lambda d: d['pack'].update(display_name='x'),
+    lambda d: d.update(model_status='new'),
+    lambda d: d['identity'].update(serial='x'),
+    lambda d: d['device_info'][3].update(value='x'),
+    lambda d: d['device_info'][3].update(redacted=False),
+    lambda d: d['device_info'][0].update(value=1),
+    lambda d: d['device_info'][1].update(value='x'),
+    lambda d: d['device_info'][2].update(value='0G'),
+    lambda d: d['findings'][0].update(message='x'),
+    lambda d: d['findings'][0].pop('offset'),
+    lambda d: d['unseen_values'][0].pop('content'),
+    lambda d: d['unseen_values'][0].update(content=''),
+    lambda d: d['unseen_values'][0].update(content='0A0B'),
+    lambda d: d['unseen_values'][1].update(content='00'),
+    lambda d: d['unseen_values'][1].update(withheld=False),
+    lambda d: d['unseen_values'][0].update(value=1),
+    lambda d: d['unexplained_frames'][0].update(hex='00'),
+    lambda d: d['unexplained_frames'][0].update(reason='other'),
+    lambda d: d['exchange'][1].update(hex='00'),
+    lambda d: d['exchange'][1].pop('gate'),
+    lambda d: d['exchange'][1]['gate'].update(path='write'),
+    lambda d: d['exchange'][2].update(hex='00'),
+    lambda d: d['exchange'][2].pop('step'),
+    lambda d: d['exchange'][4].update(hex='00'),
+    lambda d: d['exchange'][4].update(step='ident'),
+    lambda d: d['exchange'][5].pop('length'),
+    lambda d: d['exchange'][5].update(at_ms=-1),
+])
+def test_a_support_report_with_a_wrong_shape_does_not_validate(change):
+    report = copy.deepcopy(RADIO_REPORT)
+    change(report)
+    assert _report_errors(report) != []

@@ -127,6 +127,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         include_str!("../../../spec/schema/protocol.schema.json"),
     ),
     (
+        "support_report.schema.json",
+        include_str!("../../../spec/schema/support_report.schema.json"),
+    ),
+    (
         "transcript.schema.json",
         include_str!("../../../spec/schema/transcript.schema.json"),
     ),
@@ -1205,5 +1209,71 @@ mod tests {
     fn a_schema_keeps_the_major_and_minor_rule() {
         assert!(check_schema_version("1.0.0", "version.schema.json", "v").is_ok());
         assert!(check_schema_version("0.1.0", "version.schema.json", "v").is_err());
+    }
+
+    #[test]
+    fn a_support_report_follows_its_schema_and_holds_no_bytes_and_no_private_value() {
+        let check = |v: &Value| validate("support_report.schema.json", v, "report");
+        let file = json!({
+            "schema_version": "1.0.0", "kit_version": "1.0.0",
+            "pack": {"id": "toy", "spec_version": "1.0.0"}, "source": "file", "failure": null,
+            "identity": {"model": "TOY1", "firmware": null, "size": 16}, "model_status": "unknown",
+            "device_info": null,
+            "findings": [{"code": "value", "severity": "error", "region": "toy", "offset": 3}],
+            "unseen_values": [
+                {"key": "toy.tail", "region": "toy.tail", "offset": 8, "size": 2, "content": "0a0b"},
+                {"key": "toy.rec", "field": "toy.rec.raw", "region": "toy.recs", "offset": 12, "size": 1, "withheld": true}
+            ],
+            "unexplained_frames": [], "exchange": []
+        });
+        check(&file).unwrap();
+        let mut radio = file.clone();
+        radio["source"] = json!("radio");
+        radio["device_info"] = json!([
+            {"name": "boots", "type": "uint", "value": 3},
+            {"name": "unit.serial", "redacted": true}
+        ]);
+        radio["unexplained_frames"] =
+            json!([{"side": "radio", "reason": "not_planned", "at_ms": 5, "length": 4}]);
+        radio["exchange"] = json!([
+            {"at_ms": 1, "direction": "send", "length": 5, "gate": {"path": "read", "entry": "rd_ident"}},
+            {"at_ms": 5, "direction": "recv", "length": 4, "step": null},
+            {"at_ms": 9, "direction": "timeout", "length": 0}
+        ]);
+        check(&radio).unwrap();
+        let mut session_in_file = radio.clone();
+        session_in_file["source"] = json!("file");
+        assert!(check(&session_in_file).is_err());
+        for (at, key, value) in [
+            ("/findings/0", "message", json!("m")),
+            ("/unseen_values/1", "content", json!("00")),
+            ("/device_info/1", "value", json!("x")),
+            ("/unexplained_frames/0", "hex", json!("00")),
+            ("/exchange/0", "hex", json!("00")),
+            ("/exchange/1", "hex", json!("00")),
+            ("/exchange/2", "hex", json!("00")),
+        ] {
+            let mut bad = radio.clone();
+            bad.pointer_mut(at).unwrap()[key] = value;
+            assert!(check(&bad).is_err(), "{at}/{key}");
+        }
+        // a failed session: a part that was not obtained is null, and only then
+        let mut failed = radio.clone();
+        failed["findings"] = Value::Null;
+        failed["unseen_values"] = Value::Null;
+        failed["identity"]["size"] = Value::Null;
+        assert!(check(&failed).is_err());
+        failed["failure"] = json!({
+            "code": "machine-failed", "reason": "timeout", "step": "read_block",
+            "missing": ["findings", "unseen_values"]
+        });
+        check(&failed).unwrap();
+        let mut failed_file = file.clone();
+        failed_file["failure"] = failed["failure"].clone();
+        assert!(check(&failed_file).is_err());
+        failed["failure"]["message"] = json!("m");
+        assert!(check(&failed).is_err());
+        let summary = json!({"source": "file", "output": "report.json"});
+        validate_def("support_report.schema.json", "summary", &summary, "s").unwrap();
     }
 }
