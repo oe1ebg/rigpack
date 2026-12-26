@@ -261,3 +261,31 @@ fn a_marker_must_name_a_declared_field_placed_once_with_a_value_of_its_size() {
         "counted region",
     );
 }
+
+#[test]
+fn the_same_declaration_ignores_the_resolved_marker_positions_and_nothing_else() {
+    let p = with(|_| {}).unwrap();
+    let d = p.radio_owned();
+    assert!(d.same_declaration(&p.radio_owned().clone()));
+    let mut sets = d.sets().to_vec();
+    let kinds = d.kinds().to_vec();
+    sets[0].markers[0].at = None;
+    assert!(d.same_declaration(&RadioOwned::new(sets.clone(), kinds.clone())));
+    assert!(RadioOwned::new(sets.clone(), kinds.clone()).same_declaration(d));
+    assert!(!d.same_declaration(&RadioOwned::default()));
+    assert!(!RadioOwned::default().same_declaration(d));
+    assert!(RadioOwned::default().same_declaration(&RadioOwned::default()));
+    assert!(!d.same_declaration(&RadioOwned::new(sets.clone(), Vec::new())));
+    let mut changed = sets.clone();
+    changed[0].markers[0].value = vec![9, 9, 9, 9];
+    assert!(!d.same_declaration(&RadioOwned::new(changed, kinds.clone())));
+    let mut changed = sets.clone();
+    changed[0].markers[0].source = MarkerSource::Radio;
+    assert!(!d.same_declaration(&RadioOwned::new(changed, kinds.clone())));
+    let mut changed = sets.clone();
+    changed[0].merges[0].mask = vec![0xff, 0xff];
+    assert!(!d.same_declaration(&RadioOwned::new(changed, kinds.clone())));
+    let mut changed = sets;
+    changed[1].id = "other".to_string();
+    assert!(!d.same_declaration(&RadioOwned::new(changed, kinds)));
+}

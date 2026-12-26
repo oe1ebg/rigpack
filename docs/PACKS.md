@@ -2028,7 +2028,9 @@ schema version is below 0.3.26, a part has length 0 or leaves the image of the b
 kind entry overlap, a mask has not exactly the merge's length or is all zero, a marker names an undeclared field, a field
 whose record is not placed by exactly one region of the spec, or a value that is not the field's size, a write kind is
 unknown or declared twice, an id is used twice, or a set without markers is not the last. A `DriverPack` returns the
-declaration from `radio_owned()` (default: empty). The merge only moves bytes toward the radio's backup; the unchanged
+declaration from `radio_owned()` (default: empty). A pack that declares `radio_owned` must implement `radio_owned()` with
+the same declaration (for example `protocol().radio_owned().clone()`); otherwise the write driver refuses every write
+and restore with a `pack` error that names `radio_owned` (R10.16). The merge only moves bytes toward the radio's backup; the unchanged
 image policy still decides what a write may change.
 
 ### Model compatibility (schema 0.3.25, P45)

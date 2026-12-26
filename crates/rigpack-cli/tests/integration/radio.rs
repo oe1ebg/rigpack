@@ -1538,6 +1538,9 @@ mod rogue {
         fn identity(image: &[u8]) -> Option<Identity> {
             TcGate::identity(image)
         }
+        fn radio_owned() -> rigpack_proto::RadioOwned {
+            TcGate::radio_owned()
+        }
         fn read_machine(i: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
             TcGate::read_machine(i)
         }
@@ -1575,6 +1578,9 @@ mod rogue {
         fn identity(image: &[u8]) -> Option<Identity> {
             TcGate::identity(image)
         }
+        fn radio_owned() -> rigpack_proto::RadioOwned {
+            TcGate::radio_owned()
+        }
         fn read_machine(i: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
             TcGate::read_machine(i)
         }
@@ -1591,6 +1597,53 @@ mod rogue {
             TcGate::regions(i)
         }
     }
+
+    /// The toyclone pack whose dictionary declares radio-owned parts and whose hook is left at its default.
+    pub struct Hookless;
+
+    impl GatePack for Hookless {
+        const ID: &'static str = TcGate::ID;
+        const PROTOCOL: &'static str = TcGate::PROTOCOL;
+        const REFINEMENTS: &'static [Refinement] = TcGate::REFINEMENTS;
+        const RESOLVERS: &'static [Resolver] = TcGate::RESOLVERS;
+    }
+
+    impl DriverPack for Hookless {
+        fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+            TcGate::model_access(model)
+        }
+        fn identity(image: &[u8]) -> Option<Identity> {
+            TcGate::identity(image)
+        }
+        fn read_machine(i: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::read_machine(i)
+        }
+        fn write_machine(
+            i: &Identity,
+            image: ApprovedImage,
+        ) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::write_machine(i, image)
+        }
+        fn session(i: &Identity) -> Session<'_> {
+            TcGate::session(i)
+        }
+        fn regions(i: &Identity) -> &'static [Region] {
+            TcGate::regions(i)
+        }
+    }
+
+    pub static HOOKLESS_RADIOS: [RadioEntry; 1] = [RadioEntry::of::<Hookless>(
+        rigpack_pack_toyclone::driver::expected_identity,
+    )];
+
+    pub static HOOKLESS: Product = Product {
+        name: "hookless",
+        version: "0",
+        about: "A product whose pack leaves the radio-owned hook empty",
+        kit: &KIT,
+        extensions: &[],
+        radios: &HOOKLESS_RADIOS,
+    };
 
     pub static RADIOS: [RadioEntry; 1] = [RadioEntry::of::<Rogue>(
         rigpack_pack_toyclone::driver::expected_identity,
@@ -1617,6 +1670,42 @@ mod rogue {
         extensions: &[],
         radios: &RADIOS,
     };
+}
+
+#[test]
+fn a_write_with_a_pack_whose_radio_owned_hook_differs_from_its_dictionary_is_refused_before_any_frame(
+) {
+    for live in [false, true] {
+        let sessions = scenario("toyclone", "success");
+        let all: Vec<_> = sessions.iter().map(|(_, t)| t.clone()).collect();
+        let rig = Rig::new(all, vec![]);
+        let d = Dir::new("hookless");
+        std::fs::create_dir(d.0.join("bk")).unwrap();
+        let image = image_of("toyclone", "success");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut args: Vec<String> = ["hookless", "write", "--json", "--port", "p"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        if live {
+            args.extend(["--live".to_string()]);
+            args.extend(["--backup-dir".to_string(), d.path("bk")]);
+        }
+        args.push(image);
+        let code =
+            rigpack_cli::run_with(&rogue::HOOKLESS, &args, &mut rig.io(), &mut out, &mut err);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out),
+            String::from_utf8_lossy(&err)
+        );
+        assert_ne!(code, 0, "{text}");
+        assert!(text.contains("radio_owned"), "{text}");
+        assert_eq!(rig.opens(), 0, "{text}");
+        assert!(rig.sent().is_empty(), "{text}");
+        assert_eq!(std::fs::read_dir(d.0.join("bk")).unwrap().count(), 0);
+    }
 }
 
 #[test]
