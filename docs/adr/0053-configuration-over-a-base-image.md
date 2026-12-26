@@ -1,6 +1,6 @@
 # 0053. A configuration document applied over a base image
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-12-27)
 **Date:** 2026-12-26
 
 ## Context
@@ -58,8 +58,9 @@ Option 3. Three artifacts, each with one owner:
 | Base image | Every byte of one radio, from a radio read or a backup | A file or backup; never inside the document |
 | Device-owned data | Data that the radio maintains itself | The target radio only; never from a file |
 
-**Owner decisions of 2026-12-26.** Only these five are the owner's decisions. Everything else in this ADR is the
-proposal that the owner accepts or changes with the ADR.
+**Owner decisions.** Decisions 1 to 5 are of 2026-12-26, decision 6 is of 2026-12-27. Only these six are the
+owner's own decisions. Everything else in this ADR is the proposal that the owner accepted with the ADR on
+2026-12-27.
 
 1. A table in the configuration is complete: base entries that it does not name are deleted. A table that the
    configuration does not have stays untouched.
@@ -71,6 +72,10 @@ proposal that the owner accepts or changes with the ADR.
    lists only the live entries of such a table.
 5. A pack may mark data device-owned only where the loader can prove that a write cannot change it. A pack that
    marks other data is refused when it is loaded.
+6. Apply sets a field only where the pack declares it as data: in a declared table, in the `settings` section, or
+   in a record of a region of kind `decoded`. A field of a record in a region of kind `structure` is not set, in
+   whatever section its key is. A field that a region names in `links` is not set. A changed value of a field that
+   is not set is refused. No new keyword marks such fields.
 
 ### Apply
 
@@ -89,20 +94,56 @@ decoded field of the document holds one of them.
 | What the document holds | Rule |
 |---|---|
 | The envelope keys (`radio`, `pack`, `layout`) and a field that holds the model or the firmware | Checked as the envelope says; never set |
-| A field that identifies the format or places other data (a magic value, a directory entry) | The packs declare these as `decoded` today, and how a pack marks them is open (open point f). Until then such a field follows the rule for a decoded field: an equal value is no change, and a changed value must pass the check of the result |
+| A field that apply does not set by decision 6 (a magic value in a header, a directory entry, a link) | Not set. An equal value or an absent key has no effect; a different value is refused with an error that names the key |
 | The key of an entry that carries its identity (`index`, a slot, an id) | Read to match the entry; never set |
 | A table that the pack declares (ADR 0016) | Complete (decision 1); entries matched by the declared identity: position, slot or id |
-| A decoded field outside a table, in any section | Set. An absent key keeps the value of the base |
+| A decoded field outside a table that decision 6 lets apply set | Set. An absent key keeps the value of the base |
 | A list of values outside a table | Replaced as a whole; a counted list is refitted with its tail |
-| A list of records that is not a declared table | Matched by position; another length is refused |
+| A list of records that is not a declared table | Matched by position; another length is refused. Each field follows decision 6 |
 | A derived field | Not set: the edit path computes it. A note when the document's value differs from the result |
 | A device-owned field, and the informational section that holds it | Ignored, with a note |
-| A secret field | A redacted value or an absent key keeps the secret of the base. A value in clear is set, with a note; the secret guard of the write path decides as today (SPEC R20) |
+| A secret field | A redacted value or an absent key keeps the secret of the base. A value in clear is set, with a note; the secret guard of the write path decides as today (SPEC R20). A secret that apply does not set by decision 6 is not set: a value in clear that differs from the base is refused |
 | Lossless-only keys, the `source` section, tail keys, a liveness list | Ignored, each with a note |
 | Any other key | An error that names the key |
 
 A format whose document has a form that this table does not cover, for example an attribute table, is refused by
 apply as a whole until a rule for that form exists.
+
+**Which fields apply sets (decision 6).**
+
+- A region of the dictionary decides the kind for the fields of its record, sub-records included. The synthetic
+  packs declare every header region as `structure`.
+- A record that the dictionary gives no region uses the region that the format finds at run time. A format that
+  places its tables by a directory builds such regions: there the tables and the settings are `decoded`, and the
+  directory is `structure`.
+- For a file that holds an image, the regions of that image also count. A region without a record decides nothing.
+- `structure` wins. When the dictionary and the run-time region differ, or a record lies in regions of both kinds,
+  the field is not set. A header that the dictionary declares `structure` stays unset when the run-time region of
+  the same bytes says `decoded`.
+- A region with `copy_of` does not count: a build writes it from the original.
+- A record with no region of either source is not set.
+- A field that a region names in its `links` declaration (the next and previous link, the own index, the in-use
+  value of a ring) is not set, also in a `decoded` region and in a table. The reason was reproduced: a link set to
+  a value outside the ring was written, and the check of the result reported no error.
+- The rule for a field that is not set comes before the rule for a secret and before every set rule of the table
+  above. A secret in a `structure` region keeps the value of the base. The envelope rule and the rule for a derived
+  field come before this rule: a firmware that differs is a note, also where the firmware is a field of a
+  `structure` header.
+- A device-owned field is the exception: it is ignored with a note, also where this rule would refuse its value.
+  The exception holds only for the fields that a pack marks. A configuration that holds another header value of
+  another unit is refused, and the user removes the key.
+- An entry of a declared table is set by the table rules. Only the `links` rule and the identity key take fields
+  out of it.
+
+What the rule does not cover: a value that places or counts other data and that no declaration names, in a
+`decoded` region or a table entry. It was reproduced on the synthetic packs that a member count, a lock flag and a
+kind value of such records can be changed with no error from the check. For these the check of the result is the
+only guard. A mark on the field that forbids the set may come later on top of this rule; it needs a schema change
+and its own decision.
+
+What the rule costs: a user value that a pack keeps in a header region is not set by apply. The synthetic packs
+have such values (a beep and a backlight value, a region code and a PIN in headers). A pack that wants apply to set
+such a value gives it a `decoded` region.
 
 **Table entries.**
 
@@ -174,10 +215,11 @@ both dictionaries accepts the mark only when the whole range is one of these:
 - a whole range, without a bit mask, of every `radio_owned` set, where a default set without markers exists and the
   part does not belong to a write kind such as `clone`. The bytes of the target are then taken in every write.
 
-The proof is made on the declarations that the driver and the image policy use, not on a second reading of a
-dictionary file: the radio-owned declaration that the pack hands to the driver (its default is empty) and the
-protocol that the image policy loads. A pack whose declarations for the driver differ from the checked dictionary
-is refused. A correct dictionary with a missing hook must not pass.
+The proof must hold for the declarations that the driver and the image policy use. The driver gets the
+radio-owned declaration from a hook of the pack whose default is empty, and the image policy loads the protocol
+dictionary. A correct dictionary with a missing hook must not pass. Either the proof reads the declaration that the
+hook returns, or a separate check refuses a pack whose hook differs from the dictionary, and the proof reads the
+dictionary.
 
 The loader refuses every other mark. It does not count:
 
@@ -223,18 +265,17 @@ refused. With `radio_owned`, the bytes of the target are taken and the write goe
 - **(c) `unset_value` (ADR 0052).** For an absent key, apply keeps the value of the base. For a value that means not
   set, apply writes that value as the document value, as an edit does. The check accepts such a value once the work
   of ADR 0052 is built.
-- **(d) Set in place outside channel lists.** The edit functions name channel lists and settings. Whether every
-  table and every section has a keyed set path is not checked. The implementation states the smallest addition.
+- **(d) Set paths outside tables.** Decided by decision 6 in what may be set. Two tasks stay for the
+  implementation: the set path for a record outside `settings` (the edit functions name channel lists and
+  settings), and the mapping from a section of the document to its record, which pack code partly decides. Both use
+  the existing walker and locator; neither adds a second mapping.
 - **(e) The proof of decision 5 in detail.** Three things are open for the implementation, and each is settled
   toward refusal: the proof covers every place where a field is stored (a pack may store a value twice, and a table
   may get its place at run time; an unknown place is refused); "a protocol writes the range" needs a definition
   from the block plan; and the protocol schema has no link to a file format today, so "a format that no protocol
   writes" cannot be decided yet.
-- **(f) Fields that identify the format or place other data.** A magic value and a directory entry are `decoded`
-  fields in the synthetic packs, and the kind `structure` is used by no field there. Whether a pack marks such a
-  field so that apply never sets it, and with which keyword, is open. The check that an import gets refuses a file
-  that is no longer recognised, but it does not find all damage: a smaller record size in a directory entry passes
-  it and cuts fields of that table.
+- **(f) Fields that identify the format or place other data.** Decided by decision 6. Open is only the residual
+  named there: structural values that no declaration names.
 - **(g) Out of scope:** refusing every plain import without a base, a one-shot apply-to-radio command, a clear
   option for stale slots, and settings in the profile of ADR 0049.
 
@@ -262,7 +303,15 @@ The apply rule. Each scenario is proposed text.
   same, also for a file with stale
   derived values or a table below its limit.
 - WHEN a configuration holds the model or the firmware THEN apply compares it with the base and does not set it.
-- WHEN the declarations that the driver uses differ from the dictionary that the proof read THEN the pack is refused.
+- WHEN a configuration changes a field of a record in a `structure` region, for example a magic value, THEN apply
+  refuses with an error that names the key.
+- WHEN a configuration changes a field of a directory that the format places at run time THEN apply refuses.
+- WHEN a configuration changes a field that a region names in `links` THEN apply refuses.
+- WHEN a configuration holds a changed value in clear for a secret in a `structure` region THEN apply refuses.
+- WHEN a configuration changes a field of a record in a `decoded` region outside `settings` THEN apply sets it.
+- WHEN a configuration holds the fields that apply does not set with the values of the base THEN they have no effect.
+- WHEN the declarations that the driver uses differ from the dictionary that the proof read THEN a write with that
+  pack is refused.
 - WHEN a plain export is made THEN it has no tail keys, no source file size and, for a table with slot identity,
   only the live entries.
 - WHEN a pack marks data device-owned in a written range that the loader cannot prove protected THEN the pack is
@@ -280,6 +329,11 @@ The apply rule. Each scenario is proposed text.
 - The plain export of every pack with a slot table changes, with its plain sidecars. The harness case "a plain
   export imports to a file with the same plain document" becomes "a plain export applies over its own file to the
   same bytes" for such tables.
-- The owner must accept this ADR before dependent work starts.
+- Apply does not set a user value that a pack keeps in a header region (decision 6). Packs and the worked example
+  that keep such values there move them, or accept that apply leaves them; this is follow-up work outside this ADR.
+- The plain export of one unit applies over another unit only without the header values that differ. The
+  device-owned keyword lifts this only for the fields that a pack marks.
+- Decision 6 needs no schema change. Open point (d) and open point (f) are closed by it, up to the tasks and the
+  residual that they name.
 - A user needs a base image to apply a configuration.
 - A deleted entry leaves its values in the image as a stale slot.
