@@ -4,6 +4,9 @@ A pack is a Rust crate that adds one radio family to a product. It holds the rad
 code that data cannot express. A product links its packs at compile time from a static list (ADR 0003). No function of
 the kit takes a spec, a pack or an allowlist at run time (SPEC R7).
 
+A worked example of a pack and a product in a repository of their own, with git dependencies on the kit at one tag, is
+in [`examples/product/`](../examples/product/README.md) (`docs/DEVELOPMENT.md`, "Using the kit crates from a product").
+
 The reference pack is `packs/toyclone` (crate `rigpack-pack-toyclone`). Its radio, the "TC-1", is made up. Every
 layout, value and name in it is invented, and it describes no real radio. This page uses it as the example.
 
@@ -632,6 +635,7 @@ with one.
 `prepared_read` (P41) takes the total size of a read from the answer to a prepare step: `prepare_step`, `wait_ms` (the
 declared wait for that answer, at least 1), `size_offset`, `size_width`, `size_byte_order`, `min_size`, `max_size`,
 `block_step` and `block_size`. The loader refuses a `wait_ms` of 0, a zero size limit and a `min_size` above `max_size`.
+It also refuses `enter_step`, `leave_step` and `block_retry` (schema 1.1.0), because the kit does not run them yet (issue 474).
 The machine (`PreparedRead`) sends the prepare frame and no block read before the answer; a missing answer, or one after
 the wait, is a `timeout` at the prepare step, a size outside the limits is an `unexpected-answer` at the step
 `prepared_read.size`. The size is never taken from a data block. The read mode `prepared` (`ReadMode::Prepared`) runs the

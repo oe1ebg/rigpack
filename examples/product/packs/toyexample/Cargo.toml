@@ -1,0 +1,15 @@
+[package]
+name = "toyexample"
+description = "The made-up pack toyexample (radio TX-1) of the worked example of a product outside the kit"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rigpack-spec.workspace = true
+rigpack-codec.workspace = true
+rigpack-proto.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

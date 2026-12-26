@@ -1,0 +1,20 @@
+{
+ "schema_version": "1.0.0",
+ "spec_version": "1.0.0",
+ "date": "2026-12-26",
+ "radios": [
+  "TX-1"
+ ],
+ "models": [
+  {
+   "code": "TX1A",
+   "name": "TX-1 standard",
+   "verified": true
+  },
+  {
+   "code": "TX1B",
+   "name": "TX-1 newer",
+   "verified": false
+  }
+ ]
+}

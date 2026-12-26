@@ -1,0 +1,24 @@
+{
+ "schema_version": "1.0.0",
+ "spec_version": "1.0.0",
+ "enums": [
+  {
+   "key": "tx.mode",
+   "name": "Channel mode",
+   "values": [
+    {
+     "value": 0,
+     "name": "FM"
+    },
+    {
+     "value": 1,
+     "name": "AM"
+    }
+   ],
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  }
+ ]
+}

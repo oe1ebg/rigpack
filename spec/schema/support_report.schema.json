@@ -1,0 +1,622 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rigpack.invalid/spec/schema/support_report.schema.json",
+  "title": "A support report: one file that a user can send to the developer of a pack",
+  "x-schema-version": "1.0.0",
+  "description": "What `report` writes for one radio file or for one read-only session with a radio (SPEC R13, R20). It holds the pack and the kit version, the identity, the model status, the public device-info entries, the check findings, the contents of undecoded ranges that the pack has not seen, the frames that no step explains and the exchange log; for a session that failed, also where it failed. A part that the failed session did not obtain is null and is listed in `failure.missing`; an empty list means that there was nothing to report. The report holds no frame bytes, no secret, no private device-info value, no message text and no decoded value of the codeplug; an object has no other keys than the listed ones. `summary` is the `--json` result of the same call.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kit_version",
+    "pack",
+    "source",
+    "failure",
+    "identity",
+    "model_status",
+    "device_info",
+    "findings",
+    "unseen_values",
+    "unexplained_frames",
+    "exchange"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/semver"
+    },
+    "kit_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The version of the kit that wrote the report."
+    },
+    "pack": {
+      "$ref": "#/$defs/pack"
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "failure": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/failure"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Where and why the radio session failed; null for a session that succeeded and for a file."
+    },
+    "identity": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/identity"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The identity as the radio or the file reports it; null when the session failed before it was known."
+    },
+    "model_status": {
+      "enum": [
+        "verified",
+        "unverified",
+        "unknown",
+        null
+      ],
+      "description": "What the pack's model list says about the model of `identity`; null when no model is reported or the session failed before it was known."
+    },
+    "device_info": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/device_info_entry"
+      },
+      "description": "The declared device-info entries of the radio, in declaration order; null for a file, for a pack that declares no list, and when the session failed before they were read."
+    },
+    "findings": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/finding"
+      },
+      "description": "Every check finding of the image, those of the pack's own check rules included, in the order of the check; null when the session failed before the image was read."
+    },
+    "unseen_values": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/unseen_value"
+      },
+      "description": "Every undecoded range of kind unknown whose content is not in its `values_seen`; null when the session failed before the image was read."
+    },
+    "unexplained_frames": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/unexplained_frame"
+      },
+      "description": "The frames that no step of the read plan explains and the packets of an observed endpoint, in time order, up to the failure of a failed session; empty for a file."
+    },
+    "exchange": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/exchange_entry"
+      },
+      "description": "The exchange log, one entry per event, in time order, without payload bytes, up to the end of a failed session; empty for a file."
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/complete",
+      "properties": {
+        "source": {
+          "const": "file"
+        },
+        "device_info": {
+          "type": "null"
+        },
+        "unexplained_frames": {
+          "maxItems": 0
+        },
+        "exchange": {
+          "maxItems": 0
+        }
+      }
+    },
+    {
+      "$ref": "#/$defs/complete",
+      "properties": {
+        "source": {
+          "const": "radio"
+        }
+      }
+    },
+    {
+      "properties": {
+        "source": {
+          "const": "radio"
+        },
+        "failure": {
+          "type": "object"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "source": {
+      "enum": [
+        "file",
+        "radio"
+      ],
+      "description": "What the report was made from: a radio file, or one read-only session with a radio."
+    },
+    "complete": {
+      "description": "A report without a failure: every part was obtained.",
+      "properties": {
+        "failure": {
+          "type": "null"
+        },
+        "identity": {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "integer"
+            }
+          }
+        },
+        "findings": {
+          "type": "array"
+        },
+        "unseen_values": {
+          "type": "array"
+        }
+      }
+    },
+    "pack": {
+      "description": "The pack that made the report.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "spec_version"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "The id of the pack."
+        },
+        "spec_version": {
+          "$ref": "common.schema.json#/$defs/semver",
+          "description": "The version of the pack's own spec (version.json)."
+        }
+      }
+    },
+    "failure": {
+      "description": "How the radio session failed, in stable codes and without the message of the error.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "reason",
+        "step",
+        "missing"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "machine_results.schema.json#/$defs/driver_error/properties/code",
+          "description": "The code of the driver error."
+        },
+        "reason": {
+          "enum": [
+            "timeout",
+            "nak",
+            "short-answer",
+            "checksum",
+            "disconnected",
+            "unexpected-answer",
+            "image-size",
+            null
+          ],
+          "description": "The reason code of the protocol machine, for the code machine-failed; null when no machine failed."
+        },
+        "step": {
+          "oneOf": [
+            {
+              "$ref": "common.schema.json#/$defs/key"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Key of the protocol step in which the session failed; null when it failed outside a step, for example before the port was open."
+        },
+        "missing": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "identity",
+              "model_status",
+              "device_info",
+              "findings",
+              "unseen_values"
+            ]
+          },
+          "description": "The parts of the report that are null because of the failure; empty when every part was obtained before it."
+        }
+      }
+    },
+    "at_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Time on the session's link clock, in milliseconds."
+    },
+    "length": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of bytes. The bytes themselves are never in the report."
+    },
+    "identity": {
+      "description": "The identity as the radio or the file reports it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "firmware",
+        "size"
+      ],
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The model; null when it is not reported."
+        },
+        "firmware": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The firmware version; null when it is not reported."
+        },
+        "size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The size of the image in bytes; null only when the session failed before it was known."
+        }
+      }
+    },
+    "device_info_entry": {
+      "description": "One declared device-info entry: a public entry with its value, or a private entry with its name and the redacted marker only.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "type",
+            "value"
+          ],
+          "properties": {
+            "name": {
+              "$ref": "common.schema.json#/$defs/key"
+            },
+            "type": {
+              "const": "text"
+            },
+            "value": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "type",
+            "value"
+          ],
+          "properties": {
+            "name": {
+              "$ref": "common.schema.json#/$defs/key"
+            },
+            "type": {
+              "const": "uint"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "type",
+            "value"
+          ],
+          "properties": {
+            "name": {
+              "$ref": "common.schema.json#/$defs/key"
+            },
+            "type": {
+              "const": "bytes"
+            },
+            "value": {
+              "$ref": "common.schema.json#/$defs/hex_bytes"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "redacted"
+          ],
+          "properties": {
+            "name": {
+              "$ref": "common.schema.json#/$defs/key"
+            },
+            "redacted": {
+              "const": true,
+              "description": "The entry is private: its value is left out."
+            }
+          }
+        }
+      ]
+    },
+    "finding": {
+      "description": "One check finding, without its message: a message is free text of a rule and could repeat a value.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "severity",
+        "region",
+        "offset"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "findings.schema.json#/$defs/finding/properties/code"
+        },
+        "severity": {
+          "$ref": "findings.schema.json#/$defs/finding/properties/severity"
+        },
+        "region": {
+          "$ref": "findings.schema.json#/$defs/finding/properties/region"
+        },
+        "offset": {
+          "$ref": "findings.schema.json#/$defs/finding/properties/offset"
+        },
+        "path": {
+          "$ref": "findings.schema.json#/$defs/finding/properties/path"
+        }
+      }
+    },
+    "unseen_value": {
+      "description": "One place of an undecoded range, with its content, or with the withheld marker when the range overlaps a secret field or a private device-info span.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "region",
+        "offset",
+        "size"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Key of the range in the pack's undecoded.json."
+        },
+        "field": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Key of the field that places the range; absent when no field does."
+        },
+        "region": {
+          "$ref": "common.schema.json#/$defs/key",
+          "description": "Key of the region that holds the range."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Absolute offset of the first byte of the range in the image."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Bytes in the range."
+        },
+        "content": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{2})+$",
+          "description": "The whole content of the range in lower-case hex, `size` bytes. Bits outside the mask of the field are 0."
+        },
+        "withheld": {
+          "const": true,
+          "description": "The content is left out."
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "content"
+          ]
+        },
+        {
+          "required": [
+            "withheld"
+          ]
+        }
+      ]
+    },
+    "unexplained_frame": {
+      "description": "One frame that no step explains, or one packet of an observed endpoint, without its bytes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "side",
+        "reason",
+        "at_ms",
+        "length"
+      ],
+      "properties": {
+        "side": {
+          "enum": [
+            "host",
+            "radio"
+          ],
+          "description": "Who sent it."
+        },
+        "reason": {
+          "enum": [
+            "not_planned",
+            "extra_answer_bytes",
+            "observed_endpoint"
+          ],
+          "description": "not_planned: no step of the read plan expects it. extra_answer_bytes: bytes beyond a complete answer. observed_endpoint: a packet of the endpoint that the transport only observes."
+        },
+        "at_ms": {
+          "$ref": "#/$defs/at_ms"
+        },
+        "length": {
+          "$ref": "#/$defs/length"
+        }
+      }
+    },
+    "exchange_entry": {
+      "description": "One event of the session: its time, its direction and its length. A send adds the gate's verdict, a recv the step that consumed it.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at_ms",
+            "direction",
+            "length",
+            "gate"
+          ],
+          "properties": {
+            "at_ms": {
+              "$ref": "#/$defs/at_ms"
+            },
+            "direction": {
+              "const": "send"
+            },
+            "length": {
+              "$ref": "#/$defs/length"
+            },
+            "gate": {
+              "description": "The gate's verdict: the path and the entry that admitted the frame. A frame that the gate refuses is never sent.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "entry"
+              ],
+              "properties": {
+                "path": {
+                  "const": "read",
+                  "description": "The session of a report is read-only."
+                },
+                "entry": {
+                  "$ref": "common.schema.json#/$defs/key"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at_ms",
+            "direction",
+            "length",
+            "step"
+          ],
+          "properties": {
+            "at_ms": {
+              "$ref": "#/$defs/at_ms"
+            },
+            "direction": {
+              "const": "recv"
+            },
+            "length": {
+              "$ref": "#/$defs/length"
+            },
+            "step": {
+              "oneOf": [
+                {
+                  "$ref": "common.schema.json#/$defs/key"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Key of the step that consumed the bytes; null when no step did."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at_ms",
+            "direction",
+            "length"
+          ],
+          "properties": {
+            "at_ms": {
+              "$ref": "#/$defs/at_ms"
+            },
+            "direction": {
+              "enum": [
+                "timeout",
+                "disconnect",
+                "control",
+                "observe"
+              ],
+              "description": "control: a control setting or request. observe: a packet of the observed endpoint."
+            },
+            "length": {
+              "$ref": "#/$defs/length",
+              "description": "Number of bytes; 0 for an event that carries none."
+            }
+          }
+        }
+      ]
+    },
+    "summary": {
+      "description": "The `--json` result of `report`: what the report was made from and the file it was written to.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "output"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "output": {
+          "type": "string",
+          "description": "The report file, as the user named it."
+        }
+      }
+    }
+  }
+}

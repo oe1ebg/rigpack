@@ -1,6 +1,6 @@
 //! The read whose size comes from a prepare answer (schema 0.3.20, capability P41).
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::diagnostic_read::{base, failed, line, proto, refusal, run};
 use crate::action::{Action, Outcome, Reason};
@@ -196,4 +196,42 @@ fn the_loader_refuses_a_wrong_prepared_declaration() {
         m.starts_with("prepared_read:") && m.contains("0.3.20"),
         "{m}"
     );
+}
+
+/// Schema 1.1.0 admits a mode and a block retry that the machine does not run yet (issue 474): they are refused at
+/// load, never ignored.
+#[test]
+fn the_loader_refuses_the_members_that_the_machine_does_not_run() {
+    let retry = json!({"limit": 2, "window_ms": 50});
+    for version in ["1.0.0", "1.1.0"] {
+        let load = |members: &Value| {
+            base(|v| {
+                v["schema_version"] = Value::from(version);
+                let d = v["prepared_read"].as_object_mut().unwrap();
+                d.extend(members.as_object().unwrap().clone());
+            })
+        };
+        assert!(load(&json!({})).is_ok(), "{version}");
+        // enter_step and leave_step come together: the schema refuses one without the other
+        for (members, named) in [
+            (json!({"enter_step": "s", "leave_step": "s"}), "enter_step"),
+            (json!({"block_retry": retry}), "block_retry"),
+            (
+                json!({"enter_step": "s", "leave_step": "s", "block_retry": retry}),
+                "enter_step",
+            ),
+        ] {
+            let m = refusal(load(&members));
+            assert!(
+                m.starts_with(&format!("prepared_read: {named} is declared"))
+                    && m.contains("does not run")
+                    && m.contains("issue 474"),
+                "{version}: {m}"
+            );
+        }
+        for alone in ["enter_step", "leave_step"] {
+            let m = refusal(load(&json!({alone: "s"})));
+            assert!(m.contains("does not follow protocol.schema.json"), "{m}");
+        }
+    }
 }

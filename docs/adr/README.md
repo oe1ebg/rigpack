@@ -57,3 +57,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0050](0050-import-notes-and-canonical-form.md) | Notes from every import, and a canonical form that the round trip accepts | accepted (owner, 2026-12-21) | 2026-12-21 |
 | [0051](0051-requirements-in-openspec.md) | The requirements live in OpenSpec | accepted (owner, 2026-12-22) | 2026-12-22 |
 | [0052](0052-value-that-means-not-set.md) | A value outside the range that means "not set" | accepted (owner, 2026-12-22) | 2026-12-22 |
+| [0053](0053-configuration-over-a-base-image.md) | A configuration document applied over a base image | proposed | 2026-12-26 |
