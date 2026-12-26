@@ -1690,8 +1690,9 @@ fn a_write_with_a_pack_whose_radio_owned_hook_differs_from_its_dictionary_is_ref
             .collect();
         if live {
             args.extend(["--live".to_string()]);
+            args.extend(["--backup-dir".to_string(), d.path("bk")]);
         }
-        args.extend(["--backup-dir".to_string(), d.path("bk"), image]);
+        args.push(image);
         let code =
             rigpack_cli::run_with(&rogue::HOOKLESS, &args, &mut rig.io(), &mut out, &mut err);
         let text = format!(

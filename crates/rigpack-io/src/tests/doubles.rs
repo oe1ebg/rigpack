@@ -773,6 +773,11 @@ fn redeclared(
 }
 
 owned_double!(
+    /// The hook returns toyclone's declaration unchanged.
+    TcOwnedSame,
+    |d| d
+);
+owned_double!(
     /// The hook returns toyclone's declaration with every resolved marker position left out: the same declaration.
     TcOwnedUnresolved,
     |d| redeclared(d, |sets, _| {

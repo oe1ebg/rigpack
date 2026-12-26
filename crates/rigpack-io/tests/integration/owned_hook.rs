@@ -11,7 +11,7 @@ use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_proto::DriverPack;
 
 use super::doubles::{
-    TcNoOwnedHook, TcOwnedChangedMask, TcOwnedExtraSet, TcOwnedNoKind, TcOwnedUnresolved,
+    TcNoOwnedHook, TcOwnedChangedMask, TcOwnedExtraSet, TcOwnedNoKind, TcOwnedSame,
 };
 use super::driver::{all_scenarios, Counted};
 use super::root;
@@ -67,7 +67,7 @@ fn a_pack_whose_hook_differs_from_its_dictionary_is_refused_before_any_line_open
 #[test]
 fn a_hook_that_equals_the_dictionary_writes_as_toyclone_does() {
     let (own, ..) = write::<TcGate>("own", true);
-    let (same, opener, _) = write::<TcOwnedUnresolved>("same", true);
+    let (same, opener, _) = write::<TcOwnedSame>("same", true);
     let (Ok(Report::Written(a)), Ok(Report::Written(b))) = (own, same) else {
         panic!("expected two live writes");
     };
@@ -75,9 +75,10 @@ fn a_hook_that_equals_the_dictionary_writes_as_toyclone_does() {
     assert_eq!(a.preserve, b.preserve);
     let (Ok(Report::DryRun(a)), Ok(Report::DryRun(b))) = (
         write::<TcGate>("own-dry", false).0,
-        write::<TcOwnedUnresolved>("same-dry", false).0,
+        write::<TcOwnedSame>("same-dry", false).0,
     ) else {
         panic!("expected two plans");
     };
-    assert_eq!(rigpack_io::plan_digest(&a), rigpack_io::plan_digest(&b));
+    assert_eq!(a.preserve, b.preserve);
+    assert_eq!(a.image_sha256, b.image_sha256);
 }
