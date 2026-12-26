@@ -635,6 +635,7 @@ with one.
 `prepared_read` (P41) takes the total size of a read from the answer to a prepare step: `prepare_step`, `wait_ms` (the
 declared wait for that answer, at least 1), `size_offset`, `size_width`, `size_byte_order`, `min_size`, `max_size`,
 `block_step` and `block_size`. The loader refuses a `wait_ms` of 0, a zero size limit and a `min_size` above `max_size`.
+It also refuses `enter_step`, `leave_step` and `block_retry` (schema 1.1.0), because the kit does not run them yet (issue 474).
 The machine (`PreparedRead`) sends the prepare frame and no block read before the answer; a missing answer, or one after
 the wait, is a `timeout` at the prepare step, a size outside the limits is an `unexpected-answer` at the step
 `prepared_read.size`. The size is never taken from a data block. The read mode `prepared` (`ReadMode::Prepared`) runs the
