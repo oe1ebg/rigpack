@@ -493,6 +493,48 @@ fn a_live_write_with_a_folder_asks_for_it_first_and_an_unusable_one_ends_it() {
     }
 }
 
+/// SPEC R10.11: a host whose probe file is refused answers the folder step with `usable: false`. A live write and a
+/// read of both packs then end with `backup-dir-missing`, and the session asks for no open and no send.
+#[test]
+fn a_refused_probe_ends_a_live_write_and_a_read_with_zero_opens_and_zero_frames() {
+    let cell = registered();
+    let dir = base().join("neutral-backups");
+    for id in [TcGate::ID, TpGate::ID] {
+        let model = if id == TcGate::ID { "TC1A" } else { "TP1A" };
+        let runs = [
+            RadioSession::write_in(&cell, id, image_of(id), true, dir.to_str(), false).unwrap(),
+            RadioSession::read_in(&cell, id, model, dir.to_str()).unwrap(),
+        ];
+        for mut s in runs {
+            let (mut folders, mut opens, mut sends) = (0, 0, 0);
+            let mut out = s.start();
+            let end = loop {
+                let answer = match kind(&out.value) {
+                    "end" => break out.value,
+                    "folder" => {
+                        folders += 1;
+                        json!({"kind": "folder", "usable": false})
+                    }
+                    "progress" => json!({"kind": "noted"}),
+                    "open" => {
+                        opens += 1;
+                        json!({"kind": "opened"})
+                    }
+                    "send" => {
+                        sends += 1;
+                        json!({"kind": "sent", "now": 0})
+                    }
+                    other => panic!("{other}: {}", out.value),
+                };
+                out = s.step(&answer, None).unwrap();
+            };
+            assert_eq!(end["ok"], false, "{end}");
+            assert_eq!(end["error"]["code"], "backup-dir-missing", "{end}");
+            assert_eq!((folders, opens, sends), (1, 0, 0), "{id}");
+        }
+    }
+}
+
 #[test]
 fn the_expected_plan_reaches_a_live_write_and_a_dry_run_ignores_it() {
     let cell = registered();

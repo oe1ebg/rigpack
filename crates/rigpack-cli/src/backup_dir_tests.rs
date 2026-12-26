@@ -91,3 +91,31 @@ fn ready_refuses_when_the_parent_is_a_file() {
         "{e}"
     );
 }
+
+/// Make `dir` read-only; false when the process can write anyway (for example as root).
+#[cfg(unix)]
+fn read_only(dir: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    std::fs::write(dir.join(".can-write"), b"").is_err()
+}
+
+#[cfg(unix)]
+#[test]
+fn ready_refuses_a_read_only_folder_and_names_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = Dir::new("readonly");
+    std::fs::create_dir_all(&d.0).unwrap();
+    let blocked = read_only(&d.0);
+    let result = ready(&d.0);
+    std::fs::set_permissions(&d.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+    if blocked {
+        let e = result.unwrap_err();
+        assert!(
+            e.contains("does not accept files")
+                && e.contains("--backup-dir")
+                && e.contains(&d.0.display().to_string()),
+            "{e}"
+        );
+    }
+}

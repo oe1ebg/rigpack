@@ -6,7 +6,8 @@
 //! 2. Dry run is the default: without the live flag the driver opens nothing and sends nothing, and returns a
 //!    [`DryRunPlan`] (identity, image size, the planned sessions with their block counts, the missing live
 //!    preconditions).
-//! 3. A live write needs the live flag and a backup directory that exists (`backup-dir-missing`).
+//! 3. A live write needs the live flag and a backup directory that exists and accepts a file, proven before any open
+//!    or frame (`backup-dir-missing`).
 //! 4. A full backup is read over a read-path session, with the read machine of the image's identity (for a model
 //!    with a secret view, the privileged read: see below).
 //! 5. The backup's identity is compared with the image's: `backup-unknown`, then a backup firmware below the pack's
@@ -328,6 +329,7 @@ use rigpack_spec::Region;
 
 use crate::error::DriverError;
 use crate::transport::{Opener, PacketOpener};
+pub use backup::probe_dir as probe_backup_dir;
 pub use digest::plan_digest;
 pub use files::{refuse_file_change, FileRequest, FileResult};
 use link::{LinkOpener, Streams};
@@ -1470,7 +1472,8 @@ impl<P: DriverPack + 'static> Driver<P> {
     /// Read the diagnostic region `region` of a radio of `identity` over stream transports (schema 0.3.20, P40;
     /// [`side_read`]), on one read-path session, and save the region bytes in the backup folder as a diagnostic blob
     /// (never as an image backup). A pack without a diagnostic read, or a region it does not declare, is
-    /// `read-not-declared` before anything is opened; a missing backup folder is `backup-dir-missing`. Needs no live
+    /// `read-not-declared` before anything is opened; a backup folder that is missing or accepts no file is
+    /// `backup-dir-missing`. Needs no live
     /// flag, builds no write-path gate and never calls the write factory or the image policy.
     pub fn read_diagnostic(
         &self,

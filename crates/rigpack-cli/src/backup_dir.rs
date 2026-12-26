@@ -75,10 +75,7 @@ pub(crate) fn ready(dir: &Path) -> Result<(), String> {
     if !dir.is_dir() {
         create(dir).map_err(|e| fail(&format!("cannot be created ({e})")))?;
     }
-    let probe = dir.join(format!(".rigpack-probe-{}", std::process::id()));
-    std::fs::write(&probe, b"")
-        .and_then(|()| std::fs::remove_file(&probe))
-        .map_err(|e| fail(&format!("does not accept files ({e})")))
+    rigpack_io::probe_backup_dir(dir).map_err(|e| fail(&format!("does not accept files ({e})")))
 }
 
 #[cfg(unix)]

@@ -261,6 +261,44 @@ fn every_driver_scenario_ends_in_its_expected_result_in_every_delivery_mode() {
     }
 }
 
+/// SPEC R10.11: a backup folder that exists and accepts no file ends a live write with `backup-dir-missing`, before
+/// any open and before any frame (the native pump answers the folder step with a probe).
+#[cfg(unix)]
+#[test]
+fn a_live_write_to_a_read_only_folder_ends_before_any_open_or_frame() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_, files) = scenarios().into_iter().next().unwrap();
+    let first = &files[0].1["driver"];
+    let image = fs::read(root().join(first["image"].as_str().unwrap())).unwrap();
+    let dir = std::env::temp_dir().join(format!("rigpack-driver-it-ro-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+    // a process that may write anyway (root) cannot show the refusal
+    let writable = fs::write(dir.join("x"), b"x").is_ok();
+    if !writable {
+        let transcripts: Vec<Transcript> = files
+            .iter()
+            .map(|(_, d)| Transcript::from_json(d).unwrap())
+            .collect();
+        let mut opener = FakeOpener::new(transcripts);
+        let driver = Driver::<TcGate>::new(DriverOptions {
+            live: true,
+            backup_dir: Some(dir.clone()),
+            sources: Some(rigpack_proto::Snapshot::fixed()),
+            ..DriverOptions::default()
+        });
+        let mut clock = Counted(0);
+        let e = driver.write(image, &mut opener, &mut clock).unwrap_err();
+        assert_eq!(e.code(), "backup-dir-missing", "{e}");
+        assert!(e.to_string().contains("does not accept files"), "{e}");
+        assert_eq!(opener.attempts(), 0);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    }
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A dry run (the default: no live flag, no backup directory) opens nothing, and its report follows the schema.
 #[test]
 fn a_dry_run_report_follows_the_schema() {

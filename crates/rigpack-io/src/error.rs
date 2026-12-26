@@ -193,8 +193,8 @@ pub enum DriverError {
         /// The size of the plan.
         plan: usize,
     },
-    /// A live write without a backup directory (none given, missing, or not a directory).
-    #[error("backup-dir-missing: a live write needs an existing backup directory (got {path:?})")]
+    /// A live write without a usable backup folder (none given, missing, or one that accepts no file).
+    #[error("backup-dir-missing: {}", backup_dir_text(.path))]
     BackupDirMissing {
         /// The path given, if any.
         path: Option<std::path::PathBuf>,
@@ -801,6 +801,14 @@ impl LeaveOutcome {
 impl std::fmt::Display for LeaveOutcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.name())
+    }
+}
+
+/// The text of `backup-dir-missing`: it names the folder, or says that none was given.
+pub(crate) fn backup_dir_text(path: &Option<std::path::PathBuf>) -> String {
+    match path {
+        Some(p) => format!("the backup folder {p:?} is missing or does not accept files"),
+        None => "no backup folder given".to_string(),
     }
 }
 

@@ -983,3 +983,270 @@ fn a_pack_without_a_minimum_refuses_no_firmware() {
     );
     assert_eq!(identity.unwrap().firmware, "0.50");
 }
+
+/// The native pump answers the folder step with a probe file (SPEC R10.11): a folder that is missing or accepts no
+/// file ends every run that stores a backup with `backup-dir-missing`, before any line opens and before any frame.
+mod folder {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use rigpack_pack_toyclone::fake_radio::FakeRadio;
+    use rigpack_pack_toyclone::gate::TcGate;
+    #[cfg(unix)]
+    use rigpack_proto::DriverPack;
+    #[cfg(unix)]
+    use serde_json::json;
+
+    use super::super::backup::{probe_dir, probe_named, PROBE_ATTEMPTS};
+    use crate::tests::bench::{edited, held, Bench};
+    #[cfg(unix)]
+    use crate::DriverError;
+    use crate::{Driver, DriverOptions};
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "rigpack-driver-folder-unit-{}-{name}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn entries(d: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn live(d: &Path) -> DriverOptions {
+        DriverOptions {
+            live: true,
+            backup_dir: Some(d.to_path_buf()),
+            ..DriverOptions::default()
+        }
+    }
+
+    fn radio() -> Bench {
+        Bench::new(FakeRadio::new(held()))
+    }
+
+    /// Make `d` read-only. `None` when the process can still write in it (a privileged user), so the test has
+    /// nothing to prove there.
+    #[cfg(unix)]
+    fn read_only(d: &Path) -> Option<()> {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(d, fs::Permissions::from_mode(0o555)).unwrap();
+        if fs::write(d.join("x"), b"").is_ok() {
+            let _ = fs::remove_file(d.join("x"));
+            return None;
+        }
+        Some(())
+    }
+
+    #[cfg(unix)]
+    fn cleanup(d: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(d, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn refused(e: &DriverError, b: &Bench) {
+        assert_eq!(e.code(), "backup-dir-missing", "{e}");
+        assert!(b.opens().is_empty(), "no line opens");
+        assert!(b.sent().is_empty(), "no frame is sent");
+    }
+
+    #[test]
+    fn the_probe_accepts_a_writable_folder_and_leaves_nothing_behind() {
+        let d = dir("ok");
+        for _ in 0..3 {
+            probe_dir(&d).unwrap();
+        }
+        assert!(entries(&d).is_empty());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_probe_refuses_a_missing_folder_and_a_file() {
+        let d = dir("not-a-folder");
+        let file = d.join("a-file");
+        fs::write(&file, b"x").unwrap();
+        assert!(probe_dir(&d.join("nowhere")).is_err());
+        assert!(probe_dir(&file).is_err());
+        assert!(!d.join("nowhere").exists());
+        assert_eq!(entries(&d), ["a-file"]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_probe_refuses_a_read_only_folder_and_leaves_nothing_behind() {
+        let d = dir("ro-probe");
+        if read_only(&d).is_some() {
+            assert!(probe_dir(&d).is_err());
+            assert!(entries(&d).is_empty());
+        }
+        cleanup(&d);
+    }
+
+    #[test]
+    fn the_probe_never_touches_a_file_it_did_not_create() {
+        // taken probe names, as an earlier process with an equal pid could leave them
+        let d = dir("stale");
+        for n in 0..3 {
+            fs::write(d.join(format!(".p-{n}")), b"stale").unwrap();
+        }
+        let mut n = 0;
+        probe_named(&d, &mut || {
+            n += 1;
+            format!(".p-{}", n - 1)
+        })
+        .unwrap();
+        assert_eq!(n, 4, "three taken names are skipped");
+        assert_eq!(entries(&d), [".p-0", ".p-1", ".p-2"]);
+        // a folder whose names are all taken is refused, and the taken file is kept
+        let mut tries = 0;
+        let e = probe_named(&d, &mut || {
+            tries += 1;
+            ".p-0".to_string()
+        })
+        .unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(tries, PROBE_ATTEMPTS + 1);
+        assert_eq!(fs::read(d.join(".p-0")).unwrap(), b"stale");
+        assert_eq!(entries(&d), [".p-0", ".p-1", ".p-2"]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_probe_file_name_is_never_a_backup_name() {
+        // a stored backup is `<pack id>-<sha256>.img` or `.json`; a pack id never starts with a dot
+        let d = dir("name");
+        let probe = d.join("not-a-folder");
+        assert!(probe_dir(&probe).is_err());
+        assert!(probe_dir(&d).is_ok());
+        assert!(entries(&d)
+            .iter()
+            .all(|n| !n.ends_with(".img") && !n.ends_with(".json")));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_live_write_to_a_read_only_folder_ends_before_any_open_or_frame() {
+        let b = radio();
+        let d = dir("ro-write");
+        if read_only(&d).is_some() {
+            let mut opener = b.clone();
+            let e = Driver::<TcGate>::new(live(&d))
+                .write(edited(), &mut opener, &mut b.clock())
+                .unwrap_err();
+            refused(&e, &b);
+            assert!(entries(&d).is_empty());
+        }
+        cleanup(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_live_set_to_a_read_only_folder_ends_before_any_open_or_frame() {
+        let b = radio();
+        let d = dir("ro-set");
+        if read_only(&d).is_some() {
+            let identity = TcGate::identity(&held()).unwrap();
+            let mut opener = b.clone();
+            let e = Driver::<TcGate>::new(live(&d))
+                .live_set(
+                    &identity,
+                    &[("volume", json!(7))],
+                    &mut opener,
+                    &mut b.clock(),
+                )
+                .unwrap_err();
+            refused(&e, &b);
+            assert!(entries(&d).is_empty());
+        }
+        cleanup(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_live_restore_to_a_read_only_folder_ends_before_any_open_or_frame() {
+        use super::super::restore_tests::{backup_c, bench, declared_pack, items};
+        let b = bench(|r| r);
+        let d = dir("ro-restore");
+        if read_only(&d).is_some() {
+            let mut opener = b.clone();
+            let mut never = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let e = super::super::restore::run(
+                &declared_pack(),
+                &live(&d),
+                false,
+                &backup_c(),
+                &items(),
+                &mut opener,
+                &mut b.clock(),
+                &mut never,
+            )
+            .unwrap_err();
+            assert_eq!(e.step.map(crate::error::RestoreStep::name), Some("write"));
+            refused(&e.error, &b);
+            assert!(entries(&d).is_empty());
+        }
+        cleanup(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_to_a_read_only_folder_ends_before_any_open_or_frame() {
+        let b = radio();
+        let d = dir("ro-read");
+        if read_only(&d).is_some() {
+            let identity = TcGate::identity(&held()).unwrap();
+            let mut opener = b.clone();
+            let options = DriverOptions {
+                backup_dir: Some(d.clone()),
+                ..DriverOptions::default()
+            };
+            let e = Driver::<TcGate>::new(options)
+                .read(&identity, &mut opener, &mut b.clock())
+                .unwrap_err();
+            refused(&e, &b);
+            assert!(entries(&d).is_empty());
+        }
+        cleanup(&d);
+    }
+
+    #[test]
+    fn a_live_write_to_a_writable_folder_leaves_no_probe_file() {
+        let b = radio();
+        let d = dir("rw-write");
+        let mut opener = b.clone();
+        Driver::<TcGate>::new(live(&d))
+            .write(edited(), &mut opener, &mut b.clock())
+            .unwrap();
+        let names = entries(&d);
+        assert!(!names.is_empty(), "the backup is stored");
+        assert!(
+            names.iter().all(|n| !n.starts_with(".rigpack-probe")),
+            "{names:?}"
+        );
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_dry_run_without_a_folder_opens_nothing_and_succeeds() {
+        let b = radio();
+        let mut opener = b.clone();
+        Driver::<TcGate>::new(DriverOptions::default())
+            .write(edited(), &mut opener, &mut b.clock())
+            .unwrap();
+        assert!(b.opens().is_empty());
+        assert!(b.sent().is_empty());
+    }
+}

@@ -324,6 +324,18 @@ fn every_kind_follows_its_definition() {
 }
 
 #[test]
+fn backup_dir_missing_says_when_no_folder_is_given() {
+    let none = DriverError::BackupDirMissing { path: None }.to_string();
+    assert_eq!(none, "backup-dir-missing: no backup folder given");
+    assert!(!none.contains("None"));
+    let some = DriverError::BackupDirMissing {
+        path: Some(std::path::PathBuf::from("backups")),
+    }
+    .to_string();
+    assert!(some.contains("\"backups\"") && some.contains("does not accept files"));
+}
+
+#[test]
 fn a_value_of_the_wrong_kind_or_shape_is_refused() {
     let w = report_json(
         &Report::Unchanged(Unchanged {

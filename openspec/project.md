@@ -12,6 +12,7 @@ rigpack lets a radio programming project add a radio family by supplying that ra
 - **G1** One implementation of the radio-neutral layers that jayt and the Hytera product both need: field codec, lossless documents, check framework, protocol machines, safety gate mechanism, transports, bindings, CLI, MCP server and UI.
 - **G2** A product adds a radio as a **pack** (spec data plus radio-specific Rust code). Adding a pack needs no change in rigpack.
 - **G3** rigpack enforces the radio-safety invariants. A pack supplies the rules, and no pack, binding, client or configuration can bypass the invariants.
+  The native pump proves the backup folder with a probe file before any open (R10.11).
 - **G4** The abstractions fit four protocol shapes: live per-memory command protocols, block-clone serial protocols, packet protocols over USB, and protocols that write a transformed image. The two synthetic packs cover all four shapes between them. The Hytera product confirms the shapes with a real radio before 1.0.
 - **G5** jayt switches to rigpack layer by layer, with its conformance suite unchanged and green.
 - **G6** rigpack covers every mechanism that the radios of both products need, listed in the capability matrix (R19), without an implementation for any one radio.
