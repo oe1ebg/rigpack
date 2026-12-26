@@ -82,8 +82,8 @@
       "sha256": "ee2a05d520ae76a4f2c3684085d8de01c5ee08e80b7388011e4cc39a46cab661"
     },
     "fields.schema.json": {
-      "version": "1.3.0",
-      "sha256": "d2ea27a7e419ac66cc8dc6d05c610a95277a8ee35be80d3d7395085934a1f163"
+      "version": "1.4.0",
+      "sha256": "73fac8a61eee0eb5616bad10419116a9018d8e178ecf323be06b0c8d4aa4fbd4"
     },
     "findings.schema.json": {
       "version": "1.0.0",
@@ -230,6 +230,12 @@
       "date": "2026-12-19",
       "schema": "binding_api.schema.json",
       "change": "1.3.0: the minor version of the binding API with the result keys substitute_key and the effects of a delete; description only (ADR 0048, issue 433)"
+    },
+    {
+      "owner": "owner",
+      "date": "2026-12-22",
+      "schema": "fields.schema.json",
+      "change": "1.4.0 additive: the optional unset_value of a field, the one value outside its range that means not set (ADR 0052)"
     }
   ]
 }
