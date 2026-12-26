@@ -378,6 +378,52 @@ fn a_toypacket_radio_report_holds_the_public_device_info_and_names_the_private_o
         .all(|e| e["gate"]["path"] == "read"));
 }
 
+#[test]
+fn a_radio_report_with_a_run_secret_holds_the_secret_nowhere() {
+    const SECRET: &str = "q7z9";
+    const SECRET_HEX: &str = "71377a39";
+    let text = fs::read(conformance("toypacket/unlock/unlock_accepted/01-read.json")).unwrap();
+    let session = Transcript::from_json(&serde_json::from_slice(&text).unwrap()).unwrap();
+    let rig = Rig::new(vec![], vec![session]);
+    let d = Dir::new("report-secret");
+    fs::create_dir(d.0.join("bk")).unwrap();
+    let out = d.path("r.json");
+    let io = rigpack_cli::SecretIo {
+        env: Box::new(|n| {
+            if n == "RUN_SECRET" {
+                Ok(SECRET.to_owned())
+            } else {
+                Err(rigpack_cli::EnvError::NotPresent)
+            }
+        }),
+        ..rigpack_cli::SecretIo::none()
+    };
+    let o = rig.run_secrets(
+        &[
+            "report",
+            "--json",
+            "--radio",
+            "toypacket",
+            "--model",
+            "TP1A",
+            "--secret-env",
+            "RUN_SECRET",
+            "-o",
+            &out,
+            "--backup-dir",
+            &d.path("bk"),
+        ],
+        io,
+    );
+    let report = String::from_utf8(d.get("r.json")).unwrap_or_default();
+    assert!(!report.is_empty(), "{}{}", o.out, o.err);
+    for (name, text) in [("report", &report), ("stdout", &o.out), ("stderr", &o.err)] {
+        let lower = text.to_lowercase();
+        assert!(!text.contains(SECRET), "the secret is in the {name}");
+        assert!(!lower.contains(SECRET_HEX), "the secret is in the {name}");
+    }
+}
+
 fn run_failed(sessions: Vec<Transcript>, extra: &[&str]) -> (Out, Value, Dir) {
     let rig = Rig::new(sessions, vec![]);
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

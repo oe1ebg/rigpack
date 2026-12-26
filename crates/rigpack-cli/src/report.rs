@@ -23,7 +23,9 @@ use rigpack_spec::{ModelStatus, Spec};
 use serde_json::{json, Map, Value};
 
 use crate::backup_dir;
-use crate::radio::{exit_of, openers, overwrite_ok, pick, resolve_port, Link, RadioIo, Watch};
+use crate::radio::{
+    exit_of, exit_of_code, openers, overwrite_ok, pick, resolve_port, Link, RadioIo, Watch,
+};
 use crate::util::{line, read};
 use crate::{Call, RadioEntry, FAILED, NOT_IMPLEMENTED, OK, REFUSED};
 
@@ -275,7 +277,7 @@ fn radio_report(
             None => {
                 failed = Some(Failed {
                     error: DriverError::ImageUnknown,
-                    code: Some(("model-unknown", FAILED)),
+                    code: Some(("model-unknown", exit_of_code("model-unknown"))),
                 })
             }
             Some(expected) => {
