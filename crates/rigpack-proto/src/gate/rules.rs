@@ -258,8 +258,8 @@ impl Loader {
                 key,
                 fields,
                 length,
+                checksum,
                 payload,
-                ..
             } = lay
             else {
                 continue;
@@ -276,6 +276,16 @@ impl Loader {
                         format!("the length field {} is not a field of the layout", l.field),
                     )),
                 }
+            }
+            // the parser computes sum8 only: another kind must never load and then go unchecked
+            if let Some(c) = checksum.as_ref().filter(|c| c.kind != "sum8") {
+                problems.push((
+                    key.clone(),
+                    format!(
+                        "the checksum kind {} is not supported yet, this kit checks only sum8 (issue 473)",
+                        c.kind
+                    ),
+                ));
             }
             if let Some(inner) = payload.as_ref().and_then(|p| p.layout.as_ref()) {
                 if !known.contains(inner) {

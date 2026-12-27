@@ -122,8 +122,8 @@
       "sha256": "e13b0ffcb5f9672a1a1fdf09fd424f4d915d47495eb96af5bfd9c9239f9c0919"
     },
     "protocol.schema.json": {
-      "version": "1.1.0",
-      "sha256": "cdf6966ce3112b198cf599d28c9db5c6ac7df11f711f8dca66fed0e73dbb47c8"
+      "version": "1.2.0",
+      "sha256": "fd08da3563a8c4c251ffda37e3aed18e5ab66135fa050374e927bd78d9d3de65"
     },
     "schema_case.schema.json": {
       "version": "1.0.0",
@@ -252,6 +252,12 @@
       "date": "2026-12-26",
       "schema": "protocol.schema.json",
       "change": "1.1.0 additive: the optional enter_step, leave_step and block_retry of prepared_read (issue 474)"
+    },
+    {
+      "owner": "owner",
+      "date": "2026-12-27",
+      "schema": "protocol.schema.json",
+      "change": "1.2.0 additive: the checksum kinds ones16 (with byte_order) and inv_sum8_plus (with constant) of a binary frame layout (issue 473)"
     }
   ]
 }
