@@ -14,10 +14,6 @@
   }
  },
  "source": {
-  "file": {
-   "sha256": "86b95a620d48dc226b88c9d3cab35646a1b404648bf525c69481872412536a1c",
-   "size": 29
-  },
   "format": "tp_masked"
  }
 }

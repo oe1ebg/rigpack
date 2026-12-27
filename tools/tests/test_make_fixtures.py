@@ -111,7 +111,11 @@ def test_the_secret_is_only_in_the_secrets_document(files):
 
 
 def test_stale_empty_and_non_ascii_slots_are_in_the_fixtures(files):
-    doc = json.loads(files['toyclone/files/image_a_basic.plain.json'])
+    # the plain sidecar lists only the live slots (R5.3); the lossless one holds every slot and the liveness list
+    plain = json.loads(files['toyclone/files/image_a_basic.plain.json'])
+    assert [e['index'] for e in plain['channels']] == [0, 1, 2, 3, 4, 5, 9, 40] and 'used' not in plain['slots']
+    assert 'file' not in plain['source']
+    doc = json.loads(files['toyclone/files/image_a_basic.lossless.json'])
     assert 20 not in doc['slots']['used'] and doc['channels'][20]['name'] == 'Old one'
     assert doc['channels'][7]['name'] is None
     assert doc['channels'][2]['name'] == 'Peak 1°C'
@@ -1652,7 +1656,9 @@ def test_the_zones_fixtures_hold_every_selector_value_and_a_raw_fallback(files):
         data = files['toyclone/files/%s.tcz' % n]
         assert data[:4] == b'TCZN' and len(data) == 26, n
         assert json.loads(files['toyclone/files/%s.detect.json' % n])['format'] == 'tc_zones', n
-        assert json.loads(files['toyclone/files/%s.lossless.json' % n]) == docs[n], n
+        lossless = json.loads(files['toyclone/files/%s.lossless.json' % n])
+        assert {k: v for k, v in lossless.items() if k != 'source'} == {k: v for k, v in docs[n].items() if k != 'source'}, n
+        assert lossless['source']['format'] == docs[n]['source']['format'] and 'file' not in docs[n]['source'], n
         secrets = json.loads(files['toyclone/files/%s.secrets.json' % n])['secrets']
         assert secrets == {'header.pin': struct.unpack('<H', data[9:11])[0]}, n
     assert [docs[n]['header']['region_code'] for n in names] == [0, 1, 2, 2]
@@ -1708,3 +1714,26 @@ def test_the_unset_value_cases_follow_the_facts_of_the_fields(files):
         assert shown == [('out-of-range', 'settings.squelch'), ('out-of-range', 'settings.timeout_s')], name
     case = json.loads(files['toyclone/schema/unset_value_outside.json'])
     assert case['violations'] == [{'path': '/channels/0/offset_khz', 'keyword': 'anyOf'}]
+
+
+def test_the_apply_cases_name_a_base_a_configuration_and_an_outcome(files):
+    """ADR 0053: every case of toyclone/apply/ has its base, its configuration and bytes with notes or a refusal."""
+    names = sorted({p.split('/')[2] for p in files if p.startswith('toyclone/apply/')})
+    for want in ('01_slot_in_place', '07d_decoded_region_outside_settings', '07e1_header_magic_refused',
+                 '07f_full_export_unchanged', '07g_container_setting', '07h_firmware_differs', '14_nothing_changes'):
+        assert want in names, want
+    for n in names:
+        case = json.loads(files['toyclone/apply/%s/case.json' % n])
+        assert 'toyclone/apply/%s/%s' % (n, case['base']) in files and 'toyclone/apply/%s/config.json' % n in files
+        assert ('refused' in case) != ('expect' in case), n
+        if 'expect' in case:
+            assert 'toyclone/apply/%s/expected.bin' % n in files and 'toyclone/apply/%s/expected.notes.json' % n in files
+
+
+def test_the_configuration_form_lists_the_live_slots_and_drops_tails_and_the_source_file():
+    doc = {'source': {'format': 'f', 'file': {'size': 1, 'sha256': 'x'}}, 'slots': {'used': [1], 'skip': [1]},
+           'channels': [{'index': 0}, {'index': 1}], 'settings': {'list': [1], 'list_tail_hex': '00'}}
+    out = mf.config_form(doc, [('channels', 'slots.used')])
+    assert out == {'source': {'format': 'f'}, 'slots': {'skip': [1]}, 'channels': [{'index': 1}],
+                   'settings': {'list': [1]}}
+    assert 'file' in doc['source'] and 'used' in doc['slots']   # the input is not changed

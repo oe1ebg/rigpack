@@ -6,6 +6,7 @@
 //! * [`field_type`]: the extra field types a pack registers.
 //! * [`detect`]: the detection result.
 //! * [`document`]: the radio document, export and import options, parsed files.
+//! * [`apply`]: a configuration applied over a base image (`Kit::apply`, ADR 0053).
 //! * [`edit`]: table edits with renumbering of references and derived values (R21).
 //! * [`edit_api`]: the six edit functions of the shells (channel lists, channels, settings) over a parsed file.
 //! * [`doc_schema`]: the generated JSON Schema of a pack's documents and the validation of an export (ADR 0033 WP6).
@@ -19,6 +20,7 @@
 //! * [`diff`], [`dump`], [`yaml`]: diff by meaning, region dumps, the YAML form of a document.
 //! * [`testkit`] (tests only): a small synthetic pack for tests.
 
+pub mod apply;
 pub mod attributes;
 pub mod check;
 pub mod convert;
@@ -57,6 +59,7 @@ mod mask_tests;
 #[cfg(test)]
 pub mod testkit;
 
+pub use apply::{ApplyOptions, ApplyOutcome};
 pub use check::{CanonicalRange, CheckInput, CheckRule, Ctx, Finding, Report, Severity};
 pub use convert::ConvertBase;
 pub use detect::Detected;

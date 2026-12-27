@@ -155,7 +155,13 @@ impl Kit {
     ) -> Result<Document> {
         let (p, f) = self.format_of(parsed)?;
         let resolved = options::resolve(p.id(), p.options(), given)?;
-        f.export_with_options(parsed, export, &resolved)
+        let mode = export.mode;
+        let mut doc = f.export_with_options(parsed, export, &resolved)?;
+        // the plain export is the configuration form (R5.3); the full plain form stays inside the kit
+        if mode == crate::document::ExportMode::Plain {
+            crate::apply::configuration_form(p.spec(), &mut doc);
+        }
+        Ok(doc)
     }
 
     /// Check the whole list: pack ids are unique, every pack's field types are registered once and well formed, every
@@ -418,6 +424,13 @@ impl Kit {
             options: options::resolve(p.id(), p.options(), &options.options)?,
             ..options.clone()
         };
+        // a plain document of a slot table that lists fewer entries than the table holds cannot be built without a
+        // base (R5.11)
+        if options.template.is_none() {
+            if let Some((table, _)) = crate::apply::short_slot_table(p.spec(), doc) {
+                return Err(crate::apply::short_table_error(&table));
+            }
+        }
         let mut doc = doc.clone();
         secrets::fill(&mut doc, &options.secrets)?;
         crate::names::resolve(p.spec(), &mut doc)?;

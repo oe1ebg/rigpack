@@ -8,6 +8,7 @@
 //! Run with `cargo test -p rigpack-pack-toyclone --features integration`.
 #![cfg(feature = "integration")]
 
+mod apply;
 mod convert;
 mod unset;
 

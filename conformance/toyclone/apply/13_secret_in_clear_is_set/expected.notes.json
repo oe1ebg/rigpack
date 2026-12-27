@@ -1,0 +1,9 @@
+[
+ {
+  "code": "secret-set",
+  "from": null,
+  "path": "settings.lock_code",
+  "text": "a secret in clear is set",
+  "to": null
+ }
+]

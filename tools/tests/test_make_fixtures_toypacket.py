@@ -25,7 +25,7 @@ def test_every_file_is_under_conformance_toypacket(files):
     assert files and all(p.startswith(('toypacket/files/', 'toypacket/check/', 'toypacket/proto/', 'toypacket/gate/',
                                                       'toypacket/driver/', 'toypacket/leave/', 'toypacket/unlock/', 'toypacket/identify/', 'toypacket/request_write/',
                                                       'toypacket/padded_write/', 'toypacket/operator_value/', 'toypacket/diagnostic/', 'toypacket/record/',
-                                                      'toypacket/device_info/', 'toypacket/edits/',
+                                                      'toypacket/device_info/', 'toypacket/edits/', 'toypacket/apply/',
                                                       'toypacket/api_edits/', 'toypacket/lookup/', 'toypacket/ports/',
                                                       'toypacket/ui_e2e/', 'toypacket/schema/', 'toypacket/ble/', 'toypacket/ble_driver/',
                                                       'toypacket/live/', 'toypacket/restore/'))
@@ -1509,3 +1509,15 @@ def test_the_team_image_holds_a_bitmap_of_members_and_the_lead():
     assert files['toypacket/api_edits/team_mark_delete.tpimg'] == tp.image_bytes(
         tp.team_image(['Ma1', 'Ma2', 'Ma3'], [('Red', (0, 2), 0), ('Blue', (1,), 255)]))
     assert b'dangling-reference' in files['toypacket/api_edits/team_lead_refused.json']
+
+
+def test_the_apply_cases_hold_the_named_sub_cases(files):
+    """ADR 0053: the cases 7a to 7h of toypacket have their own directories, each with an outcome."""
+    names = sorted({p.split('/')[2] for p in files if p.startswith('toypacket/apply/')})
+    for want in ('t02_7a_reference_to_new_entry', 't03_7b_delete_with_referrer_changed', 't06_7c_derived_field',
+                 't08_7d_zone_value', 't09a_7e_header_magic', 't12a_7g_sealed_file', 't12b_7g_container_file',
+                 't10_7h_firmware_differs'):
+        assert want in names, want
+    for n in names:
+        case = json.loads(files['toypacket/apply/%s/case.json' % n])
+        assert ('refused' in case) != ('expect' in case), n

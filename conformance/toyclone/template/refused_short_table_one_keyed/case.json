@@ -1,0 +1,8 @@
+{
+ "document": "document.json",
+ "op": "merge",
+ "refused": [
+  "apply"
+ ],
+ "template": "template.tcimg"
+}

@@ -1,0 +1,7 @@
+{
+ "base": "base.tcl",
+ "config": "config.json",
+ "refused": [
+  "slots.0.next"
+ ]
+}

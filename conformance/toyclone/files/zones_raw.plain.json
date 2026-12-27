@@ -11,10 +11,6 @@
  "pack": "toyclone",
  "radio": "TC-1",
  "source": {
-  "file": {
-   "sha256": "371064735075a5d01360f9a0fe87f3dc1aab911091fa0b98fc8df894d270079f",
-   "size": 26
-  },
   "format": "tc_zones"
  },
  "zones": [

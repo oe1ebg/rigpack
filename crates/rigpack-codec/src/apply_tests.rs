@@ -1,0 +1,233 @@
+//! Unit tests of `Kit::apply` against the demo pack of the testkit (data-free). The conformance cases of
+//! `conformance/<pack>/apply/` hold the byte-exact cases of both synthetic packs.
+
+use serde_json::{json, Value};
+
+use super::*;
+use crate::testkit::{demo_image, DEMO};
+use crate::{ExportMode, ExportOptions};
+
+static KIT: Kit = Kit::new(&[&DEMO]);
+
+fn base() -> Parsed {
+    KIT.parse(&demo_image()).unwrap()
+}
+
+fn config(p: &Parsed) -> Value {
+    KIT.export(
+        p,
+        ExportOptions {
+            mode: ExportMode::Plain,
+        },
+        &Default::default(),
+    )
+    .unwrap()
+}
+
+fn run(cfg: &Value) -> Result<ApplyOutcome> {
+    KIT.apply(&base(), cfg, &ApplyOptions::default())
+}
+
+fn bytes(cfg: &Value) -> Vec<u8> {
+    match run(cfg).unwrap() {
+        ApplyOutcome::Applied { bytes, .. } => bytes,
+        ApplyOutcome::Refused(f) => panic!("refused: {f:?}"),
+    }
+}
+
+fn error(cfg: &Value) -> String {
+    match run(cfg) {
+        Err(e) => e.to_string(),
+        Ok(ApplyOutcome::Refused(f)) => format!("{f:?}"),
+        Ok(ApplyOutcome::Applied { .. }) => panic!("expected a refusal"),
+    }
+}
+
+#[test]
+fn the_plain_export_is_the_configuration_form() {
+    let p = base();
+    let cfg = config(&p);
+    assert!(cfg.pointer("/source/file").is_none());
+    assert_eq!(cfg["source"]["format"], "demo_image");
+    let full = p
+        .export(ExportOptions {
+            mode: ExportMode::Plain,
+        })
+        .unwrap();
+    assert!(full.pointer("/source/file").is_some());
+    let lossless = p.export(ExportOptions::default()).unwrap();
+    assert!(lossless.pointer("/source/file").is_some());
+}
+
+#[test]
+fn a_configuration_that_changes_nothing_gives_the_bytes_of_the_base() {
+    let p = base();
+    let out = KIT
+        .apply(&p, &config(&p), &ApplyOptions::default())
+        .unwrap();
+    match out {
+        ApplyOutcome::Applied { bytes, notes } => {
+            assert_eq!(bytes, demo_image());
+            // the demo's plain export holds its undecoded bytes; apply ignores them, each with a note
+            assert!(notes.iter().all(|n| n.code == "ignored"), "{notes:?}");
+        }
+        ApplyOutcome::Refused(f) => panic!("{f:?}"),
+    }
+}
+
+#[test]
+fn an_entry_is_set_in_place_and_an_absent_key_keeps_the_base_value() {
+    let mut cfg = config(&base());
+    cfg["channels"][1] = json!({"name": "Zed"});
+    let out = bytes(&cfg);
+    assert_ne!(out, demo_image());
+    let after = KIT.parse(&out).unwrap();
+    let doc = after.export(ExportOptions::default()).unwrap();
+    assert_eq!(doc["channels"][1]["name"], "Zed");
+    assert_eq!(doc["channels"][1]["freq_hz"], 145750000);
+    assert_eq!(doc["channels"][0]["name"], "CH0");
+}
+
+#[test]
+fn the_limits_of_a_table_hold_for_the_result_of_the_batch() {
+    // the demo table holds two entries at least and at most
+    let mut cfg = config(&base());
+    cfg["channels"].as_array_mut().unwrap().pop();
+    match run(&cfg).unwrap() {
+        ApplyOutcome::Refused(f) => assert!(f.iter().any(|f| f.code == "min-live"), "{f:?}"),
+        other => panic!("{other:?}"),
+    }
+    let mut cfg = config(&base());
+    let e = cfg["channels"][0].clone();
+    cfg["channels"].as_array_mut().unwrap().push(e);
+    match run(&cfg).unwrap() {
+        ApplyOutcome::Refused(f) => assert!(f.iter().any(|f| f.code == "table-full"), "{f:?}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_new_entry_that_lacks_a_key_is_refused_and_the_error_names_the_key() {
+    let mut cfg = config(&base());
+    let mut e = cfg["channels"][0].clone();
+    e.as_object_mut().unwrap().remove("tone_hz");
+    cfg["channels"].as_array_mut().unwrap().push(e);
+    assert!(error(&cfg).contains("tone_hz"), "{}", error(&cfg));
+}
+
+#[test]
+fn a_table_below_min_live_is_refused_with_a_finding_and_no_bytes() {
+    let mut cfg = config(&base());
+    cfg["channels"] = json!([]);
+    match run(&cfg).unwrap() {
+        ApplyOutcome::Refused(f) => assert!(f.iter().any(|f| f.code == "min-live"), "{f:?}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_unknown_key_and_a_missing_or_foreign_envelope_are_refused() {
+    let mut cfg = config(&base());
+    cfg["channels"][0]["bogus"] = json!(1);
+    assert!(error(&cfg).contains("bogus"));
+    let mut cfg = config(&base());
+    cfg.as_object_mut().unwrap().remove("layout");
+    assert!(error(&cfg).contains("layout"));
+    let mut cfg = config(&base());
+    cfg.as_object_mut().unwrap().remove("pack");
+    assert!(error(&cfg).contains("pack"));
+    let mut cfg = config(&base());
+    cfg["radio"] = json!("Other");
+    assert!(error(&cfg).contains("radio"));
+}
+
+#[test]
+fn a_lossless_only_key_and_the_source_file_are_ignored_with_a_note() {
+    let p = base();
+    let mut cfg = config(&p);
+    cfg["source"]["file"] = json!({"size": 1, "sha256": "00"});
+    cfg["settings"]["limits_tail_hex"] = json!("00");
+    match KIT.apply(&p, &cfg, &ApplyOptions::default()).unwrap() {
+        ApplyOutcome::Applied { bytes, notes } => {
+            assert_eq!(bytes, demo_image());
+            let paths: Vec<&str> = notes.iter().map(|n| n.path.as_str()).collect();
+            assert!(paths.contains(&"settings.limits_tail_hex") && paths.contains(&"source.file"));
+            assert!(notes
+                .iter()
+                .all(|n| n.code == "ignored" && n.from.is_null()));
+        }
+        ApplyOutcome::Refused(f) => panic!("{f:?}"),
+    }
+}
+
+#[test]
+fn a_short_slot_table_is_found_by_its_region_count() {
+    // the demo pack has no slot table
+    let doc = config(&base());
+    assert!(short_slot_table(DEMO_SPEC(), &doc).is_none());
+}
+
+#[allow(non_snake_case)]
+fn DEMO_SPEC() -> &'static rigpack_spec::Spec {
+    crate::testkit::demo_spec()
+}
+
+fn read(rel: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn sources(dir: &str, out: &mut Vec<String>) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
+    for e in std::fs::read_dir(&root).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            sources(
+                &format!("{dir}/{}", p.file_name().unwrap().to_string_lossy()),
+                out,
+            );
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(std::fs::read_to_string(&p).unwrap());
+        }
+    }
+}
+
+#[test]
+fn apply_changes_data_only_through_the_edit_core_and_never_uses_the_template_merge_or_a_move() {
+    let src = read("src/apply.rs");
+    let code: String = src
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for banned in ["merge_value", "merge_into_template", "Edit::Move"] {
+        assert!(!code.contains(banned), "apply.rs names {banned}");
+    }
+    for needed in ["Edit::Delete", "Edit::Add", "Edit::Set"] {
+        assert!(code.contains(needed), "apply.rs does not use {needed}");
+    }
+}
+
+#[test]
+fn the_set_edit_is_no_edit_of_the_bindings_and_the_protocol_crates_do_not_name_apply() {
+    let mut all = Vec::new();
+    for dir in ["../rigpack-proto/src", "../rigpack-io/src"] {
+        sources(dir, &mut all);
+    }
+    for s in &all {
+        assert!(!s.contains("Kit::apply") && !s.contains("ApplyOutcome"));
+    }
+    let mut shells = Vec::new();
+    for dir in [
+        "../rigpack-cli/src",
+        "../rigpack-wasm/src",
+        "../rigpack-py/src",
+    ] {
+        sources(dir, &mut shells);
+    }
+    for s in &shells {
+        assert!(!s.contains("SetTarget") && !s.contains("Edit::Set"));
+    }
+    let dict = read("../../spec/dictionary/binding_api.json");
+    assert!(!dict.contains("SetTarget"));
+}

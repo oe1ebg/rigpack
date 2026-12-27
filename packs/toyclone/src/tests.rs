@@ -363,10 +363,7 @@ fn import_refuses_documents_that_do_not_fit() {
         .contains("no section settings"));
     let mut short = good.clone();
     short["channels"].as_array_mut().unwrap().pop();
-    assert!(import(&short)
-        .unwrap_err()
-        .to_string()
-        .contains("expected a list of 100"));
+    assert!(import(&short).unwrap_err().to_string().contains("apply"));
     let mut dup = good.clone();
     dup["unknown_hex"] = json!([{"name": "x", "offset": 0, "length": 2}]);
     assert!(import(&dup).is_err());

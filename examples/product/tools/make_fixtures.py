@@ -145,7 +145,9 @@ def file_set():
             'format': FORMAT, 'layout': 'main', 'model': model, 'model_status': VERIFIED[model], 'pack': PACK,
             'radio': RADIO, 'size': SIZE})
         files['files/%s.findings.json' % name] = text(report(name, name, data, 'none'))
-        files['files/%s.plain.json' % name] = text(doc)
+        plain = {k: v for k, v in doc.items() if k != 'source'}
+        plain['source'] = {'format': doc['source']['format']}
+        files['files/%s.plain.json' % name] = text(plain)
         files['files/%s.lossless.json' % name] = text(doc)
         files['files/%s.secrets.json' % name] = text({'radio': RADIO, 'secrets': {'header.pin': int(data[9:11].hex())}, 'source': doc['source']})
     for name, (base, data, mutation, extra) in MUTANTS.items():

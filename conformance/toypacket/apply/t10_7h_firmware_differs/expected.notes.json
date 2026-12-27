@@ -1,0 +1,9 @@
+[
+ {
+  "code": "firmware-differs",
+  "from": null,
+  "path": "header.firmware",
+  "text": "the firmware differs from the base",
+  "to": null
+ }
+]

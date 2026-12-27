@@ -59,10 +59,6 @@
   "volume": 15
  },
  "source": {
-  "file": {
-   "sha256": "12e14cf337bcc2eb340a1d1c3ec12b6435b1df0e52a8f38bf39de9b51467ae8e",
-   "size": 152
-  },
   "format": "tp_image"
  },
  "zones": [

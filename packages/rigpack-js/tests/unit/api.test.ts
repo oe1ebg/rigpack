@@ -63,14 +63,16 @@ describe('documents', () => {
     expect(typeof rigpack.documentToYaml(doc)).toBe('string');
   });
 
-  it('exports plain and lossless, and builds them over the file', () => {
+  it('builds the lossless export over the file; the plain export lists only the live slots and is refused', () => {
     const image = blankImage();
-    for (const lossless of [false, true]) {
-      const doc = rigpack.exportDocument(image, { lossless });
-      const built = rigpack.build(doc, { template: image });
-      expect(Buffer.from(built.data).equals(Buffer.from(image))).toBe(true);
-      expect(built.errors).toBe(0);
-    }
+    const doc = rigpack.exportDocument(image, { lossless: true });
+    const built = rigpack.build(doc, { template: image });
+    expect(Buffer.from(built.data).equals(Buffer.from(image))).toBe(true);
+    expect(built.errors).toBe(0);
+    // ADR 0053: a short slot table is refused by import, over a template too; the message names apply
+    const plain = rigpack.exportDocument(image, { lossless: false });
+    expect(kindOf(() => rigpack.build(plain, { template: image }))).toBe('document');
+    expect(() => rigpack.build(plain, { template: image })).toThrow(/apply/);
   });
 
   it('needs a file for a secret the document hides, as a template or not', () => {

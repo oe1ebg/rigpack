@@ -18,6 +18,8 @@
 //!   codec (`channels_set`, `channels_delete`, `settings_set`), the way a shell calls it.
 //! * [`convert::run`] replays the cases of `conformance/<pack>/convert/` and `conformance/<pack>/template/`: merge into
 //!   a template, build from defaults and convert (ADR 0018), comparing bytes and notes by case name.
+//! * [`apply::run`] replays the cases of `conformance/<pack>/apply/` through `Kit::apply` (ADR 0053), comparing bytes and
+//!   notes by case name.
 //! * [`results::run`] validates the results of every file fixture (detect, info, regions, dump, diff) against their kit
 //!   schemas (SPEC R3).
 //! * [`schema::run`] validates the plain and the lossless export of every fixture against the generated document schema
@@ -27,6 +29,7 @@
 //! difference, finding rows, exports and imports) are public, so no pack carries a copy of them.
 
 pub mod api_edits;
+pub mod apply;
 pub mod convert;
 pub mod edits;
 pub mod files;
@@ -39,7 +42,7 @@ pub mod schema;
 pub use convert::{run_case, ConvertSummary};
 pub use files::{
     assert_same, b64z_normalised, count_files, expected_paths, expected_rows, export, first_diff,
-    fixtures, import_with, json_file, paths, rows, same, sidecar, FilesSummary, Row,
+    fixtures, import_with, json_file, kit_export, paths, rows, same, sidecar, FilesSummary, Row,
 };
 pub use gate::{
     decision, replay, replay_explain, replay_vendor, vendor_decision, ExplainCounts, ReplayCounts,

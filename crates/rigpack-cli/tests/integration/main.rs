@@ -14,6 +14,7 @@ mod device_info;
 mod docs;
 mod events;
 mod extension;
+mod import_short;
 mod interrupt;
 mod mcp;
 mod options;

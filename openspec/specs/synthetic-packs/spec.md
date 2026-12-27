@@ -18,7 +18,7 @@ Tests: no test
 ### Requirement: R11.2 The fixtures are deterministic
 The synthetic packs SHALL have deterministic fixtures from `tools/make_fixtures.py`.
 
-Tests: tools/tests/test_make_fixtures.py, tools/tests/test_make_fixtures_toypacket.py
+Tests: tools/tests/test_make_fixtures.py, tools/tests/test_make_fixtures_toypacket.py, crates/rigpack-conformance/src/apply.rs
 
 #### Scenario: Regeneration reproduces every file
 - **WHEN** the fixtures are regenerated
@@ -27,7 +27,7 @@ Tests: tools/tests/test_make_fixtures.py, tools/tests/test_make_fixtures_toypack
 ### Requirement: R11.3 The manifest matches the fixtures
 `MANIFEST.json` SHALL match the generated fixtures.
 
-Tests: tools/tests/test_make_fixtures.py
+Tests: tools/tests/test_make_fixtures.py, crates/rigpack-conformance/src/apply.rs
 
 #### Scenario: The manifest lists every file
 - **WHEN** the fixtures are regenerated

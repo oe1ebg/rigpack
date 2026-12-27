@@ -8,9 +8,9 @@
 //! table and the index and never holds a value of the document.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use rigpack_spec::{
     DerivedDef, DerivedKind, Error, Identity, OnDelete, OnMove, RefDef, Region, Result, Spec,
@@ -42,6 +42,21 @@ pub enum Edit {
         from: usize,
         to: usize,
     },
+    /// Set fields in place (ADR 0053): of a table entry or of a record outside a table. It is no edit of the
+    /// bindings: the shells do not name it, `apply` uses it.
+    Set {
+        target: SetTarget,
+        values: Map<String, Value>,
+    },
+}
+
+/// Where a [`Edit::Set`] writes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SetTarget {
+    /// The entry at `index` of a table: its position, its slot or its place in the list of an id table.
+    Entry { table: String, index: usize },
+    /// The record at the document path `path` (dotted, a list element by its number).
+    Record { path: String },
 }
 
 impl Edit {
@@ -78,6 +93,10 @@ impl Edit {
             Edit::Add { table, .. } | Edit::Delete { table, .. } | Edit::Move { table, .. } => {
                 table
             }
+            Edit::Set { target, .. } => match target {
+                SetTarget::Entry { table, .. } => table,
+                SetTarget::Record { path } => path,
+            },
         }
     }
 }
@@ -325,6 +344,17 @@ pub struct Engine<'a> {
     added: Option<Path>,
     /// The values that the current edit set to a fallback of a reference with conditions.
     fallbacks: Vec<(&'a RefDef, Path, i64)>,
+    /// A batch (R21.7): rules that look at the result are checked when the batch ends, not after each edit.
+    batch: Option<Batch>,
+}
+
+/// What a batch collects: the tables it changed, the referrers of deleted entries (a delete is checked when the
+/// batch ends) and the places that a set wrote.
+#[derive(Default)]
+struct Batch {
+    tables: BTreeSet<String>,
+    pending: Vec<(String, Path, usize, String)>,
+    written: Vec<Path>,
 }
 
 fn invalid(table: &str, what: impl std::fmt::Display) -> Error {
@@ -352,6 +382,7 @@ impl<'a> Engine<'a> {
             last_table: String::new(),
             added: None,
             fallbacks: Vec::new(),
+            batch: None,
         }
     }
 
@@ -659,9 +690,239 @@ impl<'a> Engine<'a> {
             Edit::Add { table, at, entry } => self.add(table, *at, entry),
             Edit::Delete { table, index } => self.delete(table, *index),
             Edit::Move { table, from, to } => self.mv(table, *from, *to),
+            Edit::Set { target, values } => self.set(target, values),
         }?;
-        if self.findings.is_empty() {
+        if self.findings.is_empty() && self.batch.is_none() {
             self.eligible_after_step()?;
+        }
+        Ok(())
+    }
+
+    /// Apply a batch of edits (R21.7): reference validity, eligibility, delete policies and the limits of a table
+    /// (capacity, `min_live`) are checked against the result of the whole batch, not after each edit. The edits run
+    /// in order. `before` is the document before the batch. A refusal leaves findings and the document half done.
+    pub fn apply_batch(&mut self, edits: &[Edit], before: &Value) -> Result<()> {
+        self.batch = Some(Batch::default());
+        let run = (|| {
+            for e in edits {
+                self.apply(e)?;
+                if !self.findings.is_empty() {
+                    return Ok(());
+                }
+            }
+            self.batch_checks(before)
+        })();
+        self.batch = None;
+        run
+    }
+
+    fn batch_checks(&mut self, before: &Value) -> Result<()> {
+        let batch = self.batch.take().unwrap_or_default();
+        let spec: &'a Spec = self.spec;
+        // the limits of every table that changed
+        for tkey in &batch.tables {
+            let t = self.table(tkey)?;
+            if let Some(min) = t.min_live {
+                if self.live_count(t) < min {
+                    let f = self.finding(
+                        codes::MIN_LIVE,
+                        tkey,
+                        self.loc.table(&t.record),
+                        format!("table {tkey} must keep {min} live entries"),
+                    );
+                    self.findings.push(f);
+                }
+            }
+            if let (Some(&cap), Ok(a)) = (self.capacity.get(&t.key), self.entries(t)) {
+                if a.len() > cap {
+                    let f = self.finding(
+                        codes::TABLE_FULL,
+                        tkey,
+                        self.loc.table(&t.record),
+                        format!("table {tkey} holds at most {cap} entries"),
+                    );
+                    self.findings.push(f);
+                }
+            }
+        }
+        // a referrer of a deleted entry that the batch left alone
+        for (rkey, path, index, tkey) in &batch.pending {
+            let written = batch
+                .written
+                .iter()
+                .any(|w| w.starts_with(path) || path.starts_with(w));
+            if written {
+                continue;
+            }
+            if let Some(r) = spec.references.iter().find(|r| &r.key == rkey) {
+                let f = self.field_finding(codes::DANGLING_REFERENCE, r, path, tkey, *index);
+                self.findings.push(f);
+            }
+        }
+        // a reference that the batch changed names an entry of the result
+        for r in &spec.references {
+            let Some(t) = spec.table(&r.table) else {
+                continue;
+            };
+            let base = Self::base(t, r);
+            for p in expand(&self.doc, &r.path) {
+                let Some(v) = get(&self.doc, &p) else {
+                    continue;
+                };
+                // a value that the engine renumbered is valid by construction; a value that a set wrote is checked
+                let written = batch
+                    .written
+                    .iter()
+                    .any(|w| w.starts_with(&p) || p.starts_with(w));
+                if !written
+                    || get(before, &p) == Some(v)
+                    || !tag::applies_at(spec, r, &self.doc, &p)
+                {
+                    continue;
+                }
+                let named: Vec<i64> = match v {
+                    Value::Array(a) => a.iter().filter_map(Value::as_i64).collect(),
+                    other => other.as_i64().into_iter().collect(),
+                };
+                for n in named {
+                    if r.none.contains(&n) || r.keep.contains(&n) {
+                        continue;
+                    }
+                    if !self.names_entry(t, n - base) {
+                        let f = self.field_finding(
+                            codes::DANGLING_REFERENCE,
+                            r,
+                            &p,
+                            &t.key,
+                            (n - base).max(0) as usize,
+                        );
+                        if !self.findings.contains(&f) {
+                            self.findings.push(f);
+                        }
+                    }
+                }
+            }
+        }
+        if self.findings.is_empty() {
+            self.eligible_rules(before);
+        }
+        Ok(())
+    }
+
+    /// A counted list got another length: the tail of its field takes the bytes (a shorter list leaves zero bytes in
+    /// front of the stale tail, a longer one takes bytes of it).
+    fn fit_tail(&mut self, list_path: &[String], old: usize, new: usize) {
+        let Some(name) = list_path.last() else { return };
+        let Some(f) = self
+            .spec
+            .fields
+            .iter()
+            .find(|f| f.doc_key.as_deref() == Some(name.as_str()) && f.count.is_some())
+        else {
+            return;
+        };
+        let each = (f.size / f.count.unwrap_or(1).max(1)).max(1);
+        if new < old {
+            self.grow_tail(list_path, name, (old - new) * each);
+        } else {
+            let tail = format!("{name}_tail_hex");
+            if let Some((_, parent)) = list_path.split_last() {
+                if let Some(Value::Object(m)) = get_mut(&mut self.doc, parent) {
+                    if let Some(Value::String(h)) = m.get_mut(&tail) {
+                        let cut = ((new - old) * each * 2).min(h.len());
+                        h.drain(..cut);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the entry with the key `key` (position, slot or id) exists in the table.
+    fn names_entry(&self, t: &TableDef, key: i64) -> bool {
+        match t.identity {
+            Identity::Slot => self.live(t).contains(&key),
+            Identity::Position => self
+                .entries(t)
+                .is_ok_and(|a| key >= 0 && (key as usize) < a.len()),
+            Identity::Id => {
+                let idk = self.id_key(t).unwrap_or_default();
+                self.entries(t).is_ok_and(|a| {
+                    a.iter()
+                        .any(|e| e.get(&idk).and_then(Value::as_i64) == Some(key))
+                })
+            }
+        }
+    }
+
+    /// Set fields in place. A value is checked as `channels_set` and `settings_set` check it (choices and range of its
+    /// field); the entry's other bits stay as they are.
+    fn set(&mut self, target: &SetTarget, values: &Map<String, Value>) -> Result<()> {
+        let spec: &'a Spec = self.spec;
+        let (path, record, table) = match target {
+            SetTarget::Entry { table, index } => {
+                let t = self.table(table)?;
+                let len = self.entries(t)?.len();
+                // a table with id identity names the entry by its id
+                let at = if t.identity == Identity::Id {
+                    let idk = self.id_key(t).unwrap_or_default();
+                    self.entries(t)?
+                        .iter()
+                        .position(|e| e.get(&idk).and_then(Value::as_i64) == Some(*index as i64))
+                        .ok_or_else(|| invalid(table, format!("no entry has the id {index}")))?
+                } else {
+                    *index
+                };
+                if at >= len {
+                    return Err(invalid(
+                        table,
+                        format!("index {index} is out of range (0..{len})"),
+                    ));
+                }
+                if t.identity == Identity::Slot && !self.live(t).contains(&(at as i64)) {
+                    return Err(invalid(table, format!("slot {index} is not in use")));
+                }
+                let mut p = split(&t.path);
+                p.push(at.to_string());
+                (p, Some(t.record.as_str()), Some(t.key.clone()))
+            }
+            SetTarget::Record { path } => (split(path), None, None),
+        };
+        if let Some(tk) = &table {
+            if let Some(b) = self.batch.as_mut() {
+                b.tables.insert(tk.clone());
+            }
+        }
+        for (k, v) in values {
+            if let Some(rec) = record {
+                if let Some(f) = spec
+                    .fields_of(rec)
+                    .find(|f| f.doc_key.as_deref() == Some(k.as_str()))
+                {
+                    crate::edit_api::check_value(spec, f, k, v)?;
+                }
+            }
+            let mut at = path.clone();
+            at.extend(split(k));
+            match get_mut(&mut self.doc, &at) {
+                Some(slot) => {
+                    let old_len = slot.as_array().map(Vec::len);
+                    *slot = v.clone();
+                    if let (Some(o), Some(n)) = (old_len, v.as_array().map(Vec::len)) {
+                        if o != n {
+                            self.fit_tail(&at, o, n);
+                        }
+                    }
+                }
+                None => {
+                    return Err(Error::Request(format!(
+                        "set: the document has no place {}",
+                        at.join(".")
+                    )))
+                }
+            }
+            if let Some(b) = self.batch.as_mut() {
+                b.written.push(at);
+            }
         }
         Ok(())
     }
@@ -780,6 +1041,9 @@ impl<'a> Engine<'a> {
         if !entry.is_object() {
             return Err(invalid(tkey, "the entry is not an object"));
         }
+        if let Some(b) = self.batch.as_mut() {
+            b.tables.insert(t.key.clone());
+        }
         let len = self.entries(t)?.len();
         let has_index = entry.get("index").is_some()
             || self
@@ -858,7 +1122,11 @@ impl<'a> Engine<'a> {
             }
         };
         // after the checks of the request, so that an invalid place stays an error
-        if let Some(&cap) = self.capacity.get(&t.key).filter(|&&cap| len >= cap) {
+        if let Some(&cap) = self
+            .capacity
+            .get(&t.key)
+            .filter(|&&cap| len >= cap && self.batch.is_none())
+        {
             let f = self.finding(
                 codes::TABLE_FULL,
                 tkey,
@@ -909,7 +1177,10 @@ impl<'a> Engine<'a> {
         } else {
             index as i64
         };
-        if let Some(min) = t.min_live {
+        if let Some(b) = self.batch.as_mut() {
+            b.tables.insert(t.key.clone());
+        }
+        if let Some(min) = t.min_live.filter(|_| self.batch.is_none()) {
             if self.live_count(t) - 1 < min {
                 let f = self.finding(
                     codes::MIN_LIVE,
@@ -924,10 +1195,17 @@ impl<'a> Engine<'a> {
         let dangling = self.dangling(t, key);
         if !dangling.is_empty() {
             for (r, p) in dangling {
+                if let Some(b) = self.batch.as_mut() {
+                    // checked when the batch ends: the batch may point the referrer elsewhere
+                    b.pending.push((r.key.clone(), p, index, tkey.to_owned()));
+                    continue;
+                }
                 let f = self.field_finding(codes::DANGLING_REFERENCE, r, &p, tkey, index);
                 self.findings.push(f);
             }
-            return Ok(());
+            if self.batch.is_none() {
+                return Ok(());
+            }
         }
         if t.identity == Identity::Slot {
             let live: Vec<i64> = self

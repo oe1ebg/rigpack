@@ -413,6 +413,28 @@ def unknown_entry(name, offset, chunk, zero):
     return e
 
 
+def config_form(doc, slot_tables=()):
+    """The configuration form of a plain document (R5.3): no tail keys, no source.file, and a table with slot identity
+    lists only its live entries, each with its index, without its liveness list. `slot_tables` is a list of
+    (table path, liveness path)."""
+    def strip(v):
+        if isinstance(v, dict):
+            return {k: strip(x) for k, x in v.items() if not k.endswith('_tail_hex')}
+        if isinstance(v, list):
+            return [strip(x) for x in v]
+        return v
+    out = strip(doc)
+    out.get('source', {}).pop('file', None)
+    for path, live in slot_tables:
+        section, key = live.split('.')
+        if not isinstance(doc.get(section), dict) or key not in doc[section]:
+            continue
+        used = doc[section][key]
+        out[path] = [dict(e, index=i) for i, e in enumerate(doc[path]) if i in used]
+        out[section].pop(key)
+    return out
+
+
 def channel_doc(layout, i, c):
     d = {
         'index': i, 'rx_hz': c['rx'], 'offset_khz': c['offset_khz'],
@@ -2502,6 +2524,12 @@ def convert_fixtures(images, blob):
     case_files(files, 'template', 'merge_container_b', {'op': 'merge', 'template': 'template.tcx', 'document': 'document.json'},
                {'template.tcx': c_b, 'document.json': {'settings': {'title': 'Edited'}}},
                container_bytes(dict(b_basic, title='Edited'), 2, 'TCW 2.2.0', blob, *CONTAINER_INFO['container_b']), [])
+    # a short slot table whose entries carry their slot is refused before the merge (R5.11, ADR 0053); one without
+    # the key keeps the positional merge (merge_edit_a)
+    for name, doc in (('refused_short_table_keyed', {'channels': [{'index': 5, 'name': 'Peak 9°C'}]}),
+                      ('refused_short_table_one_keyed', {'channels': [{'name': 'Peak 9°C'}, {'index': 5, 'name': 'x'}]})):
+        case_files(files, 'template', name, {'op': 'merge', 'template': 'template.tcimg', 'document': 'document.json'},
+                   {'template.tcimg': a_bytes, 'document.json': doc}, None, None, refused=['apply'])
     for name, doc, words in (('refused_layout', {'layout': 'b'}, ['layout variant', 'b', 'a']),
                              ('refused_model', {'header': {'model_code': 'TC1B'}}, ['model', 'TC1B', 'TC1A']),
                              ('refused_size', {'source': {'file': {'size': 3334}}}, ['image size', '3334', '1734'])):
@@ -2641,6 +2669,186 @@ def convert_fixtures(images, blob):
     return files
 
 
+# ---------------------------------------------------------------------------------------------- apply cases (ADR 0053)
+
+APPLY_NOTE_TEXT = {
+    'ignored': {'tail': 'a tail key is ignored', 'live': 'a liveness list is ignored',
+                'source': 'the facts of the source file are ignored'},
+    'firmware-differs': 'the firmware differs from the base',
+    'secret-set': 'a secret in clear is set',
+}
+SLOT_TABLES = [('channels', 'slots.used')]
+
+
+def apply_fixtures(images, blob):
+    """The cases of conformance/toyclone/apply/: a configuration over a base file, the expected bytes and notes or the
+    words that a refusal names. The expected bytes come from the builders of this file, not from the code under test."""
+    files = {}
+    A, B = images['image_a_basic'], images['image_b_basic']
+
+    def plain_of(im):
+        return json.loads(json.dumps(config_form(image_doc(im, 0, 'tc_image', image_bytes(im))[0], SLOT_TABLES)))
+
+    def case(name, base_name, base_bytes, config, expect=None, notes=(), refused=None):
+        case_files(files, 'apply', name, {'base': base_name, 'config': 'config.json'},
+                   {base_name: base_bytes, 'config.json': config}, expect, list(notes), refused)
+
+    def chan_doc(im, i):
+        return channel_doc(im['layout'], i, im['channels'].get(i, chan()))
+
+    def entry(cfg, i):
+        return next(e for e in cfg['channels'] if e['index'] == i)
+
+    ab = image_bytes(A)
+    # 01 an entry with slot 5 lands on slot 5; slot 0 stays
+    cfg = plain_of(A)
+    entry(cfg, 5).update(name='Net 40x', rx_hz=7150000)
+    chans = dict(A['channels'])
+    chans[5] = dict(chans[5], name='Net 40x', rx=7150000)
+    case('01_slot_in_place', 'base.tcimg', ab, cfg, image_bytes(dict(A, channels=chans)))
+    # 02 a live base entry that the configuration does not name is deleted: the slot stays as a stale slot
+    cfg = plain_of(A)
+    cfg['channels'] = [e for e in cfg['channels'] if e['index'] != 4]
+    case('02_unnamed_entry_deleted', 'base.tcimg', ab, cfg, image_bytes(dict(A, used=sorted(set(A['used']) - {4}))))
+    # 03 a table that the configuration lacks stays as it is
+    cfg = plain_of(A)
+    del cfg['channels']
+    case('03_absent_table_unchanged', 'base.tcimg', ab, cfg, ab)
+    # 04 the undecoded bits of an entry stay with its place
+    bb = image_bytes(B)
+    cfg = plain_of(B)
+    entry(cfg, 0)['name'] = 'Bask'
+    chans = dict(B['channels'])
+    chans[0] = dict(chans[0], name='Bask')
+    case('04_undecoded_bits_stay', 'base.tcimg', bb, cfg, image_bytes(dict(B, channels=chans)))
+    # 05 an entry for a slot that is not live makes the slot live
+    cfg = plain_of(A)
+    fresh = chan(rx=433000000, mode=0, name='Fresh')
+    cfg['channels'].append(channel_doc('a', 7, fresh))
+    chans = dict(A['channels'])
+    chans[7] = fresh
+    case('05_new_slot_goes_live', 'base.tcimg', ab, cfg,
+         image_bytes(dict(A, channels=chans, used=sorted(set(A['used']) | {7}))))
+    # 06 a new entry that lacks a field key is refused, and the error names the key
+    cfg = plain_of(A)
+    e = channel_doc('a', 7, fresh)
+    del e['tone']
+    cfg['channels'].append(e)
+    case('06_new_entry_lacks_key', 'base.tcimg', ab, cfg, refused=['tone'])
+    # 07 an unknown key is an error that names it
+    cfg = plain_of(A)
+    entry(cfg, 0)['bogus'] = 1
+    case('07_unknown_key', 'base.tcimg', ab, cfg, refused=['bogus'])
+    # 08 the envelope: pack, model and layout are named and equal the base
+    cfg = plain_of(A)
+    del cfg['layout']
+    case('08a_no_layout', 'base.tcimg', ab, cfg, refused=['layout'])
+    cfg = plain_of(A)
+    cfg['layout'] = 'b'
+    case('08b_other_layout', 'base.tcimg', ab, cfg, refused=['layout'])
+    cfg = plain_of(A)
+    cfg['radio'] = 'TC-9'
+    case('08c_other_model', 'base.tcimg', ab, cfg, refused=['radio'])
+    cfg = plain_of(A)
+    del cfg['pack']
+    case('08d_no_pack', 'base.tcimg', ab, cfg, refused=['pack'])
+    # 09 a change that leaves a reference without a target is refused
+    cfg = plain_of(A)
+    cfg['settings']['scan_list'] = [0, 1, 50]
+    case('09_reference_without_target', 'base.tcimg', ab, cfg, refused=['scan_list'])
+    # 10 a reference to a slot that the same configuration makes live is accepted
+    cfg = plain_of(A)
+    cfg['channels'].append(channel_doc('a', 7, fresh))
+    cfg['settings']['scan_list'] = [0, 1, 7]
+    chans = dict(A['channels'])
+    chans[7] = fresh
+    case('10_reference_to_new_entry', 'base.tcimg', ab, cfg,
+         image_bytes(dict(A, channels=chans, used=sorted(set(A['used']) | {7}), scan=[0, 1, 7], scan_tail=bytes([17]))))
+    # 11 a delete whose referrer the same configuration changes is accepted; without that change the delete policy
+    # decides (the skip list drops the slot)
+    cfg = plain_of(A)
+    cfg['channels'] = [e for e in cfg['channels'] if e['index'] != 3]
+    cfg['slots']['skip'] = [9]
+    case('11a_delete_with_referrer_changed', 'base.tcimg', ab, cfg,
+         image_bytes(dict(A, used=sorted(set(A['used']) - {3}), skip=[9])))
+    cfg = plain_of(A)
+    cfg['channels'] = [e for e in cfg['channels'] if e['index'] != 3]
+    del cfg['slots']
+    case('11b_delete_policy_without_referrer', 'base.tcimg', ab, cfg,
+         image_bytes(dict(A, used=sorted(set(A['used']) - {3}), skip=[9])))
+    # 12 settings: a redacted secret keeps the base secret; a list of another length is refitted with its tail
+    cfg = plain_of(A)
+    cfg['settings']['squelch'] = 5
+    cfg['settings']['scan_list'] = [0, 1]
+    case('12_settings_and_refitted_list', 'base.tcimg', ab, cfg,
+         image_bytes(dict(A, squelch=5, scan=[0, 1], scan_tail=bytes([0, 17]))))
+    # 13 a secret in clear in a settable place is set, with a note
+    cfg = plain_of(A)
+    cfg['settings']['lock_code'] = 4321
+    case('13_secret_in_clear_is_set', 'base.tcimg', ab, cfg, image_bytes(dict(A, lock=4321)),
+         [note('secret-set', 'settings.lock_code', None, None, APPLY_NOTE_TEXT['secret-set'])])
+    # 14 a configuration that changes nothing gives the bytes of the base
+    case('14_nothing_changes', 'base.tcimg', ab, plain_of(A), ab)
+    # 15 an absent key keeps the base value; a value that means not set (ADR 0052) is written as an edit writes it
+    cfg = plain_of(A)
+    cfg['channels'] = [dict(e, **{'name': e['name']}) if e['index'] != 2 else {'index': 2, 'offset_khz': 0}
+                       for e in cfg['channels']]
+    chans = dict(A['channels'])
+    chans[2] = dict(chans[2], offset_khz=0)
+    case('15_unset_value_and_absent_keys', 'base.tcimg', ab, cfg, image_bytes(dict(A, channels=chans)))
+    # 7c, 7f a full export with unchanged values: tail keys, the source section and the liveness list are ignored
+    cfg = plain_of(A)
+    cfg['source']['file'] = {'size': len(ab), 'sha256': sha(ab)}
+    cfg['settings']['scan_list_tail_hex'] = '1100000000'
+    cfg['slots']['used'] = A['used']
+    case('07f_full_export_unchanged', 'base.tcimg', ab, cfg, ab,
+         [note('ignored', 'settings.scan_list_tail_hex', None, None, APPLY_NOTE_TEXT['ignored']['tail']),
+          note('ignored', 'slots.used', None, None, APPLY_NOTE_TEXT['ignored']['live']),
+          note('ignored', 'source.file', None, None, APPLY_NOTE_TEXT['ignored']['source'])])
+    # 7e a field that a structure region holds is not set: a changed value is refused, an equal one has no effect
+    cfg = plain_of(A)
+    cfg['header']['magic'] = 'XXXX'
+    case('07e1_header_magic_refused', 'base.tcimg', ab, cfg, refused=['header.magic'])
+    cfg = plain_of(A)
+    cfg['header']['serial'] = 1
+    case('07e2_header_value_refused', 'base.tcimg', ab, cfg, refused=['header.serial'])
+    gain, step = 100000, 250
+    lk_slots = linked_slots({0, 2, 3}, ['Alfa', 'Brav', 'Mike', 'Zulu'])
+    lk = linked_bytes('TC1B', gain, step, 'Linked one', lk_slots)
+    lk_doc = expected_for_linked('TC1B', gain, step, 'Linked one', lk_slots, lk)[1]
+    lk_cfg = config_form(lk_doc)
+    lk_cfg['slots'][0]['next'] = 9
+    case('07e3_link_refused', 'base.tcl', lk, lk_cfg, refused=['slots.0.next'])
+    zn = zones_bytes('TC1A', *ZONES_FIXTURES_APPLY['zones_names'])
+    zn_cfg = config_form(expected_for_zones('TC1A', *ZONES_FIXTURES_APPLY['zones_names'], zn)[1])
+    zn_cfg['header']['pin'] = 1111
+    case('07e4_secret_in_structure_header_refused', 'base.tcz', zn, zn_cfg, refused=['header.pin'])
+    zn_cfg = config_form(expected_for_zones('TC1A', *ZONES_FIXTURES_APPLY['zones_names'], zn)[1])
+    zn_cfg['header']['pin'] = {'redacted': True}
+    case('07e5_redacted_secret_in_structure_header', 'base.tcz', zn, zn_cfg, zn)
+    # 7d a field of a decoded region outside settings: the banner values
+    ban = banner_bytes(A, -3, 0)
+    ban_cfg = config_form(expected_for_banner(A, -3, 0)[1], SLOT_TABLES)
+    ban_cfg['banner']['trim'] = ban_cfg['banner']['trim'] + 1
+    case('07d_decoded_region_outside_settings', 'base.tcb', ban, ban_cfg, banner_bytes(A, -1, 0))
+    # 7h a firmware that differs is a note, and the bytes stay
+    cfg = plain_of(A)
+    cfg['header']['firmware'] = '1.99'
+    case('07h_firmware_differs', 'base.tcimg', ab, cfg, ab,
+         [note('firmware-differs', 'header.firmware', None, None, APPLY_NOTE_TEXT['firmware-differs'])])
+    # 7g a container file: a setting is set
+    cont = container_bytes(A, 1, 'TCW 2.1.0', blob, *CONTAINER_INFO['container_a'])
+    doc = expected_for_container(A, 1, 'TCW 2.1.0', blob, 'container_a', *CONTAINER_INFO['container_a'])[1]
+    cfg = config_form(doc, SLOT_TABLES)
+    cfg['settings']['squelch'] = 6
+    case('07g_container_setting', 'base.tcx', cont, cfg,
+         container_bytes(dict(A, squelch=6), 1, 'TCW 2.1.0', blob, *CONTAINER_INFO['container_a']))
+    return files
+
+
+ZONES_FIXTURES_APPLY = {'zones_names': (0, [(0, [0, 1, 2, 0]), (1, [1, 1, 2, 2]), (2, [2, 1, 0, 0])])}
+
+
 def build_fixtures():
     """-> {relative path: bytes} of every conformance file of toyclone."""
     files = {}
@@ -2651,7 +2859,7 @@ def build_fixtures():
     def put_fixture(name, ext, data, plain, lossless, secrets, detect, findings):
         base = 'toyclone/files/' + name
         files[base + ext] = data
-        put_json(base + '.plain.json', plain)
+        put_json(base + '.plain.json', config_form(plain, [('channels', 'slots.used')]))
         put_json(base + '.lossless.json', lossless)
         put_json(base + '.secrets.json', secrets)
         put_json(base + '.detect.json', detect)
@@ -2932,6 +3140,7 @@ def build_fixtures():
          'schema_version': make_fixtures_toypacket.SCHEMA_CASE_VERSION},
         indent=1, sort_keys=True, ensure_ascii=False) + '\n').encode('utf-8')
     files.update(convert_fixtures(images, blob))
+    files.update(apply_fixtures(images, blob))
     files.update(make_fixtures_captures.fixtures(sys.modules[__name__]))
     files.update(make_fixtures_pcapng.fixtures(files))
     return files

@@ -1,0 +1,7 @@
+{
+ "base": "base.tcz",
+ "config": "config.json",
+ "refused": [
+  "header.pin"
+ ]
+}
