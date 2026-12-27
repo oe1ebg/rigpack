@@ -263,7 +263,13 @@ fn the_read_mode_names_round_trip() {
     }
     assert_eq!(
         ReadMode::NAMES,
-        ["plan", "radio-started", "grown", "prepared", "prepared-announced"]
+        [
+            "plan",
+            "radio-started",
+            "grown",
+            "prepared",
+            "prepared-announced"
+        ]
     );
     assert_eq!(
         ReadMode::parse("prepared-announced"),

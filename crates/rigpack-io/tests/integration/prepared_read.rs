@@ -238,12 +238,7 @@ fn the_prepared_mode_still_checks_the_expected_size() {
     let dir = folder("prepared-size");
     let mut opener = FakeOpener::new(vec![s.transcript.clone()]);
     let e = Driver::<TcGate>::new(options(&dir))
-        .read_with(
-            &expected,
-            ReadMode::Prepared,
-            &mut opener,
-            &mut Counted(0),
-        )
+        .read_with(&expected, ReadMode::Prepared, &mut opener, &mut Counted(0))
         .unwrap_err();
     assert_eq!(e.code(), "size-mismatch", "{e}");
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);

@@ -477,17 +477,22 @@ fn the_announced_size_rule_holds_the_image_length_inside_the_declared_limits() {
     );
     let mut pack = tc_read_only();
     pack.identity = any_length;
-    // the caller's size never counts: only the model and the declared limits
+    // the caller's size never counts: only the model, the announced size and the declared limits
     let expected = tc1a_sized(7);
-    for (len, want) in [
-        (255, Some(256)),
-        (1735, Some(1734)),
-        (256, None),
-        (1734, None),
-        (600, None),
+    for (len, announced, want) in [
+        (255, 255, Some(256)),
+        (1735, 1735, Some(1734)),
+        (256, 256, None),
+        (1734, 1734, None),
+        (600, 600, None),
+        // a length inside the limits that differs from the announced size, even with an identity of that length
+        (600, 512, Some(512)),
+        (512, 600, Some(600)),
     ] {
         let image = vec![0u8; len];
-        let (radio, checked) = rule.radio(&pack, &expected, &image);
+        let (radio, checked) = rule
+            .radio(&pack, &expected, &image, Some(announced))
+            .unwrap();
         let r = super::rules::check_size(&checked, &radio.unwrap(), image.len());
         match want {
             None => assert!(r.is_ok(), "{len}: {r:?}"),
@@ -499,6 +504,111 @@ fn the_announced_size_rule_holds_the_image_length_inside_the_declared_limits() {
             },
         }
     }
+    // no announced size: fails closed
+    let e = rule.radio(&pack, &expected, &[0u8; 600], None).unwrap_err();
+    assert_eq!(e.code(), "pack", "{e}");
+}
+
+/// The toyclone prepared machine with its announced size replaced by `claim`; every other call is handed on.
+struct Claims(Box<dyn Machine>, Option<usize>);
+
+impl Machine for Claims {
+    fn start(&mut self, now: Millis) -> Vec<rigpack_proto::Action> {
+        self.0.start(now)
+    }
+    fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<rigpack_proto::Action> {
+        self.0.feed(bytes, now)
+    }
+    fn tick(&mut self, now: Millis) -> Vec<rigpack_proto::Action> {
+        self.0.tick(now)
+    }
+    fn disconnected(&mut self) -> Vec<rigpack_proto::Action> {
+        self.0.disconnected()
+    }
+    fn purge(&self) -> Option<rigpack_proto::PurgeDecl> {
+        self.0.purge()
+    }
+    fn pause_before_send(&mut self) -> Millis {
+        self.0.pause_before_send()
+    }
+    fn take_repeat(&mut self) -> Option<rigpack_proto::Repeat> {
+        self.0.take_repeat()
+    }
+    fn mode(&self) -> rigpack_proto::Mode {
+        self.0.mode()
+    }
+    fn leave_frame(&self) -> Option<rigpack_proto::LeaveFrame> {
+        self.0.leave_frame()
+    }
+    fn accepts_leave_answer(&self, bytes: &[u8]) -> bool {
+        self.0.accepts_leave_answer(bytes)
+    }
+    fn announced_size(&self) -> Option<usize> {
+        self.1
+    }
+}
+
+/// The toyclone prepared machine of `identity`, claiming `claim` as its announced size.
+fn claiming(identity: &Identity, claim: Option<usize>) -> Result<Box<dyn Machine>, ProtoError> {
+    (Driver::<TcGate>::fns().prepared)(identity).map(|m| Box::new(Claims(m, claim)) as _)
+}
+
+fn claims_nothing(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    claiming(identity, None)
+}
+
+/// A size inside the toyclone limits that differs from the length of the held image.
+const OTHER_SIZE: usize = 300;
+
+fn claims_other(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    claiming(identity, Some(OTHER_SIZE))
+}
+
+#[test]
+fn an_announced_read_whose_machine_announces_no_size_fails_closed_and_saves_nothing() {
+    let dir = folder("announced-none");
+    let line = Line::new(FakeRadio::new(held()).with_prepare_delay(10));
+    let mut pack = tc_read_only();
+    pack.prepared = claims_nothing;
+    let e = read_mode(
+        pack,
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "pack", "{e}");
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_announced_read_whose_image_length_differs_from_the_announced_size_is_a_size_mismatch() {
+    assert_ne!(held().len(), OTHER_SIZE);
+    assert!((256..=1734).contains(&held().len()));
+    let dir = folder("announced-differs");
+    let line = Line::new(FakeRadio::new(held()).with_prepare_delay(10));
+    let mut pack = tc_read_only();
+    pack.prepared = claims_other;
+    // the pack reports the image's length as the identity's size: the driver still compares
+    pack.identity = any_length;
+    let e = read_mode(
+        pack,
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    match e {
+        DriverError::SizeMismatch { radio, image } => {
+            assert_eq!((radio, image), (held().len(), OTHER_SIZE));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -1441,4 +1551,39 @@ fn a_refused_enter_answer_sends_no_leave() {
     assert_eq!(line.leaves(), 0);
     assert!(files(&dir).is_empty());
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_announcing_wrapper_hands_every_call_on_unchanged() {
+    let build = || (Driver::<TcGate>::fns().prepared)(&tc1a()).unwrap();
+    let cell = super::flow::AnnouncedCell::default();
+    let mut wrapped = super::flow::Announcing {
+        inner: build(),
+        announced: cell.clone(),
+    };
+    let mut plain = build();
+    let same = |a: &dyn std::fmt::Debug, b: &dyn std::fmt::Debug| {
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+    };
+    same(&wrapped.purge(), &plain.purge());
+    same(&wrapped.start(0), &plain.start(0));
+    same(&wrapped.pause_before_send(), &plain.pause_before_send());
+    same(&wrapped.take_repeat(), &plain.take_repeat());
+    same(&wrapped.take_events(), &plain.take_events());
+    same(&wrapped.mode(), &plain.mode());
+    same(&wrapped.leave_frame(), &plain.leave_frame());
+    assert_eq!(
+        wrapped.accepts_leave_answer(b"x"),
+        plain.accepts_leave_answer(b"x")
+    );
+    same(&wrapped.subscriptions(), &plain.subscriptions());
+    assert_eq!(
+        wrapped.accepts_subscription_answer("s", b"x"),
+        plain.accepts_subscription_answer("s", b"x")
+    );
+    same(&wrapped.feed(b"\x00", 1), &plain.feed(b"\x00", 1));
+    same(&wrapped.tick(60_000), &plain.tick(60_000));
+    same(&wrapped.disconnected(), &plain.disconnected());
+    assert_eq!(wrapped.announced_size(), plain.announced_size());
+    assert_eq!(cell.get(), plain.announced_size());
 }

@@ -586,7 +586,8 @@ fn a_grown_image_outside_the_limits_is_a_size_mismatch_even_with_an_identity() {
         max_size: 100,
         ..tp_growth()
     })
-    .radio(&pack, &tp_id(), &tp_image());
+    .radio(&pack, &tp_id(), &tp_image(), None)
+    .unwrap();
     let e = super::rules::check_size(&checked.1, &checked.0.unwrap(), 172).unwrap_err();
     assert!(
         matches!(
@@ -621,9 +622,11 @@ fn a_grown_read_of_a_pack_without_read_growth_ends_with_a_pack_error_before_any_
 
 #[test]
 fn a_grown_read_of_a_protocol_that_does_not_load_is_a_pack_error() {
-    let e = super::rules::read_rule("not a protocol", ReadMode::Grown).unwrap_err();
-    assert_eq!(e.code(), "pack", "{e}");
-    assert!(e.to_string().contains("protocol.json"), "{e}");
+    for mode in [ReadMode::Grown, ReadMode::PreparedAnnounced] {
+        let e = super::rules::read_rule("not a protocol", mode).unwrap_err();
+        assert_eq!(e.code(), "pack", "{mode:?}: {e}");
+        assert!(e.to_string().contains("protocol"), "{mode:?}: {e}");
+    }
 }
 
 #[test]
