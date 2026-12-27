@@ -10,6 +10,8 @@
 //! * The radio subcommands `ports`, `identify`, `read`, `write` and `capture decode` run through the public driver of
 //!   `rigpack-io` on the radios the product declares ([`RadioEntry`], ADR 0020, ADR 0023). `identify` is the
 //!   read-only identity read: no backup folder and no write path.
+//! * `report` writes one support report file for a pack developer, from a radio file or from one read-only session
+//!   with a radio (SPEC R13.12): no frame bytes, no secret, no private device-info value, no message text.
 //! * `mcp` serves MCP on stdin and stdout (R14): read-only by default, with `--allow-write` also the write tier
 //!   with plan tokens (`--backup-dir DIR` is an optional override of the default backup folder). [`mcp_with`] serves on byte streams the caller gives.
 //! * A radio session is dry-run by default. A live write needs `--live`; its backup goes into
@@ -44,6 +46,7 @@ mod radio_files;
 mod radio_read;
 mod radio_restore;
 mod radio_write;
+mod report;
 mod schema_cmd;
 mod secret;
 mod seed;
@@ -191,7 +194,7 @@ pub fn mcp_with(
 pub(crate) fn takes_ctrl_c(args: &[String]) -> bool {
     matches!(
         args.get(1).map(String::as_str),
-        Some("identify" | "read" | "write" | "restore")
+        Some("identify" | "read" | "write" | "restore" | "report")
     )
 }
 
@@ -252,6 +255,8 @@ pub fn main(product: &Product) -> ExitCode {
 
 #[cfg(test)]
 mod edit_tests;
+#[cfg(test)]
+mod report_tests;
 #[cfg(test)]
 mod secret_tests;
 #[cfg(test)]

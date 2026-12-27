@@ -1013,3 +1013,32 @@ fn a_session_ending_with_an_unsupported_control_has_the_code_io() {
         "{e}"
     );
 }
+
+#[test]
+fn a_capture_over_an_observed_endpoint_holds_observe_lines_that_a_replay_skips() {
+    use crate::{parse_capture, Capture, Kind};
+    let fake = bus(64);
+    let t = crate::DynPacket(open(&fake, observing()));
+    let mut c = Capture::capture(t, Vec::new());
+    fake.push_in_on(0x83, InStep::Packet(vec![0xAA, 0x01]));
+    c.send(ident()).unwrap();
+    fake.push_in(InStep::Packet(vec![7]));
+    fake.push_in_on(0x83, InStep::Packet(vec![0xBB]));
+    assert_eq!(c.recv(0, 8).unwrap(), vec![7]);
+    let text = String::from_utf8(c.into_writer()).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].contains(" send "), "{text}");
+    assert!(lines[1].ends_with(" observe 0x83 aa01"), "{text}");
+    assert!(lines[2].ends_with(" recv 07"), "{text}");
+    assert!(lines[3].ends_with(" observe 0x83 bb"), "{text}");
+    // the replay of the capture sees the protocol events only
+    let t = parse_capture(&text, Kind::Packet).unwrap();
+    assert_eq!(t.events.len(), 2);
+    // without an observed endpoint the capture has no such line
+    let fake = bus(64);
+    let mut c = Capture::capture(crate::DynPacket(open(&fake, settings())), Vec::new());
+    c.send(ident()).unwrap();
+    assert!(!String::from_utf8(c.into_writer())
+        .unwrap()
+        .contains("observe"));
+}

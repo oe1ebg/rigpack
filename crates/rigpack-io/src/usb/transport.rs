@@ -21,6 +21,8 @@ pub struct UsbPacketTransport {
     started: bool,
     dead: bool,
     log: Rc<RefCell<Vec<Observation>>>,
+    /// The packets collected since the capture of this transport asked ([`PacketTransport::observed`]).
+    pending: Vec<(u8, Millis, Vec<u8>)>,
     /// False once a read of the observed endpoint failed: observation stops for this transport.
     observing: bool,
     /// The number of interfaces of the device's active configuration (0 until the opener sets it).
@@ -49,6 +51,7 @@ impl UsbPacketTransport {
             dead: false,
             observing: settings.observed_endpoint_in.is_some(),
             log,
+            pending: Vec::new(),
             settings,
             interfaces: 0,
             limits: ControlLimits::NONE,
@@ -94,6 +97,7 @@ impl UsbPacketTransport {
                 Ok(Some(bytes)) => {
                     if !bytes.is_empty() {
                         let time = self.device.now();
+                        self.pending.push((endpoint, time, bytes.clone()));
                         self.log.borrow_mut().push(Observation {
                             endpoint,
                             time,
@@ -179,6 +183,10 @@ impl PacketTransport for UsbPacketTransport {
 
     fn vendor(&mut self, request: GatedVendorRequest) -> Result<Vec<u8>> {
         self.guarded(|t| t.run(UsbOperation::Vendor(request)))
+    }
+
+    fn observed(&mut self) -> Vec<(u8, Millis, Vec<u8>)> {
+        std::mem::take(&mut self.pending)
     }
 }
 
