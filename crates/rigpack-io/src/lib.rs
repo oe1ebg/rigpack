@@ -142,6 +142,9 @@ impl PacketTransport for DynPacket {
     fn vendor(&mut self, request: rigpack_proto::GatedVendorRequest) -> Result<Vec<u8>> {
         self.0.vendor(request)
     }
+    fn observed(&mut self) -> Vec<(u8, rigpack_proto::Millis, Vec<u8>)> {
+        self.0.observed()
+    }
 }
 
 #[cfg(test)]
