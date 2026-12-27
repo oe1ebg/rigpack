@@ -142,12 +142,22 @@ fn check_timing(q: &SequenceDef, t: &TimingDecl, serial: bool, steps: &[StepDef]
     Ok(())
 }
 
-fn check_limit(q: &SequenceDef, what: &str, limit: u32) -> Result<()> {
+fn check_limit(key: &str, what: &str, limit: u32) -> Result<()> {
     if limit == 0 || limit > MAX_RETRY {
         return Err(bad(
-            &q.key,
+            key,
             &format!("{what} limit {limit} must be from 1 to {MAX_RETRY}"),
         ));
+    }
+    Ok(())
+}
+
+/// The limits of a block read retry, for the `retry` of a sequence and for the prepared read: `what` names the member
+/// in the refusal at `key`.
+pub(crate) fn check_block_retry(key: &str, what: &str, r: &BlockReadRetry) -> Result<()> {
+    check_limit(key, what, r.limit)?;
+    if r.window_ms == 0 {
+        return Err(bad(key, &format!("{what} window_ms must not be 0")));
     }
     Ok(())
 }
@@ -166,13 +176,10 @@ fn check_retry(q: &SequenceDef, r: &RetryDecl) -> Result<()> {
                 "block_read needs a block_clone sequence with a read_block step",
             ));
         }
-        check_limit(q, "block_read", b.limit)?;
-        if b.window_ms == 0 {
-            return Err(bad(&q.key, "block_read window_ms must not be 0"));
-        }
+        check_block_retry(&q.key, "block_read", b)?;
     }
     if let Some(s) = &r.repeated_start {
-        check_limit(q, "repeated_start", s.limit)?;
+        check_limit(&q.key, "repeated_start", s.limit)?;
     }
     Ok(())
 }

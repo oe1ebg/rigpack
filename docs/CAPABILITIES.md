@@ -61,6 +61,7 @@ hook and a pack implements the mechanism).
 | F48 | Groups that each hold a fixed set of slots; the group count and the slots per group come from the radio's identity answer (extends F5) | codec, proto | R4, R8, R21 | 1.0 | to build: two shapes, edit inside one group | planned |
 | F49 | A table that is sorted only while a setting is on, with a key that ignores case (extends F13) | codec | R21 | 1.0 | to build: add with the setting on and off | planned |
 | F50 | A declared capacity for lists by position or id, one number or a number per model, and for member lists; an add at the limit is refused; capacity and minimum are in the list results (schema: ADR 0046) | codec, bindings | R12, R21 | 1.0 | toypacket `edits/` and `api_edits/` cases `*add_full*` and `*members_over*`, the limits test of each shell | covered |
+| F51 | One value outside a number field's range that means not set; the check, the edits, the defaults, the rules and the document schema accept it, and a conversion carries it to the target's own value (ADR 0052) | codec | R6.5 | 1.0 | toyclone `check/unset_value_*`, `schema/unset_value_outside.json`, `convert/container_unset_*` and `an_edit_to_the_unset_value_is_applied_and_another_value_outside_the_range_is_refused` in `packs/toyclone/tests/integration/unset.rs` | covered |
 
 ## Radio protocols
 

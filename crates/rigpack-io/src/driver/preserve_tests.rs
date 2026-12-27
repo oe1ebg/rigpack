@@ -13,12 +13,15 @@ use std::path::{Path, PathBuf};
 use rigpack_pack_toyclone::fake_radio::FakeRadio;
 use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_proto::{
-    ApprovedImage, CompatSet, Identity, KindParts, Machine, ModelAccess, OwnedMerge, OwnedRange,
-    OwnedSet, PartKind, PolicyRefusal, PreserveRecord, ProtoError, RadioOwned, WriteKind,
+    ApprovedImage, CompatSet, Identity, KindParts, Machine, Marker, MarkerSource, ModelAccess,
+    OwnedMerge, OwnedRange, OwnedSet, PartKind, PolicyRefusal, PreserveRecord, ProtoError,
+    RadioOwned, WriteKind,
 };
 
+use serde_json::{json, Value};
+
 use super::{run_variant, PackFns, Report};
-use crate::tests::bench::{held, Bench, SIZE_A};
+use crate::tests::bench::{held, Bench};
 use crate::tests::doubles::TcPairAsIs;
 use crate::{Driver, DriverError, DriverOptions};
 
@@ -92,17 +95,84 @@ fn owned_outside() -> RadioOwned {
     )
 }
 
-/// A declaration with a range past the end of the image.
-fn owned_too_far() -> RadioOwned {
+/// A declaration whose marker is not placed in the image: the hook and the dictionary declare it alike (R10.16 leaves
+/// out the marker position), and the merge refuses it.
+fn owned_unplaced() -> RadioOwned {
     RadioOwned::new(
-        vec![OwnedSet {
-            id: "far".into(),
-            markers: vec![],
-            ranges: vec![range("far_bytes", SIZE_A, 1)],
-            merges: vec![],
-        }],
+        vec![
+            OwnedSet {
+                id: "far".into(),
+                markers: vec![Marker {
+                    source: MarkerSource::Radio,
+                    field: "tc.header.build".into(),
+                    value: vec![0x39, 0x05],
+                    at: None,
+                }],
+                ranges: vec![range("far_bytes", 300, 1)],
+                merges: vec![],
+            },
+            OwnedSet {
+                id: "rest".into(),
+                markers: vec![],
+                ranges: vec![],
+                merges: vec![],
+            },
+        ],
         vec![],
     )
+}
+
+/// `base` (a `protocol.json`) with its `radio_owned` section replaced by the dictionary form of `owned`, or removed
+/// when `owned` is empty: the dictionary that a pack whose hook returns `owned` carries (R10.16).
+fn dictionary_of(base: &str, owned: &RadioOwned) -> &'static str {
+    fn ranges(r: &[OwnedRange]) -> Value {
+        r.iter()
+            .map(|r| json!({"id": r.id, "start": r.start, "length": r.length}))
+            .collect()
+    }
+    fn merges(m: &[OwnedMerge]) -> Value {
+        m.iter()
+            .map(|m| {
+                let mask: String = m.mask.iter().map(|b| format!("{b:02x}")).collect();
+                json!({"id": m.id, "start": m.start, "length": m.length, "mask": mask})
+            })
+            .collect()
+    }
+    let mut v: Value = serde_json::from_str(base).unwrap();
+    let section = v.as_object_mut().unwrap();
+    section.remove("radio_owned");
+    if !owned.is_empty() {
+        let sets: Vec<Value> = owned
+            .sets()
+            .iter()
+            .map(|s| {
+                let markers: Vec<Value> = s
+                    .markers
+                    .iter()
+                    .map(|m| {
+                        let value: String = m.value.iter().map(|b| format!("{b:02x}")).collect();
+                        json!({"source": m.source.name(), "field": m.field, "value": value})
+                    })
+                    .collect();
+                json!({"id": s.id, "markers": markers, "ranges": ranges(&s.ranges),
+                       "merges": merges(&s.merges), "evidence": "?", "source": ["capture"], "doc": "Made up."})
+            })
+            .collect();
+        let kinds: Vec<Value> = owned
+            .kinds()
+            .iter()
+            .map(|k| {
+                json!({"kind": k.kind.name(), "ranges": ranges(&k.ranges), "merges": merges(&k.merges),
+                       "evidence": "?", "source": ["capture"], "doc": "Made up."})
+            })
+            .collect();
+        section.insert(
+            "radio_owned".into(),
+            json!({"sets": sets, "write_kinds": kinds, "evidence": "?", "source": ["capture"],
+                   "doc": "Made up."}),
+        );
+    }
+    Box::leak(v.to_string().into_boxed_str())
 }
 
 /// The user's image: three channel bytes changed from the radio's.
@@ -165,6 +235,7 @@ fn live(pack: &PackFns, img: Vec<u8>, name: &str, clone: bool) -> Run {
 fn pack_with(owned: fn() -> RadioOwned) -> PackFns {
     let mut pack = Driver::<TcGate>::fns();
     pack.radio_owned = owned;
+    pack.protocol = dictionary_of(pack.protocol, &owned());
     pack
 }
 
@@ -241,6 +312,7 @@ fn the_merge_runs_after_the_model_checks_and_the_transfer_and_before_the_save_an
     pack.compat = rec_compat;
     pack.model_access = rec_access;
     pack.radio_owned = rec_owned;
+    pack.protocol = dictionary_of(pack.protocol, &owned());
     pack.approve = rec_approve;
     pack.write = rec_write;
     let d = dir("order");
@@ -422,13 +494,13 @@ fn a_change_outside_every_part_and_every_writable_range_is_still_refused() {
 
 #[test]
 fn a_merge_refusal_comes_before_the_backup_save_and_any_write_frame() {
-    let r = live(&pack_with(owned_too_far), user(), "too-far", false);
+    let r = live(&pack_with(owned_unplaced), user(), "unplaced", false);
     assert_eq!((r.bench.write_frames(), r.saved), (0, 0));
     let e = r.result.unwrap_err();
     assert_eq!(e.code(), "preserve-refused");
     assert!(
         matches!(&e, DriverError::PreserveRefused { item, message }
-            if item == "range far_bytes" && message.contains("leaves")),
+            if item == "set far marker 1" && message.contains("does not lie inside")),
         "{e:?}"
     );
 }
@@ -483,4 +555,44 @@ fn toyclones_own_declaration_has_a_clone_entry_and_lays_in_nothing_without_its_m
     assert!((tc.radio_owned)().kind(WriteKind::Clone).is_some());
     let r = live(&tc, user(), "toyclone", false);
     assert_eq!(written(&r).preserve, PreserveRecord::default());
+}
+
+// ------------------------------------------------------------------ the declaration check (R10.16)
+
+#[test]
+fn a_hook_declaration_where_the_dictionary_declares_none_is_refused_before_any_line() {
+    let mut pack = Driver::<TcGate>::fns();
+    pack.protocol = dictionary_of(pack.protocol, &RadioOwned::default());
+    for live in [false, true] {
+        let r = write(
+            &pack,
+            held(),
+            user(),
+            "no-section",
+            options(Path::new("."), live, false),
+        );
+        assert!(r.bench.opens().is_empty(), "live {live}");
+        assert_eq!((r.bench.write_frames(), r.saved), (0, 0));
+        let e = r.result.unwrap_err();
+        assert_eq!(e.code(), "pack");
+        assert!(e.to_string().contains("radio_owned"), "{e}");
+    }
+}
+
+#[test]
+fn a_hook_without_marker_positions_matches_the_resolved_dictionary() {
+    let resolved = (Driver::<TcGate>::fns().radio_owned)();
+    let mut unresolved = resolved.clone();
+    let sets: Vec<OwnedSet> = unresolved
+        .sets()
+        .iter()
+        .cloned()
+        .map(|mut s| {
+            s.markers.iter_mut().for_each(|m| m.at = None);
+            s
+        })
+        .collect();
+    unresolved = RadioOwned::new(sets, unresolved.kinds().to_vec());
+    assert!(unresolved.same_declaration(&resolved));
+    assert!(super::rules::check_radio_owned(&Driver::<TcGate>::fns()).is_ok());
 }

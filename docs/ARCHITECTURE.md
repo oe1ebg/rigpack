@@ -104,7 +104,7 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
   0.3.20) are three read declarations with their own sans-IO machines in `rigpack-proto`. Every frame of them is an entry
   of the pack's `read_allowlist`, the driver runs them on the one session core with `run_session`, and the read-path gate
   admits them like any other read frame. A diagnostic blob is saved in the backup folder apart from image backups; a
-  record read saves nothing; the read mode `prepared` takes the image size from the prepare answer. The CLI has
+  record read saves nothing; the read mode `prepared` takes the image size from the prepare answer, and with schema 1.1.0 it can enter and leave a declared mode and repeat a failed block read. The CLI has
   `read-diagnostic` and `read-record`, the MCP read-only tier `radio_read_diagnostic` and `radio_read_record`, Python
   `read_diagnostic` and `read_record`; wasm and JS only know the mode name `prepared`.
 - The read-only file session (P42): `file_session` (schema 0.3.23) declares open, count, entry, optional select, chunk and

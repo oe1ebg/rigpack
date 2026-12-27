@@ -2,10 +2,12 @@
 //!
 //! * [`PreparedDecl`] is the `prepared_read` object of `protocol.json`: the prepare step, the declared wait for its
 //!   answer, where the size sits in the answer, the limits of the size and the block step and size of the read.
-//! * [`PreparedRead`] is the machine: it sends the prepare frame, waits no longer than `wait_ms`, takes the total size
+//! * [`PreparedRead`] is the machine: it sends the declared enter frame (schema 1.1.0), the prepare frame, waits no longer than `wait_ms`, takes the total size
 //!   from the answer, and only then sends block reads up to that size. A missing or late answer ends the run with
 //!   `timeout` at the prepare step; a size outside the limits ends it with `unexpected-answer` at
-//!   [`SIZE_SOURCE`]. In both cases no block read is sent. The size is never taken from a data block.
+//!   [`SIZE_SOURCE`]. In both cases no block read is sent. The size is never taken from a data block. A declared
+//!   leave frame follows the last block, and a declared `block_retry` repeats a block read that failed with `timeout`,
+//!   `short-answer` or `checksum`.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -13,8 +15,9 @@ use serde_json::Value;
 use crate::action::{Action, Millis, Outcome, Reason};
 use crate::diagnostic_read::{check_size_field, read_uint};
 use crate::error::{ProtoError, Result};
-use crate::machine::{AnswerError, Core, Flow, Resolved};
+use crate::machine::{AnswerError, Core, Flow, LeaveFrame, Mode, Resolved};
 use crate::plan::{ByteOrder, FramingDef, Protocol, StepDef};
+use crate::timing::{check_block_retry, BlockReadRetry, Repeat};
 
 /// The schema version that introduced `prepared_read`.
 const SINCE: (u64, u64, u64) = (0, 3, 20);
@@ -25,8 +28,8 @@ pub const REGION: &str = "prepared_read";
 /// The step name of a failure of the size taken from the prepare answer.
 pub const SIZE_SOURCE: &str = "prepared_read.size";
 
-/// The members of schema 1.1.0 that the schema admits and the machine does not run yet (issue 474).
-const NOT_RUN: [&str; 3] = ["enter_step", "leave_step", "block_retry"];
+/// The schema version that introduced `enter_step`, `leave_step` and `block_retry`.
+const MODE_SINCE: (u64, u64, u64) = (1, 1, 0);
 
 /// The `prepared_read` object.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -49,6 +52,15 @@ pub struct PreparedDecl {
     pub block_step: String,
     /// The size of a block read, in bytes.
     pub block_size: usize,
+    /// The step that enters the radio's mode before the prepare frame (schema 1.1.0); declared with `leave_step`.
+    #[serde(default)]
+    pub enter_step: Option<String>,
+    /// The step that leaves the mode after the last block (schema 1.1.0); declared with `enter_step`.
+    #[serde(default)]
+    pub leave_step: Option<String>,
+    /// The bounded repeat of one block read (schema 1.1.0), in the form of the `block_read` retry.
+    #[serde(default)]
+    pub block_retry: Option<BlockReadRetry>,
 }
 
 fn bad(message: String) -> ProtoError {
@@ -72,17 +84,25 @@ pub(crate) fn check(
             "prepared_read needs a schema_version of 0.3.20 or above".to_string(),
         ));
     }
-    // reading without a declared mode or retry would be a silent misreading of the pack
-    if let Some(member) = NOT_RUN.into_iter().find(|m| raw.get(m).is_some()) {
-        return Err(bad(format!(
-            "{member} is declared, but this kit does not run enter_step, leave_step or block_retry yet (issue 474)"
-        )));
-    }
     let d: PreparedDecl = serde_json::from_value(raw.clone()).map_err(|e| bad(e.to_string()))?;
-    for s in [&d.prepare_step, &d.block_step] {
+    let uses_mode = d.enter_step.is_some() || d.leave_step.is_some() || d.block_retry.is_some();
+    if uses_mode && crate::link::version_of(v).is_some_and(|x| x < MODE_SINCE) {
+        return Err(bad(
+            "enter_step, leave_step and block_retry need a schema_version of 1.1.0 or above"
+                .to_string(),
+        ));
+    }
+    for s in [&d.prepare_step, &d.block_step]
+        .into_iter()
+        .chain(d.enter_step.iter())
+        .chain(d.leave_step.iter())
+    {
         if !steps.iter().any(|x| &x.key == s) {
             return Err(bad(format!("step {s:?} names no step")));
         }
+    }
+    if let Some(r) = &d.block_retry {
+        check_block_retry(REGION, "block_retry", r)?;
     }
     if d.wait_ms == 0 {
         return Err(bad("wait_ms is 0".to_string()));
@@ -122,6 +142,30 @@ pub trait PreparedHooks {
         length: usize,
         frame: &[u8],
     ) -> std::result::Result<Vec<u8>, AnswerError>;
+    /// The frame that enters the mode (declared `enter_step`). A pack that declares the step supplies it.
+    fn enter_frame(&self) -> Option<Vec<u8>> {
+        None
+    }
+    /// Check the answer of the enter frame.
+    fn enter_answer(&self, _frame: &[u8]) -> std::result::Result<(), AnswerError> {
+        Err(AnswerError::Unexpected)
+    }
+    /// The frame that leaves the mode (declared `leave_step`). A pack that declares the step supplies it.
+    fn leave_frame(&self) -> Option<Vec<u8>> {
+        None
+    }
+    /// Check the answer of the leave frame.
+    fn leave_answer(&self, _frame: &[u8]) -> std::result::Result<(), AnswerError> {
+        Err(AnswerError::Unexpected)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Enter,
+    Prepare,
+    Blocks,
+    Leave,
 }
 
 /// The prepared read machine.
@@ -131,6 +175,11 @@ pub struct PreparedRead<H: PreparedHooks> {
     decl: PreparedDecl,
     prepare: Resolved,
     block: Resolved,
+    enter: Option<Resolved>,
+    leave: Option<Resolved>,
+    phase: Phase,
+    mode: Mode,
+    attempts: u32,
     deadline: Millis,
     total: Option<usize>,
     image: Vec<u8>,
@@ -145,12 +194,42 @@ impl<H: PreparedHooks> PreparedRead<H> {
             .clone();
         let mut prepare = protocol.resolve(&decl.prepare_step)?;
         prepare.timeout_ms = decl.wait_ms;
+        let enter = decl
+            .enter_step
+            .as_deref()
+            .map(|k| protocol.resolve(k))
+            .transpose()?;
+        let leave = decl
+            .leave_step
+            .as_deref()
+            .map(|k| protocol.resolve(k))
+            .transpose()?;
+        if (enter.is_some() && hooks.enter_frame().is_none())
+            || (leave.is_some() && hooks.leave_frame().is_none())
+        {
+            return Err(bad(
+                "enter_step and leave_step are declared, but the hooks supply no enter or leave frame".to_string(),
+            ));
+        }
         Ok(PreparedRead {
             core: Core::new(protocol.clone()),
             hooks,
             prepare,
             block: protocol.resolve(&decl.block_step)?,
             decl,
+            phase: if enter.is_some() {
+                Phase::Enter
+            } else {
+                Phase::Prepare
+            },
+            mode: if enter.is_some() {
+                Mode::NotEntered
+            } else {
+                Mode::None
+            },
+            enter,
+            leave,
+            attempts: 0,
             deadline: 0,
             total: None,
             image: Vec::new(),
@@ -165,6 +244,48 @@ impl<H: PreparedHooks> PreparedRead<H> {
             .send(out, now, &self.block, f, (Some(at as u32), None));
     }
 
+    /// The prepare frame; its wait starts now.
+    fn send_prepare(&mut self, now: Millis, out: &mut Vec<Action>) {
+        self.phase = Phase::Prepare;
+        self.deadline = now.saturating_add(self.decl.wait_ms);
+        let f = self.hooks.prepare_frame();
+        self.core.send(out, now, &self.prepare, f, (None, None));
+    }
+
+    /// Repeat the block in force (schema 1.1.0): only after a timeout, a short answer or a checksum error, and only
+    /// while the block has repeats left. The enter, prepare and leave steps are never repeated.
+    fn repeat_block(&mut self, reason: Reason, now: Millis, out: &mut Vec<Action>) -> bool {
+        let (Phase::Blocks, Some(r), Some(total)) = (self.phase, self.decl.block_retry, self.total)
+        else {
+            return false;
+        };
+        let retryable = matches!(
+            reason,
+            Reason::Timeout | Reason::ShortAnswer | Reason::Checksum
+        );
+        if !retryable || self.attempts >= r.limit {
+            return false;
+        }
+        self.attempts += 1;
+        let at = self.image.len();
+        let length = self.decl.block_size.min(total - at);
+        let f = self.hooks.block_frame(at as u32, length);
+        let repeat = Repeat {
+            window_ms: r.window_ms,
+            pause_ms: r.pause_ms.unwrap_or(0),
+        };
+        self.core.send_delayed(
+            out,
+            now,
+            &self.block,
+            f,
+            (Some(at as u32), None),
+            0,
+            Some(repeat),
+        );
+        true
+    }
+
     fn blocks(&self, total: usize) -> usize {
         total.div_ceil(self.decl.block_size)
     }
@@ -175,81 +296,151 @@ impl<H: PreparedHooks> Flow for PreparedRead<H> {
         &mut self.core
     }
 
+    fn retry_failure(&mut self, reason: Reason, now: Millis, out: &mut Vec<Action>) -> bool {
+        self.repeat_block(reason, now, out)
+    }
+
+    fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    fn leave_frame(&self) -> Option<LeaveFrame> {
+        let leave = self.leave.as_ref()?;
+        Some(LeaveFrame {
+            frame: self.hooks.leave_frame()?,
+            step: leave.key.clone(),
+            timeout_ms: leave.timeout_ms,
+        })
+    }
+
+    fn accepts_leave_answer(&self, bytes: &[u8]) -> bool {
+        self.leave.is_some() && self.hooks.leave_answer(bytes).is_ok()
+    }
+
     fn begin(&mut self, now: Millis, out: &mut Vec<Action>) {
         self.core.configure(out);
-        self.deadline = now.saturating_add(self.decl.wait_ms);
-        let f = self.hooks.prepare_frame();
-        self.core.send(out, now, &self.prepare, f, (None, None));
+        match (&self.enter, self.hooks.enter_frame()) {
+            (Some(enter), Some(f)) => self.core.send(out, now, enter, f, (None, None)),
+            _ => self.send_prepare(now, out),
+        }
     }
 
     fn answer(&mut self, frame: Vec<u8>, now: Millis, out: &mut Vec<Action>) {
-        let Some(total) = self.total else {
-            if now > self.deadline {
-                self.core.fail(out, Reason::Timeout);
-                return;
-            }
-            let body = match self.hooks.prepare_answer(&frame) {
-                Ok(b) => b,
-                Err(e) => {
+        match self.phase {
+            Phase::Enter => {
+                if let Err(e) = self.hooks.enter_answer(&frame) {
                     self.core.fail(out, Reason::from(e));
                     return;
                 }
-            };
-            let size = read_uint(
-                &body,
-                self.decl.size_offset,
-                self.decl.size_width,
-                self.decl.size_byte_order,
-            );
-            let Some(size) =
-                size.filter(|&n| n >= self.decl.min_size as u64 && n <= self.decl.max_size as u64)
-            else {
-                let shown = size.map_or_else(|| "missing".to_string(), |n| n.to_string());
-                self.core.fail_at(
-                    out,
-                    Reason::UnexpectedAnswer,
-                    SIZE_SOURCE,
-                    None,
-                    Some(format!(
-                        "size {shown} outside {} to {}",
-                        self.decl.min_size, self.decl.max_size
-                    )),
-                );
+                self.mode = Mode::Entered;
+                self.send_prepare(now, out);
+            }
+            Phase::Prepare => self.prepare_answered(&frame, now, out),
+            Phase::Blocks => self.block_answered(&frame, now, out),
+            Phase::Leave => {
+                if let Err(e) = self.hooks.leave_answer(&frame) {
+                    self.core.fail(out, Reason::from(e));
+                    return;
+                }
+                self.mode = Mode::Left;
+                let img = std::mem::take(&mut self.image);
+                self.core.finish(out, Outcome::Image(img));
+            }
+        }
+    }
+}
+
+impl<H: PreparedHooks> PreparedRead<H> {
+    fn prepare_answered(&mut self, frame: &[u8], now: Millis, out: &mut Vec<Action>) {
+        if now > self.deadline {
+            self.core.fail(out, Reason::Timeout);
+            return;
+        }
+        let body = match self.hooks.prepare_answer(frame) {
+            Ok(b) => b,
+            Err(e) => {
+                self.core.fail(out, Reason::from(e));
                 return;
-            };
-            let total = size as usize;
-            self.total = Some(total);
-            out.push(Action::Progress {
-                step: self.block.key.clone(),
-                done: 0,
-                total: self.blocks(total),
-            });
-            self.next_block(total, now, out);
+            }
+        };
+        let size = read_uint(
+            &body,
+            self.decl.size_offset,
+            self.decl.size_width,
+            self.decl.size_byte_order,
+        );
+        let Some(size) =
+            size.filter(|&n| n >= self.decl.min_size as u64 && n <= self.decl.max_size as u64)
+        else {
+            let shown = size.map_or_else(|| "missing".to_string(), |n| n.to_string());
+            self.core.fail_at(
+                out,
+                Reason::UnexpectedAnswer,
+                SIZE_SOURCE,
+                None,
+                Some(format!(
+                    "size {shown} outside {} to {}",
+                    self.decl.min_size, self.decl.max_size
+                )),
+            );
+            return;
+        };
+        let total = size as usize;
+        self.total = Some(total);
+        self.phase = Phase::Blocks;
+        out.push(Action::Progress {
+            step: self.block.key.clone(),
+            done: 0,
+            total: self.blocks(total),
+        });
+        self.next_block(total, now, out);
+    }
+
+    fn block_answered(&mut self, frame: &[u8], now: Millis, out: &mut Vec<Action>) {
+        let Some(total) = self.total else {
             return;
         };
         let at = self.image.len();
         let length = self.decl.block_size.min(total - at);
-        match self.hooks.block_answer(at as u32, length, &frame) {
+        match self.hooks.block_answer(at as u32, length, frame) {
             Ok(d) if d.len() == length => self.image.extend_from_slice(&d),
             Ok(_) => {
                 self.core.fail(out, Reason::UnexpectedAnswer);
                 return;
             }
             Err(e) => {
-                self.core.fail(out, Reason::from(e));
+                let reason = Reason::from(e);
+                if !self.repeat_block(reason, now, out) {
+                    self.core.fail(out, reason);
+                }
                 return;
             }
         }
-        out.push(Action::Progress {
+        self.attempts = 0;
+        let progress = Action::Progress {
             step: self.block.key.clone(),
             done: self.image.len().div_ceil(self.decl.block_size),
             total: self.blocks(total),
-        });
+        };
         if self.image.len() < total {
+            out.push(progress);
             self.next_block(total, now, out);
-        } else {
-            let img = std::mem::take(&mut self.image);
-            self.core.finish(out, Outcome::Image(img));
+            return;
+        }
+        match (&self.leave, self.hooks.leave_frame()) {
+            (Some(leave), Some(f)) => {
+                self.phase = Phase::Leave;
+                self.mode = Mode::Leaving;
+                // the leave frame goes first: an interrupt at the progress drops the rest of the batch, and the session
+                // core sends no leave frame for a machine that is already leaving
+                self.core.send(out, now, leave, f, (None, None));
+                out.push(progress);
+            }
+            _ => {
+                out.push(progress);
+                let img = std::mem::take(&mut self.image);
+                self.core.finish(out, Outcome::Image(img));
+            }
         }
     }
 }

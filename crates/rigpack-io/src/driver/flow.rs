@@ -22,11 +22,12 @@ use super::live_declared;
 use super::readback;
 use super::rules::{
     backup_files, block_plan_of, check_access, check_backup, check_compat, check_id, check_keys,
-    check_link_opt_in, check_minimum, check_model, check_size, check_write_allowance, compare_live,
-    compat_image, declared_rates, drift_of, gate_requests, identity_of, image_of, live_record,
-    live_sessions, missing, missing_access, overlay, packet_size, payload_files, plan, plan_drift,
-    preserve_image, protocol_of, read_rule, saved_backup, values_of, write_kind, BackupFiles,
-    PayloadFiles, PlanFacts, ReadRule, SavedBackup, DRIFT_CHECK,
+    check_link_opt_in, check_minimum, check_model, check_radio_owned, check_size,
+    check_write_allowance, compare_live, compat_image, declared_rates, drift_of, gate_requests,
+    identity_of, image_of, live_record, live_sessions, missing, missing_access, overlay,
+    packet_size, payload_files, plan, plan_drift, preserve_image, protocol_of, read_rule,
+    saved_backup, values_of, write_kind, BackupFiles, PayloadFiles, PlanFacts, ReadRule,
+    SavedBackup, DRIFT_CHECK,
 };
 use super::served::{ServedCheck, Serving};
 use super::step::{
@@ -712,6 +713,9 @@ pub(crate) fn write_guarded<'a>(
     ask_after: bool,
 ) -> BoxFlow<'a, Report> {
     let checked = check_id(pack.id).and_then(|()| {
+        // R10.16: the pack's radio-owned hook must return its dictionary's declaration, before any line opens and in
+        // a dry run too; a restore's write step runs it here as well
+        check_radio_owned(&pack)?;
         let identity = (pack.identity)(&image).ok_or(DriverError::ImageUnknown)?;
         if image.len() != identity.size {
             return Err(DriverError::ImageSizePlan {
