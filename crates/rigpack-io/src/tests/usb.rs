@@ -1013,3 +1013,127 @@ fn a_session_ending_with_an_unsupported_control_has_the_code_io() {
         "{e}"
     );
 }
+
+#[test]
+fn a_capture_over_an_observed_endpoint_holds_observe_lines_that_a_replay_skips() {
+    use crate::{parse_capture, Capture, Kind};
+    let fake = bus(64);
+    let t = crate::DynPacket(open(&fake, observing()));
+    let mut c = Capture::capture(t, Vec::new());
+    fake.push_in_on(0x83, InStep::Packet(vec![0xAA, 0x01]));
+    c.send(ident()).unwrap();
+    fake.push_in(InStep::Packet(vec![7]));
+    fake.push_in_on(0x83, InStep::Packet(vec![0xBB]));
+    assert_eq!(c.recv(0, 8).unwrap(), vec![7]);
+    let text = String::from_utf8(c.into_writer()).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].contains(" send "), "{text}");
+    assert!(lines[1].ends_with(" observe 0x83 aa01"), "{text}");
+    assert!(lines[2].ends_with(" recv 07"), "{text}");
+    assert!(lines[3].ends_with(" observe 0x83 bb"), "{text}");
+    // the replay of the capture sees the protocol events only
+    let t = parse_capture(&text, Kind::Packet).unwrap();
+    assert_eq!(t.events.len(), 2);
+    // without an observed endpoint the capture has no such line
+    let fake = bus(64);
+    let mut c = Capture::capture(crate::DynPacket(open(&fake, settings())), Vec::new());
+    c.send(ident()).unwrap();
+    assert!(!String::from_utf8(c.into_writer())
+        .unwrap()
+        .contains("observe"));
+}
+
+/// The capture of one send and one receive over a bus with an observed endpoint: the device echoes `echo` on both
+/// endpoints, the observed one in two packets.
+fn observed_capture(echo: &[u8], hosts: Vec<rigpack_proto::HostValue>) -> String {
+    let fake = bus(64);
+    let t = crate::DynPacket(open(&fake, observing()));
+    let mut c = crate::Capture::capture(t, Vec::new()).redacting(hosts);
+    c.send(ident()).unwrap();
+    let (a, b) = echo.split_at(echo.len() / 2);
+    fake.push_in(InStep::Packet(echo.to_vec()));
+    fake.push_in_on(0x83, InStep::Packet(a.to_vec()));
+    fake.push_in_on(0x83, InStep::Packet(b.to_vec()));
+    assert_eq!(
+        c.recv(0, 64).unwrap(),
+        echo,
+        "the caller gets the real bytes"
+    );
+    String::from_utf8(c.into_writer()).unwrap()
+}
+
+/// The event names and the bytes of the capture lines.
+fn events_of(capture: &str) -> Vec<(String, String)> {
+    let word = |l: &str, n: usize| l.split(' ').nth(n).unwrap().to_owned();
+    capture
+        .lines()
+        .map(|l| match word(l, 1) {
+            w if w == "observe" => (w, word(l, 3)),
+            w => (w, word(l, 2)),
+        })
+        .collect()
+}
+
+#[test]
+fn the_secret_of_the_run_is_masked_on_the_observed_endpoint_as_on_the_declared_one() {
+    let _watch = crate::capture::Watch::new("k", Some(b"Zq7m\0\0".to_vec()), b"Zq7m");
+    // each endpoint is one run of bytes: a secret split over two observed packets is found, and a receive between
+    // them does not hide it
+    let text = observed_capture(b"a Zq7m b", Vec::new());
+    let events = events_of(&text);
+    let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["send", "recv", "observe", "observe"], "{text}");
+    let masked = crate::hex::encode(b"a **** b");
+    assert_eq!(events[1].1, masked);
+    assert_eq!(format!("{}{}", events[2].1, events[3].1), masked);
+}
+
+#[test]
+fn a_host_value_is_masked_on_the_observed_endpoint() {
+    let hosts = vec![rigpack_proto::HostValue {
+        key: "host".into(),
+        kind: rigpack_proto::GeneratedKind::HostName,
+        bytes: b"pc".to_vec(),
+    }];
+    let events = events_of(&observed_capture(b"pc--pc", hosts));
+    let shown: String = events[2..].iter().map(|(_, b)| b.as_str()).collect();
+    assert!(!shown.contains(&crate::hex::encode(b"pc")), "{shown}");
+    assert!(shown.contains(&crate::hex::encode(b"-")), "{shown}");
+}
+
+#[test]
+fn a_failed_send_keeps_its_error_when_the_capture_fails_too() {
+    struct Full;
+    impl std::io::Write for Full {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("full"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    /// A link that is gone, with an observed packet that came before.
+    struct Gone;
+    impl PacketTransport for Gone {
+        fn send(&mut self, _: rigpack_proto::GatedFrame) -> crate::Result<()> {
+            Err(IoError::Disconnected)
+        }
+        fn recv(&mut self, _: Millis, _: usize) -> crate::Result<Vec<u8>> {
+            Err(IoError::Disconnected)
+        }
+        fn now(&self) -> Millis {
+            0
+        }
+        fn apply(&mut self, _: Control) -> crate::Result<()> {
+            Ok(())
+        }
+        fn reset(&mut self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn observed(&mut self) -> Vec<(u8, Millis, Vec<u8>)> {
+            vec![(0x83, 0, vec![1])]
+        }
+    }
+    let mut c = crate::Capture::capture(Gone, Full);
+    assert!(matches!(c.send(ident()), Err(IoError::Disconnected)));
+}

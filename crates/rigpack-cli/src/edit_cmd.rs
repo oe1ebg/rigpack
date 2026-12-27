@@ -180,7 +180,14 @@ fn resolved(path: &str) -> Option<std::path::PathBuf> {
     Some(std::fs::canonicalize(parent).ok()?.join(name))
 }
 
-fn same_file(a: &str, b: &str) -> bool {
+/// Do both paths name one file, also through a link? shortcut: a hard link is seen on Unix only, std has no stable file
+/// id for Windows.
+pub(crate) fn same_file(a: &str, b: &str) -> bool {
+    #[cfg(unix)]
+    if let (Ok(x), Ok(y)) = (std::fs::metadata(a), std::fs::metadata(b)) {
+        use std::os::unix::fs::MetadataExt;
+        return (x.dev(), x.ino()) == (y.dev(), y.ino());
+    }
     a == b || matches!((resolved(a), resolved(b)), (Some(x), Some(y)) if x == y)
 }
 
