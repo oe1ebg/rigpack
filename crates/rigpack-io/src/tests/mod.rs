@@ -19,6 +19,7 @@ mod generated;
 mod generated_driver;
 mod generation;
 mod hex;
+mod owned_hook;
 mod packet_stream;
 pub(crate) mod pcapng;
 mod purge;

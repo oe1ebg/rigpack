@@ -379,6 +379,27 @@ impl RadioOwned {
         self.sets.is_empty() && self.kinds.is_empty()
     }
 
+    /// Whether `other` declares the same sets, parts, masks, markers and write kinds as `self`, in the same order. The
+    /// resolved marker position ([`Marker::at`]) is left out: a hook builds its declaration in code and does not
+    /// resolve it. The driver compares a pack's hook with its dictionary with this (R10.16).
+    pub fn same_declaration(&self, other: &RadioOwned) -> bool {
+        fn markers_eq(a: &[Marker], b: &[Marker]) -> bool {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|(x, y)| x.source == y.source && x.field == y.field && x.value == y.value)
+        }
+        self.sets.len() == other.sets.len()
+            && self.kinds.len() == other.kinds.len()
+            && self.sets.iter().zip(&other.sets).all(|(a, b)| {
+                a.id == b.id
+                    && markers_eq(&a.markers, &b.markers)
+                    && a.ranges == b.ranges
+                    && a.merges == b.merges
+            })
+            && self.kinds == other.kinds
+    }
+
     /// What a dry run reports for a run with `kind`: every declared set in order, and the parts of the kind's entry.
     pub fn planned(&self, kind: Option<WriteKind>) -> PlannedPreserve {
         PlannedPreserve {

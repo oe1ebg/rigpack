@@ -97,6 +97,9 @@ impl DriverPack for TcNarrowRead {
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
     }
+    fn radio_owned() -> rigpack_proto::RadioOwned {
+        TcGate::radio_owned()
+    }
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity)
     }
@@ -156,6 +159,9 @@ impl DriverPack for TcTamperedBackup {
     }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
+    }
+    fn radio_owned() -> rigpack_proto::RadioOwned {
+        TcGate::radio_owned()
     }
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity)
@@ -226,6 +232,9 @@ impl DriverPack for TcSendAfterDisconnect {
     }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
+    }
+    fn radio_owned() -> rigpack_proto::RadioOwned {
+        TcGate::radio_owned()
     }
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity).map(Resend::boxed)
@@ -301,6 +310,9 @@ impl DriverPack for TcBadPlan {
     }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
+    }
+    fn radio_owned() -> rigpack_proto::RadioOwned {
+        TcGate::radio_owned()
     }
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity)
@@ -456,6 +468,9 @@ macro_rules! pack {
             fn identity(image: &[u8]) -> Option<Identity> {
                 TcGate::identity(image)
             }
+            fn radio_owned() -> rigpack_proto::RadioOwned {
+                TcGate::radio_owned()
+            }
             fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
                 $read(identity)
             }
@@ -583,6 +598,9 @@ macro_rules! access_double {
             fn identity(image: &[u8]) -> Option<Identity> {
                 TcGate::identity(image)
             }
+            fn radio_owned() -> rigpack_proto::RadioOwned {
+                TcGate::radio_owned()
+            }
             fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
                 TcGate::read_machine(identity)
             }
@@ -646,6 +664,9 @@ macro_rules! compat_double {
             fn identity(image: &[u8]) -> Option<Identity> {
                 TcGate::identity(image)
             }
+            fn radio_owned() -> rigpack_proto::RadioOwned {
+                TcGate::radio_owned()
+            }
             fn compat() -> rigpack_proto::CompatSet {
                 rigpack_proto::CompatSet::new($positions, $pairs)
             }
@@ -676,6 +697,145 @@ macro_rules! compat_double {
         }
     };
 }
+
+/// A toyclone double whose radio-owned hook returns `$hook()` (R10.16). The dictionary is toyclone's, so every double
+/// whose declaration is not toyclone's own is refused before any line opens.
+macro_rules! owned_double {
+    ($(#[$doc:meta])* $t:ident, $hook:expr) => {
+        $(#[$doc])*
+        pub struct $t;
+        same_rules!($t);
+        impl DriverPack for $t {
+            fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+                TcGate::model_access(model)
+            }
+            fn identity(image: &[u8]) -> Option<Identity> {
+                TcGate::identity(image)
+            }
+            fn radio_owned() -> rigpack_proto::RadioOwned {
+                let f: fn(rigpack_proto::RadioOwned) -> rigpack_proto::RadioOwned = $hook;
+                f(TcGate::radio_owned())
+            }
+            fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+                TcGate::read_machine(identity)
+            }
+            fn write_machine(
+                identity: &Identity,
+                image: ApprovedImage,
+            ) -> Result<Box<dyn Machine>, ProtoError> {
+                TcGate::write_machine(identity, image)
+            }
+            fn session(identity: &Identity) -> Session<'_> {
+                TcGate::session(identity)
+            }
+            fn regions(identity: &Identity) -> &'static [Region] {
+                TcGate::regions(identity)
+            }
+        }
+    };
+}
+
+/// A toyclone pack that declares the section in its dictionary and does not implement the hook (the default is empty).
+pub struct TcNoOwnedHook;
+same_rules!(TcNoOwnedHook);
+impl DriverPack for TcNoOwnedHook {
+    fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+        TcGate::model_access(model)
+    }
+    fn identity(image: &[u8]) -> Option<Identity> {
+        TcGate::identity(image)
+    }
+    fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+        TcGate::read_machine(identity)
+    }
+    fn write_machine(
+        identity: &Identity,
+        image: ApprovedImage,
+    ) -> Result<Box<dyn Machine>, ProtoError> {
+        TcGate::write_machine(identity, image)
+    }
+    fn session(identity: &Identity) -> Session<'_> {
+        TcGate::session(identity)
+    }
+    fn regions(identity: &Identity) -> &'static [Region] {
+        TcGate::regions(identity)
+    }
+}
+
+fn redeclared(
+    d: rigpack_proto::RadioOwned,
+    f: impl FnOnce(&mut Vec<rigpack_proto::OwnedSet>, &mut Vec<rigpack_proto::KindParts>),
+) -> rigpack_proto::RadioOwned {
+    let mut sets = d.sets().to_vec();
+    let mut kinds = d.kinds().to_vec();
+    f(&mut sets, &mut kinds);
+    rigpack_proto::RadioOwned::new(sets, kinds)
+}
+
+owned_double!(
+    /// The hook returns toyclone's declaration unchanged.
+    TcOwnedSame,
+    |d| d
+);
+owned_double!(
+    /// The hook returns toyclone's declaration with every resolved marker position left out: the same declaration.
+    TcOwnedUnresolved,
+    |d| redeclared(d, |sets, _| {
+        for m in sets.iter_mut().flat_map(|s| s.markers.iter_mut()) {
+            m.at = None;
+        }
+    })
+);
+owned_double!(
+    /// The hook returns an extra set that the dictionary does not declare.
+    TcOwnedExtraSet,
+    |d| redeclared(d, |sets, _| {
+        sets.insert(
+            0,
+            rigpack_proto::OwnedSet {
+                id: "extra".to_string(),
+                ..rigpack_proto::OwnedSet::default()
+            },
+        )
+    })
+);
+owned_double!(
+    /// The hook returns a set with an extra range.
+    TcOwnedExtraPart,
+    |d| redeclared(d, |sets, _| {
+        sets[0].ranges.push(rigpack_proto::OwnedRange {
+            id: "extra_part".to_string(),
+            start: 10,
+            length: 2,
+        })
+    })
+);
+owned_double!(
+    /// The hook returns a merge with a changed mask.
+    TcOwnedChangedMask,
+    |d| redeclared(d, |sets, _| sets[0].merges[0].mask[0] = 0x0f)
+);
+owned_double!(
+    /// The hook returns a marker with a changed value.
+    TcOwnedChangedMarker,
+    |d| redeclared(d, |sets, _| sets[0].markers[0].value = vec![0x01, 0x02])
+);
+owned_double!(
+    /// The hook returns a marker that reads another source.
+    TcOwnedChangedSource,
+    |d| redeclared(d, |sets, _| sets[0].markers[0].source =
+        rigpack_proto::MarkerSource::Image)
+);
+owned_double!(
+    /// The hook leaves out the write kind that the dictionary declares.
+    TcOwnedNoKind,
+    |d| redeclared(d, |_, kinds| kinds.clear())
+);
+owned_double!(
+    /// The hook leaves out the sets that the dictionary declares and keeps the write kind.
+    TcOwnedNoSets,
+    |d| redeclared(d, |sets, _| sets.clear())
+);
 
 /// The model-string position of toyclone's header (the model code).
 pub fn tc_model_position() -> Vec<rigpack_proto::ModelPosition> {
