@@ -1739,7 +1739,7 @@ mod build_and_convert {
     fn the_kit_of_both_synthetic_packs_is_valid_and_toyclone_declares_its_conversions() {
         KIT.validate().unwrap();
         let spec = crate::toyclone_spec();
-        assert_eq!(spec.conversions.len(), 4);
+        assert_eq!(spec.conversions.len(), 5);
         let scaled = spec.conversion("image_scaled").unwrap();
         assert_eq!(scaled.params[0].key, "offset_scale");
         assert!(spec.format(IMAGE).unwrap().build_from_defaults);
@@ -3660,7 +3660,7 @@ fn with_a_member_list_in_the_holding_record() -> rigpack_spec::Spec {
     use serde_json::{json, Value};
 
     let mut fields: Value = serde_json::from_str(include_str!("../spec/fields.json")).unwrap();
-    fields["schema_version"] = json!("1.2.0");
+    fields["schema_version"] = json!("1.4.0");
     let mark = |mut v: Value| {
         v["evidence"] = json!("E");
         v["source"] = json!(["capture"]);

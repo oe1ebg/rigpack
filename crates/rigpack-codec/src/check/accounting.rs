@@ -499,9 +499,9 @@ fn values_in(
         if let Some(vs) = &f.value_select {
             select_member(ctx, m, f, vs, (rec, region, path.as_deref()), out);
         }
-        if let Some(range) = &f.range {
+        if f.range.is_some() {
             if let Ok(v) = ctx.codec.field_doc(f, ctx.bytes, rec) {
-                range_check(ctx, f, range, &v, (rec, path.as_deref()), region, out);
+                range_check(ctx, f, &v, (rec, path.as_deref()), region, out);
             }
         }
     }
@@ -622,7 +622,6 @@ fn enum_member(
 fn range_check(
     ctx: &Ctx,
     f: &Field,
-    range: &Value,
     v: &Value,
     (at, path): (usize, Option<&str>),
     region: &str,
@@ -633,26 +632,12 @@ fn range_check(
             let each = f.count.map_or(f.size, |n| f.size / n.max(1));
             for (k, item) in items.iter().enumerate() {
                 let p = path.map(|p| format!("{p}.{k}"));
-                range_check(
-                    ctx,
-                    f,
-                    range,
-                    item,
-                    (at + k * each, p.as_deref()),
-                    region,
-                    out,
-                );
+                range_check(ctx, f, item, (at + k * each, p.as_deref()), region, out);
             }
         }
         Value::Number(n) => {
             let Some(x) = n.as_f64() else { return };
-            let get = |k: &str| range.get(k).and_then(Value::as_f64);
-            let below = get("min").is_some_and(|m| x < m);
-            let above = get("max").is_some_and(|m| x > m);
-            let off_grid = get("step").is_some_and(|s| {
-                s > 0.0 && ((x - get("min").unwrap_or(0.0)) / s).fract().abs() > 1e-9
-            });
-            if below || above || off_grid {
+            if !f.in_range_or_unset(x, true) {
                 let shown = if f.secret {
                     "(secret)".to_owned()
                 } else {
