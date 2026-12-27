@@ -537,6 +537,64 @@ mod side_reads {
         );
         assert!(rig.sent().iter().all(|(p, _)| *p == GatePath::Read));
     }
+
+    fn announced_args<'a>(model: &'a str, d: &'a Dir) -> Vec<String> {
+        [
+            "read",
+            "--json",
+            "--port",
+            "/dev/fake",
+            "--radio",
+            "toyclone",
+            "--model",
+            model,
+            "--mode",
+            "prepared-announced",
+            "-o",
+            &d.path("img"),
+            "--backup-dir",
+            &d.path("bk"),
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    }
+
+    #[test]
+    fn a_prepared_announced_read_succeeds() {
+        let rig = Rig::new(vec![session("toyclone/prepared/success.json")], vec![]);
+        let d = Dir::new("read-announced");
+        let args = announced_args("TC1A", &d);
+        let o = rig.run(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(o.code, 0, "{}", o.err);
+        assert_eq!(
+            d.get("img"),
+            std::fs::read(conformance("toyclone/files/image_a_basic.tcimg")).unwrap()
+        );
+        assert!(rig.sent().iter().all(|(p, _)| *p == GatePath::Read));
+    }
+
+    #[test]
+    fn a_prepared_announced_read_of_another_model_exits_with_4() {
+        let rig = Rig::new(vec![session("toyclone/prepared/success.json")], vec![]);
+        let d = Dir::new("read-announced-model");
+        let args = announced_args("TC1B", &d);
+        let o = rig.run(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(o.code, 4, "{}", o.err);
+    }
+
+    #[test]
+    fn an_unknown_read_mode_lists_the_five_names() {
+        let rig = Rig::new(vec![], vec![]);
+        let d = Dir::new("read-mode-other");
+        let mut args = announced_args("TC1A", &d);
+        let i = args.iter().position(|a| a == "prepared-announced").unwrap();
+        args[i] = "other".to_string();
+        let o = rig.run(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(o.code, 2, "{}", o.err);
+        assert!(o.err.contains("prepared-announced"), "{}", o.err);
+    }
+
     // ---- the read-only file session (schema 0.3.23, P42) ----
 
     fn files_rig(scenario: &str) -> Rig {

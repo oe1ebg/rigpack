@@ -369,7 +369,7 @@ static READ: CommandSpec = CommandSpec {
         ArgSpec::option(
             "mode",
             ValueType::Text,
-            "How the read runs: plan (default), radio-started, grown or prepared",
+            "How the read runs: plan (default), radio-started, grown, prepared or prepared-announced",
         ),
         ArgSpec::flag("force", "Overwrite an existing image or capture file"),
         ArgSpec::option("capture", FILE, "Record the session's frames in this file"),

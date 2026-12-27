@@ -3398,6 +3398,11 @@ mod prepared {
         assert!(TcGate::prepared_machine(&id).is_ok());
         assert_eq!(ReadMode::parse("prepared"), Some(ReadMode::Prepared));
         assert_eq!(ReadMode::Prepared.name(), "prepared");
+        assert_eq!(
+            ReadMode::parse("prepared-announced"),
+            Some(ReadMode::PreparedAnnounced)
+        );
+        assert_eq!(ReadMode::PreparedAnnounced.name(), "prepared-announced");
     }
 
     #[test]

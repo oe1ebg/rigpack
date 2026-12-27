@@ -104,7 +104,7 @@ fn mode_prop() -> Value {
     json!({
         "type": "string",
         "enum": ReadMode::NAMES,
-        "description": "How the read runs: plan (default, the host asks for every block), radio-started (the person at the radio starts the send; the call reports a progress notice first when the request carries a progress token) grown (the total size comes from the first block, within the pack's limits) or prepared (the total size comes from the answer to a prepare request, within the pack's limits).",
+        "description": "How the read runs: plan (default, the host asks for every block), radio-started (the person at the radio starts the send; the call reports a progress notice first when the request carries a progress token) grown (the total size comes from the first block, within the pack's limits) prepared (the total size comes from the answer to a prepare request, and the image must have the size of the expected identity) or prepared-announced (the same read, but the expected size is the size that the prepare answer announces, within the pack's limits; the expected size of the identity is not used).",
     })
 }
 
