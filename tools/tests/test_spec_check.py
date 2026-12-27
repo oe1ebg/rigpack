@@ -387,7 +387,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 1.1.0' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 1.2.0' in x
                for x in problems_of(tree))
 
 
@@ -416,7 +416,7 @@ def test_a_packet_sequence_is_a_valid_kind_and_an_unknown_kind_is_not(tree):
 def test_the_0_3_0_and_0_3_1_dictionaries_are_refused_by_the_1_0_0_kit(tree):
     for declared in ('0.3.0', '0.3.1'):
         edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
-        assert any('schema_version %s is not supported by protocol.schema.json 1.1.0' % declared in x
+        assert any('schema_version %s is not supported by protocol.schema.json 1.2.0' % declared in x
                    for x in problems_of(tree))
 
 
@@ -982,25 +982,25 @@ def test_a_request_framing_that_is_not_a_key_does_not_follow_the_schema(tree, va
 
 # ------------------------------------------------------------------ the version rule (0.3.30) and the ble section (0.3.28)
 
-def test_the_protocol_schema_is_at_1_1_0_and_has_no_list_of_minors():
+def test_the_protocol_schema_is_at_1_2_0_and_has_no_list_of_minors():
     schema = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')
-    assert schema['x-schema-version'] == '1.1.0'
+    assert schema['x-schema-version'] == '1.2.0'
     row = load(ROOT / 'spec' / 'schema' / 'versions.json')['schemas']['protocol.schema.json']
-    assert row['version'] == '1.1.0'
+    assert row['version'] == '1.2.0'
     import hashlib
     assert row['sha256'] == hashlib.sha256((ROOT / 'spec' / 'schema' / 'protocol.schema.json').read_bytes()).hexdigest()
 
 
-@pytest.mark.parametrize('declared', ['1.0.0', '1.0.3', '1.1.0'])
+@pytest.mark.parametrize('declared', ['1.0.0', '1.0.3', '1.1.0', '1.2.0'])
 def test_a_protocol_dictionary_of_the_same_or_a_lower_minor_passes(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
     assert problems_of(tree) == []
 
 
-@pytest.mark.parametrize('declared', ['0.2.0', '0.3.33', '1.2.0', '2.0.0'])
+@pytest.mark.parametrize('declared', ['0.2.0', '0.3.33', '1.3.0', '2.0.0'])
 def test_a_protocol_dictionary_of_a_higher_minor_or_another_major_is_refused_naming_the_schema_and_version(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
-    assert any('schema_version %s is not supported by protocol.schema.json 1.1.0' % declared in x
+    assert any('schema_version %s is not supported by protocol.schema.json 1.2.0' % declared in x
                for x in problems_of(tree))
 
 
@@ -1422,3 +1422,51 @@ def test_a_prepared_read_with_a_wrong_mode_or_block_retry_is_refused(tree, membe
 def test_the_block_retry_of_a_prepared_read_is_the_form_of_the_sequence_retry():
     schema = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')
     assert schema['properties']['prepared_read']['properties']['block_retry']['$ref'] == '#/$defs/retry/properties/block_read'
+
+
+# ------------------------------------------------------------------ the checksum kinds of a binary frame layout (1.2.0)
+
+SPAN = {'start': 0, 'end': -2, 'at': -2}
+ONES16 = dict(SPAN, kind='ones16', byte_order='be')
+INV_SUM8_PLUS = dict(SPAN, kind='inv_sum8_plus', constant=1)
+
+
+def _without(d, key):
+    return {k: v for k, v in d.items() if k != key}
+
+
+def _checksum_problems(tree, checksum):
+    def edit(d):
+        d['schema_version'] = '1.2.0'
+        next(x for x in d['frame_layouts'] if x['kind'] == 'binary' and 'checksum' in x)['checksum'] = checksum
+    edit_dictionary(tree, 'protocol.json', edit)
+    return problems_of(tree)
+
+
+@pytest.mark.parametrize('checksum', [
+    dict(SPAN, kind='sum8'), ONES16, dict(ONES16, byte_order='le'), INV_SUM8_PLUS, dict(INV_SUM8_PLUS, constant=0),
+    dict(INV_SUM8_PLUS, constant=255),
+])
+def test_a_binary_layout_takes_the_three_checksum_kinds(tree, checksum):
+    assert _checksum_problems(tree, checksum) == []
+
+
+@pytest.mark.parametrize('checksum', [
+    dict(SPAN, kind='sum16'), SPAN, dict(SPAN, kind='sum8', byte_order='be'), dict(SPAN, kind='sum8', constant=1),
+    *(_without(ONES16, k) for k in ('start', 'end', 'at', 'byte_order')),
+    dict(ONES16, byte_order='big'), dict(ONES16, constant=1), dict(ONES16, at='-2'),
+    *(_without(INV_SUM8_PLUS, k) for k in ('start', 'end', 'at', 'constant')),
+    dict(INV_SUM8_PLUS, constant=-1), dict(INV_SUM8_PLUS, constant=256), dict(INV_SUM8_PLUS, constant=1.5),
+    dict(INV_SUM8_PLUS, constant='01'), dict(INV_SUM8_PLUS, byte_order='be'),
+])
+def test_a_wrong_checksum_of_a_binary_layout_is_refused(tree, checksum):
+    assert any('protocol.json: does not follow protocol.schema.json' in x for x in _checksum_problems(tree, checksum))
+
+
+@pytest.mark.parametrize('kind', ['ones16', 'inv_sum8_plus'])
+def test_the_padded_framing_keeps_sum8_only(tree, kind):
+    def edit(d):
+        d['schema_version'] = '1.2.0'
+        next(x for x in d['framings'] if x['kind'] == 'fixed_padded')['checksum']['kind'] = kind
+    edit_dictionary(tree, 'protocol.json', edit)
+    assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(tree))

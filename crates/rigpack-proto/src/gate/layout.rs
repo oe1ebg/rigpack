@@ -83,6 +83,7 @@ pub(crate) struct LengthDef {
 
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct ChecksumDef {
+    pub kind: String,
     start: i64,
     end: i64,
     at: i64,
