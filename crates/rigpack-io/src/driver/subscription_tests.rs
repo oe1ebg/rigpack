@@ -1265,13 +1265,21 @@ fn an_unlocked_read_that_fails_cancels_then_relocks_then_leaves() {
 
 #[test]
 fn a_disconnect_while_cancelling_sends_no_relock() {
-    // before the machine's own leave frame: the session ends at the cut, with no re-lock
+    // before the machine's own leave frame, which its held batch still holds unsent: the session ends at the cut with
+    // no re-lock, and the leave frame is handed once to the same link (R10.19)
     let b = Bench::locked(None).cut_at(UNSUB_ALERT);
     let (r, entries) = unlocked_read(&b, "nested-cut");
-    r.unwrap_err();
+    let error = r.unwrap_err();
+    assert!(error.leave().is_some(), "{error:?}");
     assert_eq!(entries[0], "cr_unlock", "{entries:?}");
     assert!(!entries.iter().any(|e| e == "cr_relock"), "{entries:?}");
-    assert_eq!(b.tries.borrow().last(), Some(&vec![UNSUB_ALERT]));
+    {
+        let tries = b.tries.borrow();
+        let n = tries.len();
+        assert_eq!(tries[n - 2..], [vec![UNSUB_ALERT], leave_frame()]);
+        assert_eq!(tries.iter().filter(|t| **t == leave_frame()).count(), 1);
+    }
+    assert_eq!(b.opens.get(), 1);
     assert_eq!(b.radio.borrow().relocks(), 0);
     // before the core's leave after a failure: the rest of the cancel frames and the leave frame are each handed
     // once to the same link, and no re-lock frame is among them

@@ -451,3 +451,115 @@ fn the_mode_taking_interruptible_read_over_a_stream_runs_and_a_raised_handle_end
         }
     }
 }
+
+/// The backup read of the success scenario cut after `blocks` of its three blocks, followed by its leave step: the
+/// radio's side of a session that the caller interrupts at the progress of that block (R10.19).
+fn cut_backup(blocks: usize) -> Transcript {
+    let mut doc: Value = serde_json::from_slice(
+        &fs::read(root().join("toypacket/driver/success/01-backup.json")).unwrap(),
+    )
+    .unwrap();
+    let events = doc["events"].as_array().unwrap().clone();
+    let keep = 4 + 2 * blocks;
+    let mut cut: Vec<Value> = events[..keep].to_vec();
+    cut.extend_from_slice(&events[events.len() - 2..]);
+    doc["events"] = Value::Array(cut);
+    Transcript::from_json(&doc).unwrap()
+}
+
+fn sent_frames(opener: &FakePacketOpener) -> Vec<Vec<u8>> {
+    opener
+        .links()
+        .iter()
+        .flat_map(|l| {
+            l.borrow()
+                .sent()
+                .iter()
+                .map(|f| f.bytes.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn an_interrupt_at_every_progress_of_a_read_sends_exactly_one_leave_frame() {
+    let image = fs::read(root().join("toypacket/proto/radio_edit.tpimg")).unwrap();
+    let leave = leave_frame();
+    for blocks in 1..=3usize {
+        let mut opener = FakePacketOpener::new(vec![cut_backup(blocks)]);
+        let dir = std::env::temp_dir().join(format!(
+            "rigpack-leave-progress-{}-{blocks}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let driver = Driver::<TpGate>::new(DriverOptions {
+            live: true,
+            backup_dir: Some(dir.clone()),
+            ..DriverOptions::default()
+        });
+        let result = driver.read_packets_interruptible(
+            &identity(&image).unwrap(),
+            &mut opener,
+            &mut Quiet,
+            &mut Raise {
+                asks: 0,
+                at: Some(blocks),
+            },
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        let error = result.map(|_| ()).expect_err("interrupted");
+        assert_eq!(error.code(), "interrupted", "blocks {blocks}");
+        assert_eq!(
+            error.leave(),
+            Some(LeaveOutcome::Answered),
+            "blocks {blocks}"
+        );
+        let sent = sent_frames(&opener);
+        assert_eq!(sent.len(), 2 + blocks + 1, "blocks {blocks}");
+        assert_eq!(sent.iter().filter(|f| **f == leave).count(), 1);
+        assert_eq!(sent.last().unwrap(), &leave);
+    }
+}
+
+#[test]
+fn an_interrupt_at_every_progress_of_the_backup_read_of_a_live_write_sends_one_leave_frame_and_no_write(
+) {
+    let image = fs::read(root().join("toypacket/proto/radio_edit.tpimg")).unwrap();
+    let leave = leave_frame();
+    for blocks in 1..=3usize {
+        let mut opener = FakePacketOpener::new(vec![cut_backup(blocks)]);
+        let dir = std::env::temp_dir().join(format!(
+            "rigpack-leave-backup-{}-{blocks}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let driver = Driver::<TpGate>::new(DriverOptions {
+            live: true,
+            backup_dir: Some(dir.clone()),
+            ..DriverOptions::default()
+        });
+        let result = driver.write_packets_interruptible(
+            image.clone(),
+            &mut opener,
+            &mut Quiet,
+            &mut Raise {
+                asks: 0,
+                at: Some(blocks),
+            },
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        let error = result.map(|_| ()).expect_err("interrupted");
+        assert_eq!(error.code(), "interrupted", "blocks {blocks}");
+        assert_eq!(
+            error.leave(),
+            Some(LeaveOutcome::Answered),
+            "blocks {blocks}"
+        );
+        let sent = sent_frames(&opener);
+        assert_eq!(sent.iter().filter(|f| **f == leave).count(), 1);
+        assert_eq!(opener.links().len(), 1, "no write session is opened");
+        assert_eq!(sent.len(), 2 + blocks + 1, "blocks {blocks}");
+    }
+}
