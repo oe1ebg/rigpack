@@ -18,7 +18,11 @@
 //! <ms> timeout
 //! <ms> disconnect
 //! <ms> control <json>
+//! <ms> observe <endpoint> <hex>
 //! ```
+//!
+//! An `observe` line is a packet collected on the observed IN endpoint of a USB radio (`0x83` form of the endpoint
+//! address). It is no event of the protocol: [`parse_capture`] skips it, so replay and `capture decode` never see it.
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -59,6 +63,11 @@ pub(crate) mod sealed {
         /// The secret spans `(slot key, offset, size)` that the tap has already replaced in the bytes of the send
         /// event that follows (ADR 0040). A sink that keeps redactions records them with the kind `secret`.
         fn secret_spans(&mut self, _spans: Vec<PrivateSpan>) {}
+
+        /// A packet of the observed endpoint, collected at `time`. Only a sink that writes debug lines keeps it.
+        fn observed(&mut self, _time: Millis, _endpoint: u8, _bytes: &[u8]) -> Result<()> {
+            Ok(())
+        }
     }
 }
 use sealed::Sink;
@@ -173,6 +182,23 @@ impl<W: Write> Sink for Lines<W> {
     fn redact_hosts(&mut self, values: Vec<HostValue>) {
         self.hosts = values;
     }
+
+    fn observed(&mut self, time: Millis, endpoint: u8, bytes: &[u8]) -> Result<()> {
+        let bytes = redact_bytes(bytes, &self.hosts).0;
+        let writer = self
+            .writer
+            .as_mut()
+            .expect("the writer is held until it is given back");
+        writeln!(
+            writer,
+            "{time} observe {endpoint:#04x} {}",
+            hex::encode(&bytes)
+        )
+        .map_err(|e| IoError::Io {
+            operation: "capture".into(),
+            source: e,
+        })
+    }
 }
 
 /// The forms of the run's secret that the taps scan received bytes for: each with the slot key. The first form of a
@@ -255,6 +281,8 @@ impl Drop for Watch {
 #[derive(Clone)]
 struct Held {
     time: Millis,
+    /// For a packet of an observed endpoint: the endpoint. The event is then a receive that is no protocol event.
+    observed: Option<u8>,
     event: Event,
     private: Vec<PrivateSpan>,
     secret: Vec<PrivateSpan>,
@@ -264,6 +292,7 @@ impl Held {
     fn new(time: Millis, event: Event, private: Vec<PrivateSpan>) -> Held {
         Held {
             time,
+            observed: None,
             event,
             private,
             secret: Vec::new(),
@@ -271,6 +300,9 @@ impl Held {
     }
 
     fn deliver<S: Sink>(self, sink: &mut S) -> Result<()> {
+        if let (Some(endpoint), Event::Recv { bytes, .. }) = (self.observed, &self.event) {
+            return sink.observed(self.time, endpoint, bytes);
+        }
         sink.private_spans(self.private);
         sink.secret_spans(self.secret);
         sink.event(self.time, self.event, None)
@@ -287,10 +319,11 @@ struct Window {
 }
 
 impl Window {
-    /// The received bytes in the held events.
-    fn received(&self) -> usize {
+    /// The received bytes in the held events of one endpoint (`None`: the declared one).
+    fn received(&self, observed: Option<u8>) -> usize {
         self.held
             .iter()
+            .filter(|h| h.observed == observed)
             .map(|h| match &h.event {
                 Event::Recv { bytes, .. } => bytes.len(),
                 _ => 0,
@@ -298,16 +331,30 @@ impl Window {
             .sum()
     }
 
-    /// Overwrite with the placeholder every match of a form of `forms` in the received bytes of the held events taken
-    /// as one run of bytes, and note each event's part of it. The padded form goes first, then the plain one. A match
-    /// that spans events is noted once per event. A match of a form is not made while the bytes from its start to the
-    /// end are still the start of a longer form: the rest of that form may be on its way (unless `last`, when nothing
-    /// more is coming).
+    /// [`Window::scan_endpoint`] for the declared endpoint and for the observed ones: each is a run of bytes of its
+    /// own.
     fn scan(&mut self, forms: &Forms, last: bool) {
+        let mut endpoints: Vec<Option<u8>> = self.held.iter().map(|h| h.observed).collect();
+        endpoints.sort_unstable();
+        endpoints.dedup();
+        for endpoint in endpoints {
+            self.scan_endpoint(endpoint, forms, last);
+        }
+    }
+
+    /// Overwrite with the placeholder every match of a form of `forms` in the received bytes of the held events of
+    /// one endpoint, taken as one run of bytes, and note each event's part of it. The padded form goes first, then the
+    /// plain one. A match that spans events is noted once per event. A match of a form is not made while the bytes
+    /// from its start to the end are still the start of a longer form: the rest of that form may be on its way (unless
+    /// `last`, when nothing more is coming).
+    fn scan_endpoint(&mut self, observed: Option<u8>, forms: &Forms, last: bool) {
         let mut buf = Vec::new();
         let mut covered = Vec::new();
         let mut starts = Vec::new();
         for (i, h) in self.held.iter().enumerate() {
+            if h.observed != observed {
+                continue;
+            }
             if let Event::Recv { bytes, .. } = &h.event {
                 starts.push((i, buf.len(), bytes.len()));
                 buf.extend_from_slice(bytes);
@@ -525,7 +572,7 @@ impl<T, S: Sink> Tap<T, S> {
                 Event::Recv { bytes, .. } => bytes.len(),
                 _ => 0,
             };
-            if self.window.received() - own < keep {
+            if self.window.received(front.observed) - own < keep {
                 break;
             }
             let Some(held) = self.window.held.pop_front() else {
@@ -563,6 +610,22 @@ impl<T, S: Sink> Tap<T, S> {
         self.flush_held()?;
         self.sink.secret_spans(secret);
         self.sink.event(time, Event::Send(bytes), Some(v))
+    }
+}
+
+impl<T: PacketTransport, S: Sink> Tap<T, S> {
+    /// Take the packets that the inner transport collected on its observed endpoint during the operation that ended at
+    /// `at`, in arrival order: they follow the operation's own event, wait in the same window and are scanned for the
+    /// run's secret as a receive is. A line is never earlier than the one before it.
+    fn note_observed(&mut self, at: Millis) -> Result<()> {
+        for (endpoint, time, bytes) in self.inner.observed() {
+            let event = Event::Recv { at: time, bytes };
+            self.hold(Held {
+                observed: Some(endpoint),
+                ..Held::new(time.max(at), event, Vec::new())
+            })?;
+        }
+        Ok(())
     }
 }
 
@@ -604,21 +667,31 @@ impl<T: PacketTransport, S: Sink> PacketTransport for Tap<T, S> {
     fn send(&mut self, frame: GatedFrame) -> Result<()> {
         let (raw, v) = (frame.bytes().to_vec(), verdict(&frame));
         let (bytes, secret) = redact_secret(&frame);
-        self.inner.send(frame)?;
-        self.note_sent(&raw);
+        let sent = self.inner.send(frame);
         let now = PacketTransport::now(&self.inner);
-        self.sent(now, bytes, secret, v)
+        if sent.is_ok() {
+            self.note_sent(&raw);
+            self.sent(now, bytes, secret, v)?;
+        }
+        // the error of the link goes before one of the capture
+        let noted = self.note_observed(now);
+        sent.and(noted)
     }
 
     fn recv(&mut self, timeout: Millis, max_len: usize) -> Result<Vec<u8>> {
         let got = self.inner.recv(timeout, max_len);
         let at = PacketTransport::now(&self.inner);
         self.answered(at, &got)?;
+        self.note_observed(at)?;
         got
     }
 
     fn now(&self) -> Millis {
         self.inner.now()
+    }
+
+    fn observed(&mut self) -> Vec<(u8, Millis, Vec<u8>)> {
+        self.inner.observed()
     }
 
     fn apply(&mut self, control: Control) -> Result<()> {
@@ -660,6 +733,8 @@ pub fn parse_capture(text: &str, kind: Kind) -> Result<Transcript> {
                 at: time,
                 bytes: frame()?,
             },
+            // a packet of an observed endpoint is no event of the protocol
+            "observe" => continue,
             "timeout" => Event::Tick(time),
             "disconnect" => Event::Disconnect,
             "control" => {

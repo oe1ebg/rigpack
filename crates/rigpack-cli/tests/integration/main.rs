@@ -20,6 +20,7 @@ mod mcp;
 mod options;
 mod radio;
 mod read;
+mod report;
 mod schema;
 mod secret;
 mod secret_outputs;
