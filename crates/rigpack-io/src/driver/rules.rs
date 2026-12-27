@@ -787,6 +787,14 @@ pub(crate) enum ReadRule {
     Grown(ReadGrowth),
     /// The prepared read (P41): the pack's prepared machine, its identity and the plan's size.
     Prepared,
+    /// The prepared read with the announced size (R8.11): the pack's prepared machine and identity; the expected size
+    /// lies inside the `min_size` and `max_size` that the pack's `prepared_read` declares, never a caller's size.
+    PreparedAnnounced {
+        /// The declared smallest size.
+        min_size: usize,
+        /// The declared largest size.
+        max_size: usize,
+    },
 }
 
 /// The rule of `mode` for the pack's `protocol.json`: a grown read needs its `block_plan.read_growth` (`pack`).
@@ -795,6 +803,20 @@ pub(crate) fn read_rule(protocol: &str, mode: ReadMode) -> Result<ReadRule, Driv
         ReadMode::Plan => Ok(ReadRule::Plan),
         ReadMode::RadioStarted => Ok(ReadRule::RadioStarted),
         ReadMode::Prepared => Ok(ReadRule::Prepared),
+        // the limits come only from the pack's own declaration (R8.11)
+        ReadMode::PreparedAnnounced => protocol_of(protocol)
+            .map_err(DriverError::Pack)?
+            .prepared_read()
+            .map(|d| ReadRule::PreparedAnnounced {
+                min_size: d.min_size,
+                max_size: d.max_size,
+            })
+            .ok_or_else(|| {
+                DriverError::Pack(ProtoError::Spec {
+                    step: "prepared_read".to_string(),
+                    message: "a prepared-announced read needs the pack's prepared_read".to_string(),
+                })
+            }),
         ReadMode::Grown => block_plan_of(protocol)?
             .growth
             .map(ReadRule::Grown)
@@ -817,20 +839,24 @@ impl ReadRule {
             ReadRule::Plan => pack.read,
             ReadRule::RadioStarted => pack.radio_started,
             ReadRule::Grown(_) => pack.growing,
-            ReadRule::Prepared => pack.prepared,
+            ReadRule::Prepared | ReadRule::PreparedAnnounced { .. } => pack.prepared,
         }
     }
 
-    /// The identity of the `image` read and the identity it is checked against: the expected one, or for a grown read
-    /// the expected one with the image's length held inside the growth limits (a length outside them is a
-    /// `size-mismatch` against the nearest limit).
+    /// The identity of the `image` read and the identity it is checked against: the expected one; for a grown read
+    /// the expected one with the image's length held inside the declared limits (a length outside them is a
+    /// `size-mismatch` against the nearest limit); for a prepared-announced read the expected one with the size that
+    /// the machine `announced`, or the nearest declared limit when the image's length lies outside the limits. The
+    /// driver compares the image's length with that size itself (`size-mismatch`), whatever size the pack's identity
+    /// reports. A prepared-announced read whose machine announced no size fails closed (`pack`, no backup).
     pub(crate) fn radio(
         self,
         pack: &PackFns,
         expected: &Identity,
         image: &[u8],
-    ) -> (Option<Identity>, Identity) {
-        match self {
+        announced: Option<usize>,
+    ) -> Result<(Option<Identity>, Identity), DriverError> {
+        Ok(match self {
             ReadRule::Grown(g) => (
                 (pack.grown_identity)(image),
                 Identity {
@@ -838,10 +864,33 @@ impl ReadRule {
                     ..expected.clone()
                 },
             ),
+            ReadRule::PreparedAnnounced { min_size, max_size } => {
+                let announced = announced.ok_or_else(|| {
+                    DriverError::Pack(ProtoError::Spec {
+                        step: "prepared_read.size".to_string(),
+                        message: "the prepared machine ended with an image but announced no size"
+                            .to_string(),
+                    })
+                })?;
+                let len = image.len();
+                let size = if (min_size..=max_size).contains(&len) {
+                    announced
+                } else {
+                    len.clamp(min_size, max_size)
+                };
+                // the caller's check_size compares the image's length (not only the identity's size) with `size`
+                (
+                    (pack.identity)(image),
+                    Identity {
+                        size,
+                        ..expected.clone()
+                    },
+                )
+            }
             ReadRule::Plan | ReadRule::RadioStarted | ReadRule::Prepared => {
                 ((pack.identity)(image), expected.clone())
             }
-        }
+        })
     }
 }
 
