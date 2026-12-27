@@ -349,6 +349,8 @@ impl<'a> Ctx<'a> {
             return Ok(());
         }
         match (cfg, base) {
+            // an empty list that the base also has empty (or lacks) holds no value
+            (Value::Array(c), b) if c.is_empty() && b.is_none_or(|b| b == cfg) => Ok(()),
             (Value::Object(c), Some(Value::Object(b))) if !secrets::is_marker(cfg) => {
                 for (k, v) in c {
                     path.push(k.clone());
