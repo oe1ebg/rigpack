@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: R8.11 The prepared-announced read takes its expected size from the prepare answer
-A read in the mode `prepared-announced` SHALL run the pack's prepared machine on the read path. Its expected size SHALL be the size that the prepare answer announces, which lies inside the declared `min_size` and `max_size`; the size of the caller's expected identity SHALL NOT be used. An announced size outside the limits SHALL fail at the step `prepared_read.size` before any block read. An image length outside the limits SHALL end with `size-mismatch` against the nearest limit, and an image length that differs from the announced size SHALL end with `size-mismatch`, whatever size the pack reports as the identity size. The model SHALL still be compared (`model-mismatch`; an identity the pack cannot tell is `backup-unknown`). No backup is saved after a failure. No caller argument, binding option or configuration SHALL set the limits or skip the model check, and no write, restore or live run SHALL accept the mode. The shells and bindings SHALL accept the name wherever they accept a read mode.
+A read in the mode `prepared-announced` SHALL take its expected size from the prepare answer, not from the caller's expected identity. A wrong or missing size SHALL fail the run with no backup. No write, restore or live run SHALL accept the mode.
 
 Tests: crates/rigpack-io/tests/integration/prepared_read.rs, crates/rigpack-io/src/driver/read_mode_tests.rs, crates/rigpack-io/src/driver/side_read_tests.rs, crates/rigpack-proto/src/tests/radio_clone.rs, crates/rigpack-cli/tests/integration/read.rs
 
@@ -20,6 +20,18 @@ Tests: crates/rigpack-io/tests/integration/prepared_read.rs, crates/rigpack-io/s
 #### Scenario: An image that differs from the announced size fails
 - **WHEN** the image length lies inside the limits but differs from the announced size
 - **THEN** the run ends with `size-mismatch` and saves no backup, also when the pack reports the image length as the identity size
+
+#### Scenario: A run without an announced size fails
+- **WHEN** the run ends with an image but the prepare answer announced no size
+- **THEN** the run fails with a `pack` error and saves no backup
+
+#### Scenario: No caller input widens the mode
+- **WHEN** a caller argument, binding option or configuration tries to set the limits or skip the model check
+- **THEN** none exists: the pack's `prepared_read` sets the limits and the model is always compared
+
+#### Scenario: The shells and bindings accept the name
+- **WHEN** a shell or binding takes a read mode
+- **THEN** it accepts `prepared-announced`; the model is still compared (`model-mismatch`, or `backup-unknown` when the pack cannot tell)
 
 #### Scenario: Another model fails
 - **WHEN** the model of the image differs from the expected model
