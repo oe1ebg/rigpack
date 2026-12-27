@@ -270,7 +270,7 @@ Tests: crates/rigpack-io/src/driver/leave_tests.rs, crates/rigpack-io/src/driver
 - **THEN** the core sends no leave frame
 
 ### Requirement: R10.23 An uncertain enter outcome sends the leave frame
-When a session ends with the machine in mode entering and the core handed a frame of the machine to the link while the machine reported entering, the session core SHALL send the machine's declared leave frame exactly once by the existing leave path (the gate of the session's path, the leave step's timeout, the outcome in the leave member). It SHALL send no leave frame when no such frame reached the link. The error code SHALL stay as it was. A machine in mode entering SHALL start no subscribe frame and get no cancel frame. The leave frame SHALL never be retried and no link SHALL be reopened. No binding, client or run-time option SHALL enable, disable or widen this leave. See docs/SAFETY.md.
+When a session ends in mode entering after a frame of the machine reached the link, the session core SHALL send the declared leave frame once by the existing leave path, and the error code SHALL stay. It SHALL send none when no such frame reached the link. It SHALL never retry it or reopen a link. No option SHALL change this. See docs/SAFETY.md.
 
 Tests: crates/rigpack-io/src/driver/leave_tests.rs, crates/rigpack-io/src/driver/side_read_tests.rs, crates/rigpack-proto/src/tests/prepared_read.rs
 
@@ -289,3 +289,7 @@ Tests: crates/rigpack-io/src/driver/leave_tests.rs, crates/rigpack-io/src/driver
 #### Scenario: The gate checks the leave frame
 - **WHEN** the gate of the read path refuses the leave frame after an uncertain enter outcome
 - **THEN** the leave outcome is refused, no bytes are sent and the first error stays
+
+#### Scenario: No subscribe and no cancel while entering
+- **WHEN** the mode is entering
+- **THEN** the core starts no subscribe frame and sends no cancel frame, and the leave frame is not retried
