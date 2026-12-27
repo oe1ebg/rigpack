@@ -367,6 +367,158 @@ def test_spans_that_leave_the_frame_do_not_match(ck, payload):
     assert admits(gate(proto=d), rd(0, 4)) == 'r_block'
 
 
+# ---- the checksum kinds of schema 1.2.0 (issue 473): the twin computes both and refuses a kind it does not know
+
+def ones16_bytes(span, order):
+    """The checksum bytes of a ones16 span, worked out with plain loops, apart from the twin's arithmetic."""
+    data = bytes(span) + (b'\x00' if len(span) % 2 else b'')
+    total = sum(int.from_bytes(data[i:i + 2], order) for i in range(0, len(data), 2))
+    while total > 0xFFFF:
+        total = (total & 0xFFFF) + (total >> 16)
+    return (0xFFFF - total).to_bytes(2, order)
+
+
+def kind_gate(ck, length, path='read', version='1.2.0', any_op=False):
+    d = demo()
+    d['schema_version'] = version
+    layout(d, 'blk_req')['checksum'] = ck
+    entry(d, 'r_block')['match']['where'][1] = {'frame_length': [length, length]}
+    if any_op:
+        entry(d, 'r_block')['match']['where'] = [{'frame_length': [length, length]}]
+    return gate(path, proto=d)
+
+
+@pytest.mark.parametrize('order', ['be', 'le'])
+@pytest.mark.parametrize('start', [0, 1])
+def test_a_ones16_checksum_decides_the_match_in_both_orders_for_odd_and_even_spans(order, start):
+    g = kind_gate({'kind': 'ones16', 'start': start, 'end': -2, 'at': -2, 'byte_order': order}, 5)
+    span = bytes([0x52, 0, 4])[start:]
+    good = bytes([0x52, 0, 4]) + ones16_bytes(span, 'big' if order == 'be' else 'little')
+    assert admits(g, good) == 'r_block'
+    for at in (2, 3, 4):
+        bad = bytearray(good)
+        bad[at] ^= 1
+        # a changed byte outside the span is no change of the checksum
+        if at >= start or at >= 3:
+            assert refusal(g, bytes(bad))['refusal'] == 'not_admitted', (order, start, at)
+    swapped = good[:3] + good[:2:-1]
+    assert swapped != good
+    assert refusal(g, swapped)['refusal'] == 'not_admitted'
+
+
+@pytest.mark.parametrize('order', ['be', 'le'])
+def test_a_ones16_checksum_folds_every_carry_and_has_no_special_case_for_zero_or_ffff(order):
+    for frame, ok in ((b'\xff\xff\xff\xff\x00\x01\xff\xfe', True), (b'\x00\x00\xff\xff', True),
+                      (b'\xff\xff\x00\x00', True), (b'\xff\xff\xff\xff', False)):
+        g = kind_gate({'kind': 'ones16', 'start': 0, 'end': -2, 'at': -2, 'byte_order': order}, len(frame),
+                      any_op=True)
+        assert (g.check(frame)['decision'] == 'admit') is ok, (frame, order)
+    # the stored checksum inside the span counts as zero: the span is the first four bytes, the checksum bytes 2 and 3
+    g = kind_gate({'kind': 'ones16', 'start': 0, 'end': -1, 'at': 2, 'byte_order': order}, 5,
+                  any_op=True)
+    assert admits(g, b'\x52\x01\xad\xfe\x04') == 'r_block'
+    assert refusal(g, b'\x52\x01\xad\xfd\x04')['refusal'] == 'not_admitted'
+
+
+def test_an_inv_sum8_plus_checksum_inverts_the_sum_first_and_then_adds_the_constant():
+    for constant in (0, 1, 90, 255):
+        g = kind_gate({'kind': 'inv_sum8_plus', 'start': 0, 'end': -1, 'at': -1, 'constant': constant}, 4)
+        body = bytes([0x52, 0, 4])
+        good = body + bytes([((255 - sum(body)) + constant) & 0xFF])
+        assert admits(g, good) == 'r_block'
+        for bad in (body + bytes([sum(body) & 0xFF]), body + bytes([~(sum(body) + constant) & 0xFF]),
+                    bytes([0x52, 0, 5]) + good[3:]):
+            if bad != good:
+                assert refusal(g, bad)['refusal'] == 'not_admitted', constant
+    # a span of the first byte only: 0x52 inverts to 0xad, plus 5 is 0xb2
+    g = kind_gate({'kind': 'inv_sum8_plus', 'start': 0, 'end': 1, 'at': -1, 'constant': 5}, 4)
+    assert admits(g, bytes([0x52, 0, 0, 0xB2])) == 'r_block'
+    assert refusal(g, bytes([0x52, 0, 0, 0xAD]))['refusal'] == 'not_admitted'
+    # the stored byte inside the span is summed as it is: x = 255 - (0x52 + x) + 1, so 2x = 0xae and x = 0x57
+    g = kind_gate({'kind': 'inv_sum8_plus', 'start': 0, 'end': 4, 'at': 3, 'constant': 1}, 4)
+    assert admits(g, bytes([0x52, 0, 0, 0x57])) == 'r_block'
+    assert refusal(g, bytes([0x52, 0, 0, 0xB2]))['refusal'] == 'not_admitted'
+    # constant 0: 2x = 0xad is odd, no byte matches
+    g = kind_gate({'kind': 'inv_sum8_plus', 'start': 0, 'end': 4, 'at': 3, 'constant': 0}, 4)
+    assert all(g.check(bytes([0x52, 0, 0, x]))['decision'] == 'refuse' for x in range(256))
+
+
+@pytest.mark.parametrize('ck', [
+    {'kind': 'ones16', 'start': 0, 'end': 99, 'at': -2, 'byte_order': 'be'},
+    {'kind': 'ones16', 'start': 0, 'end': -2, 'at': -1, 'byte_order': 'be'},
+    {'kind': 'ones16', 'start': 0, 'end': -2, 'at': 99, 'byte_order': 'be'},
+    {'kind': 'ones16', 'start': 3, 'end': 1, 'at': -2, 'byte_order': 'be'},
+    {'kind': 'inv_sum8_plus', 'start': 0, 'end': 99, 'at': -1, 'constant': 0},
+    {'kind': 'inv_sum8_plus', 'start': 0, 'end': -1, 'at': 99, 'constant': 0},
+])
+def test_a_span_or_a_stored_checksum_outside_the_frame_does_not_match_the_new_kinds(ck):
+    for frame in (rd(0, 4) + b'\x00', rd(0, 4)):
+        assert refusal(kind_gate(ck, len(frame)), frame)['refusal'] == 'not_admitted'
+    ones = kind_gate({'kind': 'ones16', 'start': 0, 'end': -2, 'at': -2, 'byte_order': 'be'}, 5)
+    good = bytes([0x52, 0, 4]) + ones16_bytes(bytes([0x52, 0, 4]), 'big')
+    assert admits(ones, good) == 'r_block'
+    assert all(ones.check(good[:n])['decision'] == 'refuse' for n in range(len(good)))
+
+
+def test_the_new_kinds_admit_nothing_that_no_entry_admits_and_deny_still_wins():
+    ck = {'kind': 'ones16', 'start': 0, 'end': -2, 'at': -2, 'byte_order': 'be'}
+    g = kind_gate(ck, 5)
+    other = bytes([0x41, 0, 4])
+    assert refusal(g, other + ones16_bytes(other, 'big'))['refusal'] == 'not_admitted'
+    d = demo()
+    d['schema_version'] = '1.2.0'
+    layout(d, 'blk_req')['checksum'] = ck
+    entry(d, 'r_block')['match']['where'][1] = {'frame_length': [5, 5]}
+    d['deny'].append(w({'id': 'd_new_kind', 'match': {'kind': 'structured', 'layout': 'blk_req',
+                                                      'where': [{'field': 'addr', 'equals': 0}]}}))
+    g = gate(proto=d)
+    zero, one = bytes([0x52, 0, 4]), bytes([0x52, 1, 4])
+    denied = refusal(g, zero + ones16_bytes(zero, 'big'))
+    assert (denied['refusal'], denied['deny']) == ('denied', 'd_new_kind')
+    assert admits(g, one + ones16_bytes(one, 'big')) == 'r_block'
+    # a frame of the write set only is refused on the read path
+    d = demo()
+    d['schema_version'] = '1.2.0'
+    layout(d, 'blk_write')['checksum'] = {'kind': 'inv_sum8_plus', 'start': 0, 'end': -1, 'at': -1, 'constant': 3}
+    body = bytes([0x57, 0, 2, 1, 2])
+    f = body + bytes([((255 - sum(body)) + 3) & 0xFF])
+    assert admits(gate('write', proto=d), f) == 'w_block'
+    assert refusal(gate('read', proto=d), f)['refusal'] == 'not_admitted'
+
+
+NEW_KINDS = [{'kind': 'ones16', 'start': 0, 'end': -2, 'at': -2, 'byte_order': 'be'},
+             {'kind': 'inv_sum8_plus', 'start': 0, 'end': -1, 'at': -1, 'constant': 1}]
+
+
+@pytest.mark.parametrize('ck', NEW_KINDS)
+def test_the_loader_needs_schema_1_2_0_for_a_new_kind(ck):
+    def at(version):
+        def edit(d):
+            d['schema_version'] = version
+            d['frame_layouts'].append(w({'key': 'unused', 'kind': 'binary', 'fields': OP3, 'checksum': ck}))
+        return edit
+    assert problems_after(at('1.2.0')) == []
+    refused(at('1.1.0'), 'unused', ck['kind'])
+    refused(at('1.1.0'), 'unused', '1.2.0')
+    with pytest.raises(pg.RuleError):
+        d = demo()
+        at('0.3.31')(d)
+        pg.load(d)
+
+
+@pytest.mark.parametrize('version', ['1.1.0', '1.2.0'])
+def test_the_loader_refuses_an_unknown_checksum_kind_and_names_the_layout(version):
+    def edit(d):
+        d['schema_version'] = version
+        d['frame_layouts'].append(w({'key': 'unused', 'kind': 'binary', 'fields': OP3,
+                                     'checksum': {'kind': 'crc8', 'start': 0, 'end': -1, 'at': -1}}))
+    refused(edit, 'unused', 'crc8')
+    d = demo()
+    edit(d)
+    with pytest.raises(pg.RuleError, match='unused'):
+        pg.load(d)
+
+
 def test_a_nested_payload_that_does_not_parse_does_not_match():
     d = demo()
     entry(d, 'r_ctl')['match']['where'] = [{'payload': [{'field': 'sel', 'equals': 1}]}]

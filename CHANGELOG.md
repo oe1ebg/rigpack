@@ -4,6 +4,11 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **gate:** the gate and the reference twin check the checksum kinds `ones16` and `inv_sum8_plus` of protocol schema 1.2.0
+  instead of refusing them; a pack must declare schema 1.2.0 or later, and an unknown kind stays refused. The request-write
+  reader checks the declared kind too. The new kinds only decide whether a frame matches a layout. toypacket has three
+  made-up layouts of them.
+
 - **cli:** `report` writes one support report file for a pack developer, from a radio file or from one read-only
   session with a radio (schema `support_report`): versions, identity, public device-info entries, check findings
   without texts, unseen undecoded ranges, unexplained frames and the exchange log, with no frame bytes, secrets,

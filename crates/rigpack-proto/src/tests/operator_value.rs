@@ -122,6 +122,16 @@ fn every_loader_refusal_names_the_slot_and_the_reason() {
         |v| v["frame_layouts"][0]["checksum"]["kind"] = json!("crc16"),
         "cannot be recomputed",
     );
+    // the kinds of schema 1.2.0 are checked by the gate, but the operator values do not recompute them (issue 473)
+    for kind in ["ones16", "inv_sum8_plus"] {
+        refused(
+            |v| {
+                v["schema_version"] = json!("1.2.0");
+                v["frame_layouts"][0]["checksum"]["kind"] = json!(kind);
+            },
+            kind,
+        );
+    }
 }
 
 #[test]

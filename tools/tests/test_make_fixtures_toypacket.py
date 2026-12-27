@@ -315,11 +315,42 @@ def test_the_gate_corpus_is_deterministic_and_its_twin_decisions_are_recomputed_
     assert kinds == {'denied', 'not_admitted', 'opt_in_disabled', 'bound_exceeded'}
     entries = {c['twin']['entry'] for c in corpus['cases'] if c['twin']['decision'] == 'admit'}
     assert entries == {'rd_enter', 'rd_ident', 'rd_block', 'rd_entry', 'rd_leave', 'wr_announce', 'wr_block',
-                       'wr_clock', 'wr_stamp', 'rd_live_get', 'wr_live_set', 'cr_unlock', 'cr_relock'}
+                       'wr_clock', 'wr_stamp', 'rd_live_get', 'wr_live_set', 'cr_unlock', 'cr_relock',
+                       'rd_ones16_be', 'rd_ones16_le', 'rd_invsum'}
     assert all(c['twin']['refinement'] is False for c in corpus['cases'] if c['twin']['decision'] == 'admit')
     denied = {c['twin']['deny'] for c in corpus['cases'] if c['twin'].get('refusal') == 'denied'}
     assert denied == {'dn_enter_other', 'dn_leave_unsafe'}
     assert len(corpus['cases']) == len(tp.gate_frames()) * len(tp.GATE_CONFIGS)
+
+
+def test_the_checksum_kind_frames_have_good_and_bad_cases_of_both_kinds_and_orders(files):
+    """Schema 1.2.0 (issue 473): the corpus admits good frames of each new kind, odd and even spans, both byte orders,
+    and refuses a frame with one wrong checksum byte. The frame builders know no twin: a known value is checked by hand."""
+    assert tp.ones16_bytes(b'\x01\x02\x03\x04', 'big') == b'\xfb\xf9'
+    assert tp.ones16_bytes(b'\x01\x02\x03', 'big') == b'\xfb\xfd'
+    assert tp.ones16_bytes(b'\x01\x02\x03', 'little') == b'\xfb\xfd'
+    assert tp.ones16_bytes(b'\xff\xff\xff\xff\x00\x01', 'big') == b'\xff\xfe'
+    assert tp.inv_sum8_plus_frame(b'\x01')[-1] == (255 - 0xC4 + 90) & 0xFF
+    corpus = json.loads(files['toypacket/gate/corpus.json'])
+    admitted = {}
+    for c in corpus['cases']:
+        if c['twin']['decision'] == 'admit' and c['twin']['entry'] in ('rd_ones16_be', 'rd_ones16_le', 'rd_invsum'):
+            admitted.setdefault(c['twin']['entry'], set()).add(len(bytes.fromhex(c['frame'])))
+    assert set(admitted) == {'rd_ones16_be', 'rd_ones16_le', 'rd_invsum'}
+    for entry in ('rd_ones16_be', 'rd_ones16_le'):
+        assert any(n % 2 == 0 for n in admitted[entry]) and any(n % 2 == 1 for n in admitted[entry])
+    frames = [f for _, f in tp.checksum_kind_frames()]
+    for sync in (tp.CK_BE_SYNC, tp.CK_LE_SYNC, tp.CK_INV_SYNC):
+        assert any(f[:1] == bytes([sync]) for f in frames)
+    # a frame with one wrong checksum byte is refused in every configuration
+    for c in corpus['cases']:
+        f = bytes.fromhex(c['frame'])
+        if c['class'] == 'broken_framing' and f[:1] in (b'\xc1', b'\xc2', b'\xc3') and len(f) >= 3:
+            ck = len(f) - (1 if f[0] == 0xC3 else 2)
+            good = (tp.inv_sum8_plus_frame(f[1:ck]) if f[0] == 0xC3
+                    else tp.ones16_frame(f[0], 'be' if f[0] == 0xC1 else 'le', f[1:ck]))
+            if f != good:
+                assert c['twin']['decision'] == 'refuse', c
 
 
 def test_the_lcg_and_the_frame_builders_are_stable():
@@ -1382,9 +1413,9 @@ def test_the_ble_run_scenarios_list_their_events_and_are_in_the_manifest(files):
     assert not fixtures['write_events/02-write-gatt.json']['driver']['events']
 
 
-def test_the_toypacket_protocol_declares_schema_1_0_0_with_a_ble_link():
+def test_the_toypacket_protocol_declares_schema_1_2_0_with_a_ble_link():
     doc = json.loads((ROOT / 'packs' / 'toypacket' / 'spec' / 'protocol.json').read_text(encoding='utf-8'))
-    assert doc['schema_version'] == '1.0.0'
+    assert doc['schema_version'] == '1.2.0'
     assert doc['ble']['min_mtu'] == 23 and doc['ble']['write_kind'] == 'without_response'
 
 

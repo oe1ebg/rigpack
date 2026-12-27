@@ -232,6 +232,17 @@ fn a_slot_whose_checksum_cannot_be_recomputed_is_refused() {
         "pass_key",
         "cannot be recomputed",
     );
+    // the kinds of schema 1.2.0 are checked by the gate, but the unlock fill does not recompute them (issue 473)
+    for kind in ["ones16", "inv_sum8_plus"] {
+        refused(
+            |v| {
+                v["schema_version"] = json!("1.2.0");
+                v["frame_layouts"][0]["checksum"]["kind"] = json!(kind);
+            },
+            "pass_key",
+            kind,
+        );
+    }
 }
 
 #[test]

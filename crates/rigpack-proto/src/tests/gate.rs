@@ -829,35 +829,294 @@ fn checksum_and_payload_spans_that_leave_the_frame_do_not_match() {
     assert_eq!(admits(&g, &rd(0, 4)), "r_block");
 }
 
-/// Schema 1.2.0 admits two checksum kinds that the kit does not compute yet (issue 473): the rules and the protocol
-/// refuse them at load, whatever version the dictionary declares, also in a layout that no entry names.
+// ---- the checksum kinds of schema 1.2.0 (issue 473)
+
+/// The two checksum bytes of `span` as ones16: written here with plain loops, apart from the gate's arithmetic.
+fn ones16(span: &[u8], le: bool) -> [u8; 2] {
+    let mut data = span.to_vec();
+    if data.len() % 2 == 1 {
+        data.push(0);
+    }
+    let mut total: u32 = 0;
+    for w in data.chunks(2) {
+        total += if le {
+            u32::from(w[1]) << 8 | u32::from(w[0])
+        } else {
+            u32::from(w[0]) << 8 | u32::from(w[1])
+        };
+    }
+    while total > 0xffff {
+        total = (total & 0xffff) + (total >> 16);
+    }
+    let ck = !(total as u16);
+    if le {
+        ck.to_le_bytes()
+    } else {
+        ck.to_be_bytes()
+    }
+}
+
+/// A read request `52 addr len` sealed with a ones16 checksum over `start..3`, in the order `le`.
+fn rd_ones16(addr: u8, len: u8, start: usize, le: bool) -> Vec<u8> {
+    let mut f = vec![0x52, addr, len];
+    f.extend(ones16(&f[start..], le));
+    f
+}
+
+/// A read request sealed with an inv_sum8_plus byte.
+fn rd_inv(addr: u8, len: u8, constant: u8) -> Vec<u8> {
+    let mut f = vec![0x52, addr, len];
+    f.push((255 - sum(&f)).wrapping_add(constant));
+    f
+}
+
+/// A gate whose `blk_req` layout has the checksum `ck` at schema `version`; `r_block` takes frames of `len` bytes.
+fn with_kind(path: GatePath, ck: Value, len: u64) -> Gate<DemoPack> {
+    variant(path, |v| {
+        v["schema_version"] = json!("1.2.0");
+        layout_mut(v, "blk_req")["checksum"] = ck;
+        entry_mut(v, "r_block")["match"]["where"][1] = json!({"frame_length": [len, len]});
+    })
+}
+
 #[test]
-fn the_loader_refuses_the_checksum_kinds_that_the_kit_does_not_check() {
-    for version in ["1.1.0", "1.2.0"] {
-        for ck in [
-            json!({"kind": "ones16", "start": 0, "end": -2, "at": -2, "byte_order": "be"}),
-            json!({"kind": "inv_sum8_plus", "start": 0, "end": -1, "at": -1, "constant": 1}),
-        ] {
-            let mut v = demo_json();
-            v["schema_version"] = json!(version);
-            let mut unused = layout_mut(&mut v, "blk_req").clone();
-            unused["key"] = json!("unused");
-            unused["checksum"] = ck.clone();
-            v["frame_layouts"].as_array_mut().unwrap().push(unused);
-            for e in [
-                Rules::load(&v).unwrap_err(),
-                crate::Protocol::from_value(&v).unwrap_err(),
-            ] {
-                let ProtoError::Rules { id, message } = e else {
-                    panic!("not refused by the rules check: {e:?}")
-                };
-                let kind = ck["kind"].as_str().unwrap();
-                assert_eq!(id, "unused");
-                assert!(
-                    message.starts_with(&format!("the checksum kind {kind} is not supported yet")),
-                    "{version}: {message}"
+fn a_ones16_checksum_decides_the_match_for_both_orders_and_span_lengths() {
+    for le in [false, true] {
+        let order = if le { "le" } else { "be" };
+        // the span of three bytes (odd) and of two (even)
+        for start in [0usize, 1] {
+            let ck =
+                json!({"kind": "ones16", "start": start, "end": -2, "at": -2, "byte_order": order});
+            let g = with_kind(Read, ck, 5);
+            let good = rd_ones16(0, 4, start, le);
+            assert_eq!(admits(&g, &good), "r_block", "{order} {start}");
+            // one changed checksum byte, one changed span byte, the checksum bytes in the other order
+            for at in [3, 4] {
+                let mut bad = good.clone();
+                bad[at] ^= 1;
+                assert_eq!(
+                    refuses(&g, &bad),
+                    not_admitted(Read),
+                    "{order} {start} {at}"
                 );
             }
+            let mut bad = good.clone();
+            bad[2] ^= 1;
+            assert_eq!(refuses(&g, &bad), not_admitted(Read));
+            let mut swapped = good.clone();
+            swapped.swap(3, 4);
+            assert_ne!(good, swapped);
+            assert_eq!(refuses(&g, &swapped), not_admitted(Read));
+        }
+    }
+}
+
+#[test]
+fn a_ones16_checksum_folds_every_carry_and_counts_a_stored_checksum_inside_the_span_as_zero() {
+    // 0xffff + 0xffff + 0x0001 = 0x1ffff needs a second fold; the sum 0 and the sum 0xffff have no special case
+    for (frame, ok) in [
+        (vec![0xff, 0xff, 0xff, 0xff, 0x00, 0x01, 0xff, 0xfe], true),
+        (vec![0x00, 0x00, 0xff, 0xff], true),
+        (vec![0xff, 0xff, 0x00, 0x00], true),
+        (vec![0xff, 0xff, 0xff, 0xff], false),
+    ] {
+        let n = frame.len() as i64;
+        for order in ["be", "le"] {
+            let ck =
+                json!({"kind": "ones16", "start": 0, "end": -2, "at": -2, "byte_order": order});
+            let g = variant(Read, |v| {
+                v["schema_version"] = json!("1.2.0");
+                layout_mut(v, "blk_req")["checksum"] = ck;
+                set_where(v, "r_block", json!([{"frame_length": [n, n]}]));
+            });
+            assert_eq!(g.check(&frame).is_ok(), ok, "{frame:02x?} {order}");
+        }
+    }
+    // the stored checksum is the third and fourth byte of a span that covers the whole frame
+    let g = variant(Read, |v| {
+        v["schema_version"] = json!("1.2.0");
+        layout_mut(v, "blk_req")["checksum"] =
+            json!({"kind": "ones16", "start": 0, "end": -1, "at": 2, "byte_order": "be"});
+        set_where(v, "r_block", json!([{"frame_length": [5, 5]}]));
+    });
+    // the span is the first four bytes: 0x5201 + 0x0000 (the stored bytes count as zero) = 0x5201, stored as 0xadfe
+    assert_eq!(admits(&g, &[0x52, 0x01, 0xad, 0xfe, 0x04]), "r_block");
+    assert_eq!(
+        refuses(&g, &[0x52, 0x01, 0xad, 0xfd, 0x04]),
+        not_admitted(Read)
+    );
+}
+
+#[test]
+fn an_inv_sum8_plus_checksum_inverts_the_sum_first_and_then_adds_the_constant() {
+    for constant in [0u8, 1, 90, 255] {
+        let ck =
+            json!({"kind": "inv_sum8_plus", "start": 0, "end": -1, "at": -1, "constant": constant});
+        let g = with_kind(Read, ck, 4);
+        let good = rd_inv(0, 4, constant);
+        assert_eq!(admits(&g, &good), "r_block", "{constant}");
+        // the plain sum8 byte, the byte of NOT(sum + constant), one changed span byte
+        let mut plain = good.clone();
+        plain[3] = sum(&good[..3]);
+        let mut not_plus = good.clone();
+        not_plus[3] = !sum(&good[..3]).wrapping_add(constant);
+        let mut span = good.clone();
+        span[2] ^= 1;
+        for bad in [plain, not_plus, span] {
+            if bad != good {
+                assert_eq!(refuses(&g, &bad), not_admitted(Read), "{constant}");
+            }
+        }
+    }
+    // a span of the first byte only
+    let ck = json!({"kind": "inv_sum8_plus", "start": 0, "end": 1, "at": -1, "constant": 5});
+    let g = variant(Read, |v| {
+        v["schema_version"] = json!("1.2.0");
+        layout_mut(v, "blk_req")["checksum"] = ck;
+        set_where(v, "r_block", json!([{"frame_length": [4, 4]}]));
+    });
+    // the span is the first byte only (0x52): 0x52 inverts to 0xad, plus 5 is 0xb2
+    assert_eq!(admits(&g, &[0x52, 0, 0, 0xb2]), "r_block");
+    assert_eq!(refuses(&g, &[0x52, 0, 0, 0xad]), not_admitted(Read));
+    // the stored byte inside the span is summed as it is: 0x52 + 0x00 + 0x00 + x, x = !(0x52 + x)
+    // is 0xff - 0x52 - x, so 2x = 0xad (odd): no byte satisfies it and no frame matches
+    let g = with_kind(
+        Read,
+        json!({"kind": "inv_sum8_plus", "start": 0, "end": 4, "at": 3, "constant": 0}),
+        4,
+    );
+    let g1 = variant(Read, |v| {
+        v["schema_version"] = json!("1.2.0");
+        layout_mut(v, "blk_req")["checksum"] =
+            json!({"kind": "inv_sum8_plus", "start": 0, "end": 4, "at": 3, "constant": 1});
+        set_where(v, "r_block", json!([{"frame_length": [4, 4]}]));
+    });
+    // constant 1: x = 255 - (0x52 + x) + 1, so 2x = 0xae and x = 0x57
+    assert_eq!(admits(&g1, &[0x52, 0, 0, 0x57]), "r_block");
+    assert_eq!(refuses(&g1, &[0x52, 0, 0, 0xb2]), not_admitted(Read));
+    for x in 0..=255u8 {
+        assert!(g.check(&[0x52, 0, 0, x]).is_err(), "{x}");
+    }
+}
+
+#[test]
+fn a_frame_too_short_for_the_span_or_the_stored_checksum_does_not_match() {
+    let ones = with_kind(
+        Read,
+        json!({"kind": "ones16", "start": 0, "end": -2, "at": -2, "byte_order": "be"}),
+        5,
+    );
+    // a frame that is cut leaves the span or the stored checksum
+    let good = rd_ones16(0, 4, 0, false);
+    assert_eq!(admits(&ones, &good), "r_block");
+    for cut in 0..good.len() {
+        assert!(ones.check(&good[..cut]).is_err(), "{cut}");
+    }
+    for ck in [
+        json!({"kind": "ones16", "start": 0, "end": 99, "at": -2, "byte_order": "be"}),
+        json!({"kind": "ones16", "start": 0, "end": -2, "at": -1, "byte_order": "be"}),
+        json!({"kind": "ones16", "start": 0, "end": -2, "at": 99, "byte_order": "be"}),
+        json!({"kind": "ones16", "start": 3, "end": 1, "at": -2, "byte_order": "be"}),
+        json!({"kind": "inv_sum8_plus", "start": 0, "end": 99, "at": -1, "constant": 0}),
+        json!({"kind": "inv_sum8_plus", "start": 0, "end": -1, "at": 99, "constant": 0}),
+    ] {
+        for f in [rd_ones16(0, 4, 0, false), rd_inv(0, 4, 0)] {
+            let g = with_kind(Read, ck.clone(), f.len() as u64);
+            assert_eq!(refuses(&g, &f), not_admitted(Read), "{ck} {f:02x?}");
+        }
+    }
+}
+
+#[test]
+fn the_new_kinds_admit_nothing_that_no_entry_admits_and_deny_still_wins() {
+    let ck = json!({"kind": "ones16", "start": 0, "end": -2, "at": -2, "byte_order": "be"});
+    // a correct checksum of a new kind, but no entry matches the op byte
+    let g = with_kind(Read, ck.clone(), 5);
+    let mut other = vec![0x41, 0, 4];
+    other.extend(ones16(&other, false));
+    assert_eq!(refuses(&g, &other), not_admitted(Read));
+    // a deny entry on the same layout wins over the allow entry whose layout uses the new kind
+    let g = variant(Read, |v| {
+        v["schema_version"] = json!("1.2.0");
+        layout_mut(v, "blk_req")["checksum"] = ck.clone();
+        entry_mut(v, "r_block")["match"]["where"][1] = json!({"frame_length": [5, 5]});
+        v["deny"].as_array_mut().unwrap().push(json!({
+            "id": "d_new_kind",
+            "match": {"kind": "structured", "layout": "blk_req", "where": [{"field": "addr", "equals": 0}]},
+            "evidence": "?", "source": ["capture"]
+        }));
+    });
+    assert_eq!(
+        refuses(&g, &rd_ones16(0, 4, 0, false)),
+        denied("d_new_kind")
+    );
+    assert_eq!(admits(&g, &rd_ones16(1, 4, 0, false)), "r_block");
+    // a frame of the write set only is refused on the read path, with a new kind as well
+    let inv = |path| {
+        variant(path, |v| {
+            v["schema_version"] = json!("1.2.0");
+            layout_mut(v, "blk_write")["checksum"] =
+                json!({"kind": "inv_sum8_plus", "start": 0, "end": -1, "at": -1, "constant": 3});
+        })
+    };
+    let mut f = vec![0x57, 0, 2, 1, 2];
+    f.push((255 - sum(&f)).wrapping_add(3));
+    assert_eq!(admits(&inv(Write), &f), "w_block");
+    assert_eq!(refuses(&inv(Read), &f), not_admitted(Read));
+}
+
+/// The loader checks the kinds of schema 1.2.0: they need that version, an unknown kind never loads, and both
+/// refusals name the layout, also for a layout that no entry names.
+#[test]
+fn the_loader_needs_schema_1_2_0_for_a_new_kind_and_refuses_an_unknown_kind() {
+    let kinds = [
+        json!({"kind": "ones16", "start": 0, "end": -2, "at": -2, "byte_order": "be"}),
+        json!({"kind": "inv_sum8_plus", "start": 0, "end": -1, "at": -1, "constant": 1}),
+    ];
+    let with = |version: &str, ck: &Value| {
+        let mut v = demo_json();
+        v["schema_version"] = json!(version);
+        let mut unused = layout_mut(&mut v, "blk_req").clone();
+        unused["key"] = json!("unused");
+        unused["checksum"] = ck.clone();
+        v["frame_layouts"].as_array_mut().unwrap().push(unused);
+        v
+    };
+    for ck in &kinds {
+        let kind = ck["kind"].as_str().unwrap();
+        let ok = with("1.2.0", ck);
+        assert!(Rules::load(&ok).is_ok(), "{kind}");
+        assert!(crate::Protocol::from_value(&ok).is_ok(), "{kind}");
+        let old = with("1.1.0", ck);
+        for e in [
+            Rules::load(&old).unwrap_err(),
+            crate::Protocol::from_value(&old).unwrap_err(),
+        ] {
+            let ProtoError::Rules { id, message } = e else {
+                panic!("not refused by the rules check: {e:?}")
+            };
+            assert_eq!(id, "unused");
+            assert!(
+                message.contains(kind) && message.contains("1.2.0"),
+                "{message}"
+            );
+            assert!(!message.contains("not supported yet"), "{message}");
+        }
+    }
+    for version in ["1.1.0", "1.2.0"] {
+        let bad = with(
+            version,
+            &json!({"kind": "crc8", "start": 0, "end": -1, "at": -1}),
+        );
+        for e in [
+            Rules::load(&bad).unwrap_err(),
+            crate::Protocol::from_value(&bad).unwrap_err(),
+        ] {
+            let ProtoError::Rules { id, message } = e else {
+                panic!("not refused by the rules check: {e:?}")
+            };
+            assert_eq!(id, "unused");
+            assert!(message.contains("crc8"), "{message}");
         }
     }
 }

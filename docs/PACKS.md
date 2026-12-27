@@ -940,8 +940,11 @@ mark. `docs/SAFETY.md` has the invariants.
   `byte_order`), an optional `length` field with an `adjust` (frame length = value + adjust), an optional `checksum`
   (`sum8`: the byte at `at` is the sum of `start`..`end`, modulo 256) and an optional `payload` span with a nested
   `layout`. Schema 1.2.0 also admits the checksum kinds `ones16` (with `byte_order`) and `inv_sum8_plus` (with
-  `constant`); the schema states their arithmetic. The loader refuses both, because the kit does not check them yet (issue
-  473). Negative offsets of the checksum and payload count from the end. `text`: `terminator`, `separator` and
+  `constant`); the schema states their arithmetic. The gate checks both: `ones16` is the inverted 16-bit ones' complement
+  sum of the words of the span in `byte_order` (a stored checksum byte inside the span counts as zero, an odd span ends
+  with a zero byte), `inv_sum8_plus` is the inverted 8-bit sum plus `constant`, modulo 256. A dictionary below schema 1.2.0
+  that uses one of them, and an unknown kind, does not load. The unlock fill and the operator values do not recompute
+  them yet and refuse a layout chain with one; the padded fixed framing keeps `sum8` only. Negative offsets of the checksum and payload count from the end. `text`: `terminator`, `separator` and
   `value_type` (`text` or `decimal`); the fields are `key` and `value`.
 - **`read_allowlist`, `write_set`, `deny`**: entries with a unique `id` (unique across the four lists) and a `match`:
   `literal` (`bytes`, hex, whole frame), `regex` (`pattern`, the portable subset: printable ASCII, `.`, groups, `|`,

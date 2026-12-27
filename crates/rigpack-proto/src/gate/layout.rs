@@ -87,6 +87,12 @@ pub(crate) struct ChecksumDef {
     start: i64,
     end: i64,
     at: i64,
+    /// The byte order of the words and of the stored checksum of `ones16` (schema 1.2.0).
+    #[serde(default)]
+    byte_order: Option<String>,
+    /// The constant of `inv_sum8_plus` (schema 1.2.0).
+    #[serde(default)]
+    constant: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -221,8 +227,15 @@ fn parse_binary<'a>(
         if a < 0 || a >= n as i64 {
             return None;
         }
-        let sum = frame[s..e].iter().fold(0u8, |x, &y| x.wrapping_add(y));
-        if sum != frame[a as usize] {
+        // the one arithmetic of every kind, shared with the request-write reader; an unknown kind never holds
+        if !crate::request_write::checksum_holds(
+            &c.kind,
+            c.byte_order.as_deref(),
+            c.constant,
+            frame,
+            (s, e),
+            a as usize,
+        ) {
             return None;
         }
     }

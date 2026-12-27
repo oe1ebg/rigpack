@@ -69,9 +69,82 @@ struct LengthDef {
 
 #[derive(Debug, Clone, Deserialize)]
 struct ChecksumDef {
+    #[serde(default = "sum8_kind")]
+    kind: String,
     start: i64,
     end: i64,
     at: i64,
+    /// The byte order of the words of `ones16` (schema 1.2.0).
+    #[serde(default)]
+    byte_order: Option<String>,
+    /// The constant of `inv_sum8_plus` (schema 1.2.0).
+    #[serde(default)]
+    constant: Option<i64>,
+}
+
+fn sum8_kind() -> String {
+    "sum8".to_string()
+}
+
+/// The schema version that introduced the checksum kinds `ones16` and `inv_sum8_plus`.
+const NEW_CHECKSUM_KINDS_SINCE: (u64, u64, u64) = (1, 2, 0);
+
+/// Whether the checksum of a binary frame layout holds for `frame`: the one arithmetic of every checksum kind that the
+/// kit checks (`sum8`, `ones16`, `inv_sum8_plus`). `span` is the checked byte range and `at` the offset of the stored
+/// checksum; both were resolved against the frame length already. A stored checksum or a span that does not lie inside
+/// the frame never holds, and neither does a kind that is not one of the three.
+pub(crate) fn checksum_holds(
+    kind: &str,
+    byte_order: Option<&str>,
+    constant: Option<i64>,
+    frame: &[u8],
+    span: (usize, usize),
+    at: usize,
+) -> bool {
+    let (s, e) = span;
+    if s > e || e > frame.len() {
+        return false;
+    }
+    let sum8 = || frame[s..e].iter().fold(0u8, |x, &y| x.wrapping_add(y));
+    match kind {
+        "sum8" => frame.get(at) == Some(&sum8()),
+        "inv_sum8_plus" => {
+            let c = constant.unwrap_or(0).rem_euclid(256) as u8;
+            frame.get(at) == Some(&(!sum8()).wrapping_add(c))
+        }
+        "ones16" => {
+            let Some(stored) = frame.get(at..at + 2) else {
+                return false;
+            };
+            let le = byte_order == Some("le");
+            // a byte of the stored checksum that lies inside the span counts as zero; an odd span ends with a zero byte
+            let byte = |j: usize| {
+                if j >= e || j == at || j == at + 1 {
+                    0
+                } else {
+                    u32::from(frame[j])
+                }
+            };
+            let mut sum: u32 = 0;
+            let mut i = s;
+            while i < e {
+                let (b0, b1) = (byte(i), byte(i + 1));
+                sum += if le { (b1 << 8) | b0 } else { (b0 << 8) | b1 };
+                i += 2;
+            }
+            while sum > 0xFFFF {
+                sum = (sum & 0xFFFF) + (sum >> 16);
+            }
+            let want = !(sum as u16);
+            let got = if le {
+                u16::from_le_bytes([stored[0], stored[1]])
+            } else {
+                u16::from_be_bytes([stored[0], stored[1]])
+            };
+            want == got
+        }
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -153,8 +226,14 @@ impl LayoutDef {
             if a < 0 || a >= n as i64 {
                 return None;
             }
-            let sum = frame[s..e].iter().fold(0u8, |x, &y| x.wrapping_add(y));
-            if sum != frame[a as usize] {
+            if !checksum_holds(
+                &c.kind,
+                c.byte_order.as_deref(),
+                c.constant,
+                frame,
+                (s, e),
+                a as usize,
+            ) {
                 return None;
             }
         }
@@ -514,6 +593,33 @@ pub(crate) fn load(v: &Value) -> Result<RequestWriteSet> {
             &f.request_write[0].key,
             "request_write needs a schema_version of 0.3.15 or above".to_string(),
         ));
+    }
+    for l in &f.frame_layouts {
+        let Some(c) = &l.checksum else { continue };
+        let known = match c.kind.as_str() {
+            "sum8" => None,
+            "ones16" | "inv_sum8_plus" => Some(true),
+            other => {
+                return Err(spec_err(
+                    &f.request_write[0].key,
+                    format!(
+                        "the layout {:?} has the unknown checksum kind {other:?}",
+                        l.key
+                    ),
+                ))
+            }
+        };
+        if known.is_some()
+            && !crate::link::version_of(v).is_some_and(|x| x >= NEW_CHECKSUM_KINDS_SINCE)
+        {
+            return Err(spec_err(
+                &f.request_write[0].key,
+                format!(
+                    "the layout {:?} uses the checksum kind {}, which needs a schema_version of 1.2.0 or above",
+                    l.key, c.kind
+                ),
+            ));
+        }
     }
     let layouts: Arc<Layouts> = Arc::new(
         f.frame_layouts

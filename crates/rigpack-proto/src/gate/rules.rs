@@ -236,6 +236,8 @@ fn hex(s: &str) -> Option<Vec<u8>> {
 struct Loader {
     problems: Vec<(String, String)>,
     layouts: BTreeMap<String, Layout>,
+    /// The dictionary declares schema 1.2.0 or later, which admits the checksum kinds `ones16` and `inv_sum8_plus`.
+    new_kinds: bool,
 }
 
 impl Loader {
@@ -277,12 +279,15 @@ impl Loader {
                     )),
                 }
             }
-            // the parser computes sum8 only: another kind must never load and then go unchecked
-            if let Some(c) = checksum.as_ref().filter(|c| c.kind != "sum8") {
+            // an unknown kind was refused before the schema; a new kind needs schema 1.2.0
+            if let Some(c) = checksum
+                .as_ref()
+                .filter(|c| !self.new_kinds && NEW_KINDS.contains(&c.kind.as_str()))
+            {
                 problems.push((
                     key.clone(),
                     format!(
-                        "the checksum kind {} is not supported yet, this kit checks only sum8 (issue 473)",
+                        "the checksum kind {} needs a schema_version of 1.2.0 or above",
                         c.kind
                     ),
                 ));
@@ -668,6 +673,28 @@ impl Loader {
     }
 }
 
+/// The checksum kinds that schema 1.2.0 added to a binary frame layout.
+const NEW_KINDS: [&str; 2] = ["ones16", "inv_sum8_plus"];
+
+/// An unknown checksum kind of a frame layout, refused before the schema so that the error names the layout. A layout
+/// without a checksum, or whose key or kind is not a string, is left to the schema.
+pub(crate) fn checksum_kinds(v: &Value) -> Result<()> {
+    let layouts = v["frame_layouts"].as_array().map_or(&[][..], Vec::as_slice);
+    for lay in layouts {
+        let (Some(key), Some(kind)) = (lay["key"].as_str(), lay["checksum"]["kind"].as_str())
+        else {
+            continue;
+        };
+        if kind != "sum8" && !NEW_KINDS.contains(&kind) {
+            return Err(ProtoError::Rules {
+                id: key.to_string(),
+                message: format!("the checksum kind {kind} is not a known kind"),
+            });
+        }
+    }
+    Ok(())
+}
+
 fn spec_err(message: String) -> ProtoError {
     ProtoError::Spec {
         step: "protocol.json".to_string(),
@@ -679,6 +706,7 @@ impl Rules {
     /// The rules of a protocol dictionary: validated against the kit schema, then checked. The first problem is the
     /// error; it names the entry id.
     pub(crate) fn load(v: &Value) -> Result<Rules> {
+        checksum_kinds(v)?;
         rigpack_spec::schema::validate(SCHEMA, v, "protocol.json")
             .map_err(|e| spec_err(e.to_string()))?;
         let raw: Raw = serde_json::from_value(v.clone()).map_err(|e| spec_err(e.to_string()))?;
@@ -686,6 +714,7 @@ impl Rules {
         let mut l = Loader {
             problems: Vec::new(),
             layouts: BTreeMap::new(),
+            new_kinds: crate::link::version_of(v).is_some_and(|x| x >= (1, 2, 0)),
         };
         l.layouts(raw.frame_layouts);
         let versioned = !crate::link::version_of(v).is_some_and(|x| x < (0, 3, 22));

@@ -84,10 +84,13 @@ fn the_length_field_and_the_checksum_start_are_checked_once() {
 
 #[test]
 fn the_schema_refuses_bad_members() {
-    let edits: [fn(&mut Value); 5] = [
+    let edits: [fn(&mut Value); 7] = [
         |v| v["framings"][1]["pad_byte"] = json!("5a5a"),
         |v| v["framings"][1]["pad_byte"] = json!("zz"),
         |v| v["framings"][1]["checksum"]["kind"] = json!("crc8"),
+        // the padded framing keeps sum8 only: the kinds of schema 1.2.0 are no option here
+        |v| v["framings"][1]["checksum"]["kind"] = json!("ones16"),
+        |v| v["framings"][1]["checksum"]["kind"] = json!("inv_sum8_plus"),
         |v| v["framings"][1]["extra"] = json!(1),
         |v| v["framings"][1]["length_width"] = json!(3),
     ];
