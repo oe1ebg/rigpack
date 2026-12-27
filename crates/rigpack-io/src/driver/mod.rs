@@ -910,15 +910,17 @@ fn read_gate_with<P: DriverPack + 'static>(
         ..session
     };
     let gate = match secret {
-        Some(secret) => Gate::<P>::new_with_secret(GatePath::Read, &session, secret)?,
-        None => Gate::<P>::new(GatePath::Read, &session)?,
+        Some(secret) => Gate::<P>::new_with_secret(GatePath::Read, &session, secret),
+        None => Gate::<P>::new(GatePath::Read, &session),
     };
-    Ok(Box::new(ReadGate {
-        gate,
-        identity: identity.clone(),
-        opt_in: opt_in.map(str::to_string),
-        subscribing,
-    }))
+    gate.map(|gate| {
+        Box::new(ReadGate {
+            gate,
+            identity: identity.clone(),
+            opt_in: opt_in.map(str::to_string),
+            subscribing,
+        }) as GateFn
+    })
 }
 
 /// A read-path gate of the pack type with the inputs it was built from ([`read_gate_with`]). It decides exactly as

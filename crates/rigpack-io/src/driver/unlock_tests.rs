@@ -1722,6 +1722,16 @@ fn bound_session(
     digest: Option<String>,
     secret: bool,
 ) -> (Result<super::SessionEnd, DriverError>, RadioLink) {
+    bound_session_of(Driver::<TpGate>::fns(), machine, digest, secret)
+}
+
+/// [`bound_session`] with the pack functions `pack`.
+fn bound_session_of(
+    pack: super::PackFns,
+    machine: Announcing,
+    digest: Option<String>,
+    secret: bool,
+) -> (Result<super::SessionEnd, DriverError>, RadioLink) {
     use super::step::{Core, Output};
     let mut link = RadioLink {
         radio: PacketRadio::new(locked_image(), Who::Normal).locked(LOCK_PHRASE),
@@ -1733,7 +1743,7 @@ fn bound_session(
     let admitted = admitted(GOOD).filter(|_| secret);
     let end = unlock::scoped(admitted, || {
         let mut core = Core::new(super::flow::session_on(
-            Driver::<TpGate>::fns(),
+            pack,
             "read",
             digest,
             locked_identity(),
@@ -1813,4 +1823,92 @@ fn a_write_path_session_ignores_the_bound_its_machine_reports() {
     let (end, link) = bound_session(machine, Some("0".repeat(64)), false);
     assert_eq!(end.unwrap().outcome, Ok(rigpack_proto::Outcome::Completed));
     assert!(link.sent.contains(&block_read(64, 32)));
+}
+
+/// A read gate that wraps the pack's gate and keeps none of its inputs, as a test wrapper does: it has no narrowed
+/// form of its own.
+struct Plain(super::GateFn);
+
+impl super::exchange::PathGate for Plain {
+    fn actions(
+        &self,
+        actions: Vec<rigpack_proto::Action>,
+    ) -> Result<Vec<rigpack_proto::GatedAction>, rigpack_proto::Refusal> {
+        self.0.actions(actions)
+    }
+
+    fn vendor(
+        &self,
+        request: &rigpack_proto::VendorRequest,
+    ) -> Result<rigpack_proto::GatedVendorRequest, rigpack_proto::Refusal> {
+        self.0.vendor(request)
+    }
+}
+
+fn plain_gate(
+    path: GatePath,
+    identity: &Identity,
+    narrowed: &[(&'static str, u64)],
+) -> Result<super::GateFn, rigpack_proto::ProtoError> {
+    (Driver::<TpGate>::fns().gate)(path, identity, narrowed)
+        .map(|g| Box::new(Plain(g)) as super::GateFn)
+}
+
+/// The pack's gate wrapped in [`Plain`], which cannot be built narrowed.
+fn unnarrowable_gate(
+    path: GatePath,
+    identity: &Identity,
+    narrowed: &[(&'static str, u64)],
+) -> Result<super::GateFn, rigpack_proto::ProtoError> {
+    if !narrowed.is_empty() {
+        return Err(rigpack_proto::ProtoError::Spec {
+            step: "gate".into(),
+            message: "made-up refusal of a narrowed gate".into(),
+        });
+    }
+    plain_gate(path, identity, narrowed)
+}
+
+#[test]
+fn a_gate_without_its_inputs_narrows_through_the_packs_plain_read_gate() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    let batches = vec![
+        sends(&[block_read(0, 32)]),
+        sends(&[block_read(32, 32)]),
+        sends(&[block_read(64, 32)]),
+    ];
+    let pack = super::PackFns {
+        gate: plain_gate,
+        ..Driver::<TpGate>::fns()
+    };
+    let (end, link) = bound_session_of(
+        pack,
+        Announcing::new(batches, (IMAGE_LENGTH, 64)),
+        None,
+        false,
+    );
+    let e = end.unwrap_err();
+    assert!(on_image_length(&e), "{e:?}");
+    assert!(link.sent.contains(&block_read(32, 32)));
+    assert!(!link.sent.contains(&block_read(64, 32)));
+}
+
+#[test]
+fn a_narrowed_gate_the_pack_cannot_build_ends_the_session_before_the_next_batch() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    let batches = vec![sends(&[block_read(0, 32)]), sends(&[block_read(32, 32)])];
+    let pack = super::PackFns {
+        gate: unnarrowable_gate,
+        ..Driver::<TpGate>::fns()
+    };
+    let (end, link) = bound_session_of(
+        pack,
+        Announcing::new(batches, (IMAGE_LENGTH, 64)),
+        None,
+        false,
+    );
+    let e = end.unwrap_err();
+    assert!(matches!(e, DriverError::Pack(_)), "{e:?}");
+    assert!(link.sent.contains(&block_read(0, 32)));
+    assert!(!link.sent.contains(&block_read(32, 32)));
 }

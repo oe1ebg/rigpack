@@ -745,7 +745,7 @@ impl<'a> Exchange<'a> {
             .gate
             .narrowed(&self.narrowed, unlock.map(|u| &*u.secret));
         self.setup.gate = match rebuilt {
-            Some(gate) => gate.map_err(DriverError::Pack)?,
+            Some(gate) => gate.map_err(DriverError::Pack),
             // a gate without its inputs: the pack's read gate, which is never wider than the session's
             None => super::unlock::session_gate(
                 &pack,
@@ -756,8 +756,8 @@ impl<'a> Exchange<'a> {
                 self.setup.subscribe,
                 unlock,
                 || (pack.gate)(GatePath::Read, identity, &self.narrowed),
-            )?,
-        };
+            ),
+        }?;
         Ok(())
     }
 

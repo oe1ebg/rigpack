@@ -166,19 +166,24 @@ fn with_announced_size(s: &Scenario, size: u16) -> Transcript {
 #[test]
 fn a_prepare_answer_below_the_image_size_reads_that_size_behind_the_narrowed_gate() {
     let s = scenario("success");
-    let dir = folder("narrowed");
-    let mut opener = FakeOpener::new(vec![with_announced_size(&s, 1024)]);
-    let r = Driver::<TcGate>::new(options(&dir))
-        .read_with(
-            &s.identity,
-            ReadMode::Prepared,
-            &mut opener,
-            &mut Counted(0),
-        )
-        .unwrap();
-    assert_eq!(r.image, s.image[..1024]);
-    assert_eq!(entries(&opener).len(), 1 + 1024 / 256);
-    fs::remove_dir_all(&dir).unwrap();
+    let transcript = with_announced_size(&s, 1024);
+    let mut machine = PreparedRead::read(protocol(), TcPrepared).unwrap();
+    let mut fake = transcript.stream_fake();
+    // the session itself, without the size check of the read entry (the image is shorter than the radio's size)
+    let end = run_session::<TcGate>(
+        "read",
+        SessionPath::Read,
+        &s.identity,
+        &mut machine,
+        &mut StreamLink::new(&mut fake),
+        &mut NoClock,
+    )
+    .unwrap();
+    match end.outcome {
+        Ok(rigpack_proto::Outcome::Image(image)) => assert_eq!(image, s.image[..1024]),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(fake.sent().len(), 1 + 1024 / 256);
 }
 
 /// The hooks of the toyclone prepared read, with every block read shifted by `SHIFT`: the first block read lies
