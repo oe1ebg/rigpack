@@ -939,7 +939,9 @@ mark. `docs/SAFETY.md` has the invariants.
 - **`frame_layouts`**: named layouts for structured matchers. `binary`: fields (`name`, `offset`, `width` 1, 2 or 4,
   `byte_order`), an optional `length` field with an `adjust` (frame length = value + adjust), an optional `checksum`
   (`sum8`: the byte at `at` is the sum of `start`..`end`, modulo 256) and an optional `payload` span with a nested
-  `layout`. Negative offsets of the checksum and payload count from the end. `text`: `terminator`, `separator` and
+  `layout`. Schema 1.2.0 also admits the checksum kinds `ones16` (with `byte_order`) and `inv_sum8_plus` (with
+  `constant`); the schema states their arithmetic. The loader refuses both, because the kit does not check them yet (issue
+  473). Negative offsets of the checksum and payload count from the end. `text`: `terminator`, `separator` and
   `value_type` (`text` or `decimal`); the fields are `key` and `value`.
 - **`read_allowlist`, `write_set`, `deny`**: entries with a unique `id` (unique across the four lists) and a `match`:
   `literal` (`bytes`, hex, whole frame), `regex` (`pattern`, the portable subset: printable ASCII, `.`, groups, `|`,
