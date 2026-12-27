@@ -249,7 +249,7 @@ Tests: crates/rigpack-io/src/tests/owned_hook.rs, crates/rigpack-io/tests/integr
 - **THEN** the gate, the image policy, the merge, the dry-run plan and its digest, the report and the read-back are those of a pack without the check
 
 ### Requirement: R10.19 An ending that drops the machine's unsent leave frame sends the leave frame
-The session core SHALL treat a machine whose mode is leaving or left as left only when it handed the machine's own leave frame to the link. When a session ends by an interrupt, a machine failure, a rule's error or a disconnect while the mode is leaving or left, and the machine's leave frame is still in the part of the batch that the core drops (gated and waiting, or held back for a re-lock), the core SHALL send the machine's declared leave frame once by the existing leave path: through the gate of the session's path, with the leave step's declared timeout, and with its outcome in the error. The error code SHALL stay as it was. No subscribe, cancel or re-lock frame SHALL be sent a second time because of this rule. A held-back re-lock SHALL be sent once before the leave frame, except after a disconnect. See docs/SAFETY.md.
+When a session ends in mode leaving or left and the machine's own leave frame was never handed to the link, the session core SHALL send the declared leave frame once by the existing leave path. The error code SHALL stay as it was. See docs/SAFETY.md.
 
 Tests: crates/rigpack-io/src/driver/leave_tests.rs, crates/rigpack-io/src/driver/unlock_tests.rs, crates/rigpack-io/src/driver/subscription_tests.rs, crates/rigpack-io/tests/integration/leave.rs
 
