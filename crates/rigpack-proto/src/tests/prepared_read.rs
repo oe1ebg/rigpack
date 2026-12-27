@@ -256,7 +256,7 @@ fn the_loader_refuses_a_wrong_mode_or_block_retry() {
         &json!({"block_retry": {"limit": 1, "window_ms": 0}}),
     ));
     assert!(
-        m.starts_with("prepared_read:") && m.contains("window_ms is 0"),
+        m.starts_with("prepared_read:") && m.contains("block_retry window_ms must not be 0"),
         "{m}"
     );
     for alone in ["enter_step", "leave_step"] {
@@ -368,6 +368,22 @@ fn the_enter_frame_comes_first_and_the_modes_follow_the_run() {
         a = m.feed(&line(&d), now);
     }
     assert_eq!(sends(&a), vec![line(b"L")]);
+    // the leave frame comes before the last progress: an interrupt taken there finds it sent
+    assert!(
+        matches!(
+            a[..],
+            [
+                Action::Send(_),
+                Action::Wait(_),
+                Action::Progress {
+                    done: 3,
+                    total: 3,
+                    ..
+                }
+            ]
+        ),
+        "{a:?}"
+    );
     assert_eq!(m.mode(), Mode::Leaving);
     assert!(!a.iter().any(|x| matches!(x, Action::Done(_))));
     let end = m.feed(&line(b"l"), now + 1);

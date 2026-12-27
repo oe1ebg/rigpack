@@ -7,7 +7,7 @@
 
 ## Machine
 
-Phases: enter, prepare, blocks, leave. `Machine::mode` is `None` without an enter step, then `NotEntered`, `Entered` after the enter answer, `Leaving` once the leave frame is sent and `Left` after its answer. `Machine::leave_frame` returns the pack's leave frame for the declared leave step. Because the mode is `Entered` until the machine sends its own leave frame, the session core's existing leave rule covers a failure, an interrupt and a disconnect, and sends no second frame after a normal run.
+Phases: enter, prepare, blocks, leave. `Machine::mode` is `None` without an enter step, then `NotEntered`, `Entered` after the enter answer, `Leaving` once the leave frame is sent and `Left` after its answer. `Machine::leave_frame` returns the pack's leave frame for the declared leave step. Because the mode is `Entered` until the machine sends its own leave frame, the session core's existing leave rule covers a failure, an interrupt and a disconnect, and sends no second frame after a normal run. The machine emits the progress of the last block after its leave frame: an interrupt at a progress drops the rest of the batch, and the core sends no leave frame while the mode is `Leaving`.
 
 ## Loader
 

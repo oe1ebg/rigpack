@@ -17,7 +17,7 @@ use crate::diagnostic_read::{check_size_field, read_uint};
 use crate::error::{ProtoError, Result};
 use crate::machine::{AnswerError, Core, Flow, LeaveFrame, Mode, Resolved};
 use crate::plan::{ByteOrder, FramingDef, Protocol, StepDef};
-use crate::timing::{BlockReadRetry, Repeat, MAX_RETRY};
+use crate::timing::{check_block_retry, BlockReadRetry, Repeat};
 
 /// The schema version that introduced `prepared_read`.
 const SINCE: (u64, u64, u64) = (0, 3, 20);
@@ -102,15 +102,7 @@ pub(crate) fn check(
         }
     }
     if let Some(r) = &d.block_retry {
-        if r.limit == 0 || r.limit > MAX_RETRY {
-            return Err(bad(format!(
-                "block_retry limit {} must be from 1 to {MAX_RETRY}",
-                r.limit
-            )));
-        }
-        if r.window_ms == 0 {
-            return Err(bad("block_retry window_ms is 0".to_string()));
-        }
+        check_block_retry(REGION, "block_retry", r)?;
     }
     if d.wait_ms == 0 {
         return Err(bad("wait_ms is 0".to_string()));
@@ -425,12 +417,13 @@ impl<H: PreparedHooks> PreparedRead<H> {
             }
         }
         self.attempts = 0;
-        out.push(Action::Progress {
+        let progress = Action::Progress {
             step: self.block.key.clone(),
             done: self.image.len().div_ceil(self.decl.block_size),
             total: self.blocks(total),
-        });
+        };
         if self.image.len() < total {
+            out.push(progress);
             self.next_block(total, now, out);
             return;
         }
@@ -438,9 +431,13 @@ impl<H: PreparedHooks> PreparedRead<H> {
             (Some(leave), Some(f)) => {
                 self.phase = Phase::Leave;
                 self.mode = Mode::Leaving;
+                // the leave frame goes first: an interrupt at the progress drops the rest of the batch, and the session
+                // core sends no leave frame for a machine that is already leaving
                 self.core.send(out, now, leave, f, (None, None));
+                out.push(progress);
             }
             _ => {
+                out.push(progress);
                 let img = std::mem::take(&mut self.image);
                 self.core.finish(out, Outcome::Image(img));
             }

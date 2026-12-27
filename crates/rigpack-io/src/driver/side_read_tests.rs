@@ -989,6 +989,89 @@ fn an_interrupt_after_the_enter_sends_the_leave_once() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// An interrupt handle that is raised at the progress point `at` (counted from 0) and counts the points it saw.
+struct RaisedAt {
+    at: usize,
+    seen: usize,
+}
+
+impl crate::Interrupt for RaisedAt {
+    fn interrupted(&mut self) -> bool {
+        self.seen += 1;
+        self.seen > self.at
+    }
+}
+
+/// One interruptible prepared read of `machine` on `line` whose handle is raised at the progress point `at`; also how
+/// many progress points the run had.
+fn moded_read_raised_at(
+    machine: fn(&Identity) -> Result<Box<dyn Machine>, ProtoError>,
+    dir: &Path,
+    line: &ModeLine,
+    at: usize,
+) -> (Result<crate::ReadImage, DriverError>, usize) {
+    let mut pack = moded_pack(machine);
+    pack.interruptible = true;
+    let core = super::step::Core::new(super::flow::read(
+        pack,
+        options(dir),
+        tc1a(),
+        None,
+        ReadMode::Prepared,
+    ));
+    let mut opener = line.clone();
+    let mut handle = RaisedAt { at, seen: 0 };
+    let r = super::session::pump_interruptible(
+        core,
+        &mut super::session::StreamLines(&mut Streams(&mut opener)),
+        &mut line.clone(),
+        &mut handle,
+    );
+    (r, handle.seen)
+}
+
+/// Raise the handle at every progress point of a run whose block read `silent_block` gets no answer: each run sends the
+/// leave frame exactly once.
+fn leaves_once_at_every_point(name: &str, silent_block: Option<usize>) {
+    let dir = folder(name);
+    let line = || ModeLine {
+        silent_block,
+        ..ModeLine::new()
+    };
+    // one point after the prepare answer and one after each block
+    let points = 1 + block_count();
+    for at in 0..points {
+        let line = line();
+        let (r, seen) = moded_read_raised_at(retrying_prepared, &dir, &line, at);
+        let e = r.unwrap_err();
+        assert_eq!(e.code(), "interrupted", "point {at}: {e:?}");
+        assert_eq!(seen, at + 1, "point {at}");
+        assert_eq!(line.leaves(), 1, "point {at}: {:?}", line.entries());
+        assert_eq!(line.entries().last().unwrap(), "rd_variant", "point {at}");
+        assert!(line.all_read_path());
+        assert!(files(&dir).is_empty(), "point {at}");
+        // the last point lies between the machine's own leave frame and its answer: the core sends no second one
+        let answered = (at + 1 < points).then_some(LeaveOutcome::Answered);
+        assert_eq!(e.leave(), answered, "point {at}");
+    }
+    // a handle raised after the last point, while the leave answer is awaited: the run ends as usual
+    let line = line();
+    let (r, seen) = moded_read_raised_at(retrying_prepared, &dir, &line, points);
+    assert_eq!(r.unwrap().image, held());
+    assert_eq!((seen, line.leaves()), (points, 1));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_interrupt_at_every_progress_point_sends_the_leave_exactly_once() {
+    leaves_once_at_every_point("moded-every-point", None);
+}
+
+#[test]
+fn an_interrupt_after_a_repeat_of_the_last_block_sends_the_leave_exactly_once() {
+    leaves_once_at_every_point("moded-last-repeat", Some(block_count() - 1));
+}
+
 #[test]
 fn a_disconnect_after_the_enter_follows_the_leave_rule() {
     // the link stays gone: the leave frame is handed to it once and is unsent
