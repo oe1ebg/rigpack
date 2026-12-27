@@ -123,8 +123,14 @@ mode) and builds the leave frame; the pack's protocol declares it, so the protoc
   error does not say that the image was installed. A lost answer to the last write block has the same effect: the run
   ends with an error, the leave frame is sent and there is no read-back. After such an error, read the radio to see
   which image it holds.
-- No leave is sent when the mode was never entered: a failure before the enter frame, an enter that was refused, or a
-  machine without a mode.
+- A possibly entered mode gets one leave frame too (R10.23). A machine reports the mode entering from the batch with
+  its enter frame until it takes the enter answer. When the session ends in that mode (a lost or short answer, a
+  checksum error, an unexpected answer, a disconnect or an interrupt) and the core handed the enter frame to the link,
+  the radio may be in its mode, so the core sends the declared leave frame once, by the same path. The first error stays
+  the reported error. The core starts no subscription in the mode entering and sends no cancel frame for it. Nothing is
+  retried, no link is reopened and no second enter frame is sent. No run-time option enables or disables this rule.
+- No leave is sent when the mode was never entered: a failure before the enter frame reached the link, an enter frame
+  that the gate refused, a clear refusal (the enter hook answers with a Nak), or a machine without a mode.
 - After a disconnect the driver hands the same link only the cancel frames of a subscribing read session (section
   "Event subscriptions") and then the leave frame, each once. Without subscriptions the leave frame is the only frame.
   The machine's own frames after a disconnect are still never sent (`write-disconnected` and `send-after-disconnect`

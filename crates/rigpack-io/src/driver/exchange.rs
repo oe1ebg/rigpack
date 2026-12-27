@@ -40,7 +40,10 @@
 //!   answer the machine accepts ([`Machine::accepts_leave_answer`]), and unanswered otherwise. It is never repeated
 //!   and never retried, and its outcome never changes the code of the error: a machine failure keeps its outcome, and
 //!   an error is wrapped in [`DriverError::Left`]. A machine with no mode, or one that never entered it, sends nothing
-//!   more. A machine that is leaving or has left its mode counts as left only once the core handed its own leave
+//!   more. A machine whose mode is entering ([`Mode::Entering`]: its enter frame is out and its answer was not
+//!   taken) counts as entered once the core handed one of its frames to the link while it reported that mode (R10.23):
+//!   then it gets the leave above, without subscribe or cancel frames; a gate-refused or unsent enter frame gets
+//!   none. A machine that is leaving or has left its mode counts as left only once the core handed its own leave
 //!   frame to the link (R10.19): then nothing more is sent, also when the link failed that send or its answer is
 //!   missing. When the session ends while that frame is still unsent (gated and waiting behind a progress, say, or in
 //!   a batch held back for a re-lock or for cancel frames), the core sends the declared leave frame once by the leave
@@ -339,6 +342,9 @@ pub(crate) struct Exchange<'a> {
     /// The machine's own leave frame was handed to the link once. It stays set: a machine that repeats the frame gets
     /// none from the core.
     own_leave_sent: bool,
+    /// A frame of the session's machine was handed to the link while the machine reported its mode entering (R10.23):
+    /// the radio may be in its mode, so an ending while it is still entering takes the leave. It stays set.
+    entering_sent: bool,
 }
 
 impl<'a> Exchange<'a> {
@@ -384,6 +390,7 @@ impl<'a> Exchange<'a> {
             leave_entered: false,
             own_leave_unsent: false,
             own_leave_sent: false,
+            entering_sent: false,
         }
     }
 
@@ -782,6 +789,12 @@ impl<'a> Exchange<'a> {
                         self.own_leave_unsent = false;
                         self.own_leave_sent = true;
                     }
+                    if matches!(self.cred, Cred::Off | Cred::Open)
+                        && self.setup.machine.get().mode() == Mode::Entering
+                    {
+                        // handed to the link while entering: the radio may be in its mode, also when the send fails
+                        self.entering_sent = true;
+                    }
                     self.state = State::Sending;
                     return Poll::Emit(Step::Send {
                         frame,
@@ -1068,6 +1081,8 @@ impl<'a> Exchange<'a> {
         let unsent = std::mem::take(&mut self.own_leave_unsent);
         self.leave_entered = match mode {
             Mode::Entered => true,
+            // an uncertain enter outcome counts as entered once a frame reached the link while entering (R10.23)
+            Mode::Entering => self.entering_sent,
             Mode::Leaving | Mode::Left => unsent,
             Mode::None | Mode::NotEntered => false,
         };
@@ -1079,7 +1094,12 @@ impl<'a> Exchange<'a> {
         if !self.leave_entered {
             return self.relock_then_leave(ending);
         }
-        self.sides = std::mem::take(&mut self.cancels).into();
+        // a machine that is still entering never subscribed, so it gets no cancel frame
+        let cancels = std::mem::take(&mut self.cancels);
+        self.sides = match mode {
+            Mode::Entering => VecDeque::new(),
+            _ => cancels.into(),
+        };
         self.resume = Some(Resume::Leave(ending));
         self.side_next()
     }

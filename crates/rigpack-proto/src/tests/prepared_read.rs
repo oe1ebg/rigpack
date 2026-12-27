@@ -304,7 +304,12 @@ impl PreparedHooks for Moded {
         Some(line(b"E"))
     }
     fn enter_answer(&self, f: &[u8]) -> Result<(), AnswerError> {
-        (f == b"e\n").then_some(()).ok_or(AnswerError::Nak)
+        match f {
+            b"e\n" => Ok(()),
+            b"c\n" => Err(AnswerError::Checksum),
+            b"u\n" => Err(AnswerError::Unexpected),
+            _ => Err(AnswerError::Nak),
+        }
     }
     fn leave_frame(&self) -> Option<Vec<u8>> {
         Some(line(b"L"))
@@ -349,7 +354,7 @@ fn the_enter_frame_comes_first_and_the_modes_follow_the_run() {
     let first = m.start(0);
     assert!(matches!(first[0], Action::Configure(_)));
     assert_eq!(sends(&first), vec![line(b"E")]);
-    assert_eq!(m.mode(), Mode::NotEntered);
+    assert_eq!(m.mode(), Mode::Entering);
     let second = m.feed(&line(b"e"), 10);
     assert_eq!(sends(&second), vec![line(b"P")]);
     assert_eq!(m.mode(), Mode::Entered);
@@ -401,6 +406,26 @@ fn a_refused_enter_answer_ends_the_run_without_prepare_or_blocks() {
     assert_eq!(sent, vec![line(b"E")]);
     assert_eq!(failed(&end), (Reason::Nak, "d_enter".to_string(), None));
     assert_eq!(m.mode(), Mode::NotEntered);
+}
+
+#[test]
+fn an_uncertain_enter_ending_leaves_the_mode_at_entering_and_sends_nothing_more() {
+    // R10.23: a checksum error, an unexpected answer, a silent radio: the mode stays entering
+    for (answer, reason) in [
+        (&b"c"[..], Reason::Checksum),
+        (&b"u"[..], Reason::UnexpectedAnswer),
+    ] {
+        let mut m = moded_machine(&moded());
+        let (sent, end) = run(&mut m, moded_radio(answer, b"l", 1));
+        assert_eq!(sent, vec![line(b"E")]);
+        assert_eq!(failed(&end), (reason, "d_enter".to_string(), None));
+        assert_eq!(m.mode(), Mode::Entering);
+    }
+    let mut m = moded_machine(&moded());
+    let (sent, end) = run(&mut m, |_: &[u8]| None);
+    assert_eq!(sent, vec![line(b"E")]);
+    assert_eq!(failed(&end), (Reason::Timeout, "d_enter".to_string(), None));
+    assert_eq!(m.mode(), Mode::Entering);
 }
 
 #[test]

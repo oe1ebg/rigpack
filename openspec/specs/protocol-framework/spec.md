@@ -136,9 +136,9 @@ Tests: crates/rigpack-proto/tests/integration/main.rs, crates/rigpack-proto/src/
 - **THEN** the list is the seven reasons of the requirement with their stable codes
 
 ### Requirement: R8.10 The prepared read runs a declared mode and a block retry
-The prepared read SHALL run the optional members of its declaration (schema 1.1.0). The enter frame SHALL come before the prepare frame and the leave frame after the last block. After an accepted enter answer, every way out of the run SHALL send the leave frame exactly once. A failed block read SHALL be repeated up to the declared limit. The loader SHALL refuse a wrong declaration.
+The prepared read SHALL run the optional members of its declaration (schema 1.1.0). The enter frame SHALL come before the prepare frame and the leave frame after the last block. The machine SHALL report its mode as entering from the batch with the enter frame until it takes the enter answer. An accepted answer SHALL set entered. A refusal of the enter hook with Nak SHALL set not entered. Every other ending while entering (timeout, short answer, checksum error, unexpected answer, disconnect, interrupt) SHALL leave the mode at entering, and the run SHALL fail with that first error. After an accepted enter answer, and after an uncertain enter outcome once the enter frame was handed to the link (R10.23), every way out of the run SHALL send the leave frame exactly once; a clear refusal or an unsent enter frame gets none. A failed block read SHALL be repeated up to the declared limit. The loader SHALL refuse a wrong declaration.
 
-Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/driver/side_read_tests.rs
+Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/driver/side_read_tests.rs, crates/rigpack-io/src/driver/leave_tests.rs
 
 #### Scenario: The enter frame comes first
 - **WHEN** the declaration names an enter step
@@ -159,6 +159,14 @@ Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/dr
 #### Scenario: The leave frame after an interrupt
 - **WHEN** an interruptible run is interrupted at a progress point after the enter answer was accepted, the progress of the last block included
 - **THEN** the leave frame is sent exactly once and the run ends with `interrupted`; the machine reports the progress of the last block after its own leave frame, so an interrupt there finds the frame sent and the session core sends no second one
+
+#### Scenario: The leave frame after a lost enter answer
+- **WHEN** the enter frame was handed to the link and its answer is lost, short, fails its check or is unexpected
+- **THEN** the mode stays entering, the session core sends the leave frame once, on the read path, and the error stays the failure of the enter step; a leave frame that gets no answer ends with the leave outcome unanswered and no further frame
+
+#### Scenario: A refused enter gets no leave frame
+- **WHEN** the enter hook refuses the enter answer with Nak, or the enter frame is never handed to the link
+- **THEN** the mode is not entered and no leave frame is sent
 
 #### Scenario: A failed block read is repeated
 - **WHEN** a block read times out and the declaration has `block_retry` with repeats left

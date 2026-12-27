@@ -58,6 +58,8 @@ struct Script {
     gone: Vec<Action>,
     gone_mode: Mode,
     leave: Option<LeaveFrame>,
+    /// The frame sent at the start.
+    first: Vec<u8>,
 }
 
 impl Script {
@@ -75,6 +77,7 @@ impl Script {
                 step: "leave".to_string(),
                 timeout_ms: TIMEOUT,
             }),
+            first: ident(),
         }
     }
 }
@@ -82,7 +85,7 @@ impl Script {
 impl Machine for Script {
     fn start(&mut self, now: Millis) -> Vec<Action> {
         self.mode = self.started;
-        vec![Action::Send(ident()), Action::Wait(now + 100)]
+        vec![Action::Send(self.first.clone()), Action::Wait(now + 100)]
     }
 
     fn feed(&mut self, _bytes: &[u8], _now: Millis) -> Vec<Action> {
@@ -921,4 +924,176 @@ fn the_interruptible_stream_entries_run_as_the_plain_ones_until_the_handle_is_ra
     assert_eq!(b.sent(), plain.sent());
     assert_eq!(b.opens().len(), 1);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+// ------------------------------------------------------------------ an uncertain enter outcome (R10.23)
+
+/// A machine whose start sends its enter frame (the ident frame here) and reports its mode entering until an answer
+/// it takes; `fed` is its answer to the first bytes.
+fn entering(fed: Vec<Action>) -> Script {
+    Script::new(Mode::Entering, fed)
+}
+
+#[test]
+fn a_lost_enter_answer_sends_one_leave_frame_on_the_read_path_and_keeps_the_timeout() {
+    // nothing answers the enter frame, nor the leave frame
+    let mut link = Link::replying(vec![]);
+    let end = read(entering(vec![]), &mut link).unwrap();
+    assert_eq!(end.outcome, Err(failure(Reason::Timeout)));
+    assert_eq!(end.leave, Some(LeaveOutcome::Unanswered));
+    assert_eq!(end.frames, 2);
+    assert_eq!(frames(&link), [ident(), leave_frame()]);
+    assert!(link.sent.iter().all(|(p, _)| *p == GatePath::Read));
+    let e = flow::failed("read", end).unwrap_err();
+    assert_eq!(e.code(), "machine-failed");
+    assert_eq!(e.leave(), Some(LeaveOutcome::Unanswered));
+    // an answered leave frame is answered
+    let mut link = Link::replying(vec![Event::Failed(IoError::Timeout), got(b"ok", 7)]);
+    let end = read(entering(vec![]), &mut link).unwrap();
+    assert_eq!(end.outcome, Err(failure(Reason::Timeout)));
+    assert_eq!(end.leave, Some(LeaveOutcome::Answered));
+    assert_eq!(frames(&link), [ident(), leave_frame()]);
+}
+
+#[test]
+fn an_enter_answer_that_fails_its_check_or_is_unexpected_sends_one_leave_frame() {
+    for reason in [Reason::Checksum, Reason::UnexpectedAnswer] {
+        let mut link = Link::replying(vec![got(b"x", 5), got(b"ok", 7)]);
+        let end = read(entering(vec![Action::Failed(failure(reason))]), &mut link).unwrap();
+        assert_eq!(end.outcome, Err(failure(reason)), "{reason:?}");
+        assert_eq!(end.leave, Some(LeaveOutcome::Answered), "{reason:?}");
+        assert_eq!(frames(&link), [ident(), leave_frame()], "{reason:?}");
+    }
+}
+
+#[test]
+fn a_clear_refusal_of_the_enter_sends_no_leave_frame() {
+    // the machine took the answer as a refusal: its mode is not entered
+    let mut machine = entering(vec![Action::Failed(failure(Reason::Nak))]);
+    machine.fed_mode = Some(Mode::NotEntered);
+    let mut link = Link::replying(vec![got(b"x", 5)]);
+    let end = read(machine, &mut link).unwrap();
+    assert_eq!(end.outcome, Err(failure(Reason::Nak)));
+    assert_eq!(end.leave, None);
+    assert_eq!(frames(&link), [ident()]);
+}
+
+#[test]
+fn a_disconnect_while_the_enter_answer_is_awaited_hands_the_leave_frame_once_to_the_same_link() {
+    let mut link = Link::replying(vec![Event::Failed(IoError::Disconnected)]);
+    let e = read(entering(vec![]), &mut link).unwrap_err();
+    assert_eq!(e.code(), "machine-failed");
+    assert_eq!(left(&e).1, LeaveOutcome::Unsent);
+    assert_eq!(link.refused, 1);
+    assert_eq!(frames(&link), [ident()]);
+}
+
+#[test]
+fn an_interrupt_while_entering_sends_one_leave_frame() {
+    let mut machine = progress_then_more();
+    machine.started = Mode::Entering;
+    machine.gone_mode = Mode::Entering;
+    let mut link = Link::replying(vec![got(b"x", 5), got(b"ok", 7)]);
+    link.interrupt = true;
+    let e = session(pack(true), GatePath::Read, machine, &mut link).unwrap_err();
+    assert_eq!(e.code(), "interrupted");
+    let (inner, leave) = left(&e);
+    assert!(matches!(inner, DriverError::Interrupted), "{inner:?}");
+    assert_eq!(leave, LeaveOutcome::Answered);
+    assert_eq!(frames(&link), [ident(), leave_frame()]);
+}
+
+#[test]
+fn an_enter_frame_the_gate_refuses_gets_no_leave_frame() {
+    // a frame the read path refuses as the enter frame: nothing reaches the link
+    let mut machine = entering(vec![]);
+    machine.first = message(cmd::LEAVE, mode::UNSAFE_LEAVE, 0, 0, &[]);
+    let mut link = Link::replying(vec![]);
+    let e = read(machine, &mut link).unwrap_err();
+    assert!(matches!(e, DriverError::GateRefused { .. }), "{e:?}");
+    assert_eq!(e.leave(), None);
+    assert!(link.sent.is_empty());
+    assert_eq!(link.refused, 0);
+}
+
+#[test]
+fn a_session_that_ends_before_the_enter_frame_reaches_the_link_gets_no_leave_frame() {
+    // a failure of the machine in its first batch, ahead of its enter frame, ends the session before any send
+    struct Early(Script);
+    impl Machine for Early {
+        fn start(&mut self, now: Millis) -> Vec<Action> {
+            self.0.start(now);
+            vec![
+                Action::Failed(failure(Reason::Timeout)),
+                Action::Send(ident()),
+            ]
+        }
+        fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
+            self.0.feed(bytes, now)
+        }
+        fn tick(&mut self, now: Millis) -> Vec<Action> {
+            self.0.tick(now)
+        }
+        fn disconnected(&mut self) -> Vec<Action> {
+            self.0.disconnected()
+        }
+        fn mode(&self) -> Mode {
+            self.0.mode()
+        }
+        fn leave_frame(&self) -> Option<LeaveFrame> {
+            self.0.leave_frame()
+        }
+    }
+    let mut link = Link::default();
+    let gate = (pack(false).gate)(GatePath::Read, &tp_id(), &[]).unwrap();
+    let mut core = Core::new(flow::exchange(
+        pack(false),
+        "read",
+        GatePath::Read,
+        String::new(),
+        tp_id(),
+        Held::Owned(Box::new(Early(entering(vec![])))),
+        gate,
+        false,
+        None,
+    ));
+    let mut output = core.start();
+    let end = loop {
+        match output {
+            Output::Step(step) => output = core.step(link.answer(step)),
+            Output::End(result) => break result,
+        }
+    };
+    let end = end.unwrap();
+    assert_eq!(end.outcome, Err(failure(Reason::Timeout)));
+    assert_eq!(end.leave, None);
+    assert!(link.sent.is_empty());
+}
+
+#[test]
+fn a_leave_frame_the_gate_refuses_after_a_lost_enter_answer_is_refused_and_the_timeout_stays() {
+    let mut machine = entering(vec![]);
+    machine.leave = Some(LeaveFrame {
+        frame: message(cmd::LEAVE, mode::UNSAFE_LEAVE, 0, 0, &[]),
+        step: "leave".to_string(),
+        timeout_ms: TIMEOUT,
+    });
+    let mut link = Link::replying(vec![]);
+    let end = read(machine, &mut link).unwrap();
+    assert_eq!(end.outcome, Err(failure(Reason::Timeout)));
+    assert_eq!(end.leave, Some(LeaveOutcome::Refused));
+    assert_eq!(end.frames, 1);
+    assert_eq!(frames(&link), [ident()]);
+}
+
+#[test]
+fn a_machine_that_reports_entering_only_after_its_frame_was_sent_gets_no_leave_frame() {
+    // the mode at the hand-over counts: a frame sent while not entered does not make a later entering mode count
+    let mut machine = Script::new(Mode::NotEntered, vec![]);
+    machine.fed_mode = Some(Mode::Entering);
+    machine.fed = vec![Action::Failed(failure(Reason::Nak))];
+    let mut link = Link::replying(vec![got(b"x", 5)]);
+    let end = read(machine, &mut link).unwrap();
+    assert_eq!(end.leave, None);
+    assert_eq!(frames(&link), [ident()]);
 }

@@ -320,7 +320,11 @@ impl<H: PreparedHooks> Flow for PreparedRead<H> {
     fn begin(&mut self, now: Millis, out: &mut Vec<Action>) {
         self.core.configure(out);
         match (&self.enter, self.hooks.enter_frame()) {
-            (Some(enter), Some(f)) => self.core.send(out, now, enter, f, (None, None)),
+            (Some(enter), Some(f)) => {
+                // from the batch with the enter frame until its answer: the radio may be in its mode (R10.23)
+                self.mode = Mode::Entering;
+                self.core.send(out, now, enter, f, (None, None));
+            }
             _ => self.send_prepare(now, out),
         }
     }
@@ -329,6 +333,10 @@ impl<H: PreparedHooks> Flow for PreparedRead<H> {
         match self.phase {
             Phase::Enter => {
                 if let Err(e) = self.hooks.enter_answer(&frame) {
+                    // only a Nak is a clear refusal; any other answer error leaves the mode uncertain
+                    if e == AnswerError::Nak {
+                        self.mode = Mode::NotEntered;
+                    }
                     self.core.fail(out, Reason::from(e));
                     return;
                 }

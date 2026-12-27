@@ -791,12 +791,17 @@ answer the first frame late (`FakeRadio::with_first_answer_delay`), lose the ans
 (`lose_block_answer`) and repeat its ident answer (`repeat_ident`), and the generated scenarios in
 `conformance/toyclone/timing/` replay these sessions.
 
-A machine that enters a mode of the radio reports it through `Machine::mode` (`Mode::NotEntered`, `Entered`, `Leaving`,
-`Left`; the default `Mode::None` means no mode), builds its leave frame in `Machine::leave_frame` and checks the answer
+A machine that enters a mode of the radio reports it through `Machine::mode` (`Mode::NotEntered`, `Entering`, `Entered`,
+`Leaving`, `Left`; the default `Mode::None` means no mode), builds its leave frame in `Machine::leave_frame` and checks the answer
 to it in `Machine::accepts_leave_answer` (ADR 0033, WP14). After a session that entered the mode ends in an error, an
 interrupt or a disconnect, the session core sends that frame once through the gate of the session's path. The leave
 frame must be the same bytes each time in a session, in `Machine::leave_frame` and in the machine's own leave step: the
-core finds the machine's unsent leave frame by its bytes (R10.19). A machine that never reports a mode is unchanged.
+core finds the machine's unsent leave frame by its bytes (R10.19). A prepared read with an enter step reports
+`Mode::Entering` from the batch with the enter frame until its answer arrives: an accepted answer sets `Entered`, a Nak
+from the enter hook sets `NotEntered`, and every other ending (timeout, short answer, checksum error, unexpected
+answer, disconnect, interrupt) leaves `Entering`. An uncertain enter outcome counts as possibly entered, so the core
+sends one leave frame once the enter frame reached the link (R10.23); a clear refusal or an unsent enter frame gets
+none. A machine that never reports a mode is unchanged.
 The toypacket machines report their mode; a made-up password request at the
 enter step (`FakeRadio::asking_for_password`) ends the machine at that step with a refusal and then the leave.
 

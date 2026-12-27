@@ -805,8 +805,12 @@ def test_the_safety_document_describes_the_leave_after_a_failure_and_the_interru
                  'interrupt or disconnect', 'the cancel frames of a subscribing read session', 'never retried',
                  'never reopens or reconnects to send it', 'No leave is sent when the mode was never entered',
                  'No gate rule, allowlist, write set or gate semantics changed', '`answered`', '`unanswered`',
-                 '`unsent`', '`refused`', 'never changes the error\'s code'):
+                 '`unsent`', '`refused`', 'never changes the error\'s code',
+                 'A possibly entered mode gets one leave frame too (R10.23)', 'no second enter frame is sent'):
         assert text in safety, text
+    packs = norm(read('docs/PACKS.md'))
+    for text in ('`Mode::Entering`', 'counts as possibly entered', '(R10.23)'):
+        assert text in packs, text
     assert any(line.startswith('| `interrupted` |') for line in read('docs/SAFETY.md').splitlines())
 
 
