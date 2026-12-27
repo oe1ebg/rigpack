@@ -245,9 +245,10 @@ A source value that equals the `unset_value` of its source field (the field that
 `from` names in the source pack) means "not set". If the target field has an `unset_value`, the target gets it; `multiply`
 and `multiply_param` do not apply and there is no note. If the target field has none, the mapping writes no value, the
 target keeps its default or the template's value, and one `out-of-range` note names the path (a secret field's note has
-no value). Any other source value converts as before, also when the number equals the target's `unset_value`. If no
-source field is found at that path, the source value has no `unset_value`. Counted fields are copied as before. Toyclone's
-rule `container_unset` shows both cases.
+no value). Any other source value converts as before, also when the number equals the target's `unset_value`. The
+source field is looked up in the records that the layout of the source file places. If no field is found at that path, or
+more than one (the section holds every key of two records that both have the key), the source value has no `unset_value`
+and converts as before. Counted fields are copied as before. Toyclone's rule `container_unset` shows both cases.
 
 Every call returns notes: `{code, path, from, to, text}` with the codes `out-of-range`, `enum-unmapped`,
 `text-charset`, `text-truncated`, `field-missing`, `entry-dropped`, `defaulted` and `rewritten` (the format wrote another

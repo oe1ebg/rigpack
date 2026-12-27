@@ -2614,7 +2614,7 @@ def convert_fixtures(images, blob):
                {'source.tpimg': tp},
                image_bytes(default_image('b', 'TC1B', channels=chans, squelch=9, title='Base')),
                tp_notes + default_notes('b', 'TC1B', False))
-    # a value that means not set (ADR 0052, the rule image_unset): the timeout 0 of the source is its not-set value
+    # a value that means not set (ADR 0052, the rule container_unset): the timeout 0 of the source is its not-set value
     # (unset_value 0), so the step of the target (unset_value 31875, raw 255) takes 31875 without a note, and the
     # squelch (no unset_value) takes no value and keeps its default or the template's value, with one out-of-range
     # note. The squelch 0 of the source has no unset_value: it is below the minimum 5 of the target timeout and is

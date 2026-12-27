@@ -13,8 +13,10 @@ use serde_json::{Map, Value};
 
 use rigpack_spec::{ConversionMap, ConversionRule, Error, Field, Result, Spec};
 
-use crate::defaults::{section_of, Params};
+use crate::defaults::{parts, record_keys, Params};
+use crate::detect::Detected;
 use crate::document::{ExportMode, ExportOptions, Parsed};
+use crate::format::copies::derived_fields;
 use crate::format::walker::{get_path, set_path};
 use crate::notes::{code, Note};
 use crate::pack::Kit;
@@ -147,20 +149,69 @@ fn capacity(spec: &Spec, format: &str, field: &Field) -> Option<usize> {
         .max()
 }
 
-/// The `unset_value` of the source field that the document path `from` of a rule line names (ADR 0052): the field
-/// whose document key is the rest of the path and whose record the section of the path holds in `doc`. `None`: no
-/// such field, or it has no `unset_value`.
-fn source_unset(spec: &Spec, doc: &Value, from: &str) -> Option<i64> {
-    let (section, key) = match split_path(from) {
-        (Some(prefix), rest) => (prefix, rest),
-        (None, p) => p.split_once('.')?,
+/// The fields at the document key path `rest` below a record (`[]` stands for the element of a counted sub-record).
+fn fields_at<'a>(spec: &'a Spec, record: &str, rest: &str, out: &mut Vec<&'a Field>) {
+    for f in spec.record_fields(record) {
+        let key = f.doc_key.as_deref();
+        match (&f.element, key) {
+            (Some(el), None) if f.ty == "record" => fields_at(spec, el, rest, out),
+            (Some(el), Some(k)) if f.ty == "record" => {
+                let sub = rest.strip_prefix(k).and_then(|r| match f.count {
+                    Some(_) => r.strip_prefix("[]."),
+                    None => r.strip_prefix('.'),
+                });
+                if let Some(sub) = sub {
+                    fields_at(spec, el, sub, out);
+                }
+            }
+            _ if key == Some(rest) => out.push(f),
+            _ => {}
+        }
+    }
+}
+
+/// The `unset_value` of the source field that the document path `from` of a rule line names (ADR 0052): the one field
+/// at that path in the records that the layout of the file `d` places, whose record keys the section of the path
+/// holds in `doc`. `None`: no such field, more than one, or it has no `unset_value`; the value then converts as any
+/// other.
+fn source_unset(spec: &Spec, d: &Detected, doc: &Value, from: &str) -> Option<i64> {
+    let (section, rest) = from.split_at(from.find(['.', '['])?);
+    let (list, rest) = match rest.strip_prefix("[]") {
+        Some(r) => (true, r),
+        None => (false, rest),
     };
-    spec.fields
+    let rest = rest.strip_prefix('.')?;
+    // a key counts when any entry of a list has it: an entry can lack a key
+    let entries: Vec<&Value> = match doc.get(section)? {
+        Value::Array(a) => a.iter().collect(),
+        other => vec![other],
+    };
+    let mut found: Vec<&Field> = Vec::new();
+    for (format, _, _) in parts(spec, &d.format, &d.layout) {
+        let regions = spec.regions_of(format, &d.layout);
+        for r in regions.filter(|r| r.copy_of.is_none()) {
+            let Some(record) = r.record.as_deref().filter(|_| r.count.is_some() == list) else {
+                continue;
+            };
+            let mut keys = Vec::new();
+            record_keys(spec, record, &mut keys);
+            // a plain document leaves the derived keys out
+            for f in derived_fields(spec, r, d.model.as_deref().unwrap_or_default()) {
+                keys.retain(|k| f.doc_key.as_ref() != Some(k));
+            }
+            if keys
+                .iter()
+                .all(|k| entries.iter().any(|e| e.get(k).is_some()))
+            {
+                fields_at(spec, record, rest, &mut found);
+            }
+        }
+    }
+    let first = found.first()?;
+    found
         .iter()
-        .find(|f| {
-            f.doc_key.as_deref() == Some(key) && section_of(spec, doc, &f.record) == Some(section)
-        })
-        .and_then(|f| f.unset_value)
+        .all(|f| f.key == first.key)
+        .then_some(first.unset_value)?
 }
 
 struct Ctx<'a> {
@@ -478,7 +529,7 @@ impl Kit {
         let mut beyond: BTreeSet<(String, usize)> = BTreeSet::new();
         let sspec = self.pack(&d.pack).map(|p| p.spec());
         for m in &rule.fields {
-            let unset = sspec.and_then(|s| source_unset(s, &sdoc, &m.from));
+            let unset = sspec.and_then(|s| source_unset(s, d, &sdoc, &m.from));
             let f = spec
                 .field(&m.to)
                 .ok_or_else(|| Error::Spec(format!("rule {}: unknown field {}", rule.key, m.to)))?;

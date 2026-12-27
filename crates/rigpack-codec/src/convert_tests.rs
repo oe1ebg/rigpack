@@ -699,3 +699,182 @@ fn the_note_of_a_not_set_secret_value_holds_no_value() {
     assert!(n[0].from.is_null() && n[0].to.is_null(), "{:?}", n[0]);
     assert!(!n[0].text.contains('0'), "{}", n[0].text);
 }
+
+/// The fields of a source pack with a second record `mini.header_v1` that has the document key `level` too, declared
+/// first, with the value 0 that means not set. With `placed`, a second layout `v1` places it; without, no region does.
+/// The own `level` of the file (record `mini.header`) has the range 0 to 9 and no value that means not set.
+fn with_a_sibling_level(placed: bool) -> impl FnOnce(&mut Value) {
+    move |f| {
+        let mark = |mut v: Value| {
+            v["evidence"] = json!("E");
+            v["source"] = json!(["capture"]);
+            v
+        };
+        let add = |f: &mut Value, list: &str, v: Value| {
+            f[list].as_array_mut().unwrap().insert(0, mark(v));
+        };
+        add(
+            f,
+            "records",
+            json!({"key": "mini.header_v1", "name": "Header", "size": 10}),
+        );
+        add(
+            f,
+            "fields",
+            json!({"key": "mini.header_v1.level", "record": "mini.header_v1", "offset": 4, "size": 1, "type": "u8",
+                   "kind": "decoded", "doc_key": "level", "range": {"min": 1, "max": 9}, "unset_value": 0}),
+        );
+        if placed {
+            f["formats"][0]["layouts"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"name": "v1", "size": 30}));
+            for r in [1, 2] {
+                f["regions"][r]["layouts"] = json!(["main", "v1"]);
+            }
+            add(
+                f,
+                "regions",
+                json!({"key": "mini_image.header_v1", "format": "mini_image", "layouts": ["v1"], "offset": 0,
+                       "size": 10, "kind": "structure", "name": "Header", "record": "mini.header_v1"}),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_valid_zero_stays_zero_when_only_another_record_with_the_same_key_has_an_unset_value() {
+    for placed in [false, true] {
+        let target = level(json!({"min": 0, "max": 90}), Some(255), 50);
+        let (bytes, notes) = unset_run(with_a_sibling_level(placed), target, (0, 7), true);
+        assert_eq!(bytes[4], 0, "placed in another layout: {placed}");
+        assert!(out_of_range(&notes).is_empty(), "{notes:?}");
+    }
+}
+
+/// The unset value that the lookup finds for `from` in `doc`, for a file of `layout`.
+fn found_unset(edit: impl FnOnce(&mut Value), layout: &str, doc: Value, from: &str) -> Option<i64> {
+    let spec = mini::spec(mini::edit(mini::files(), "fields.json", |f| {
+        f["schema_version"] = json!("1.4.0");
+        edit(f);
+    }))
+    .unwrap();
+    let d = crate::detect::Detected::new("mini_image", layout, "MN-1", 30);
+    super::source_unset(spec, &d, &doc, from)
+}
+
+fn a_header() -> Value {
+    json!({"magic": "MN", "model_code": "M1", "level": 0, "mode": "a", "name": "x", "pin": 1})
+}
+
+#[test]
+fn the_source_field_is_the_one_that_the_layout_of_the_file_places() {
+    let of = |layout| {
+        let doc = json!({"header": a_header()});
+        found_unset(with_a_sibling_level(true), layout, doc, "header.level")
+    };
+    assert_eq!(of("main"), None);
+    assert_eq!(of("v1"), Some(0));
+}
+
+#[test]
+fn the_source_field_is_found_when_two_sections_hold_the_same_record() {
+    let doc = json!({"header": a_header(), "header_b": a_header()});
+    for from in ["header.level", "header_b.level"] {
+        assert_eq!(
+            found_unset(source_unset(), "main", doc.clone(), from),
+            Some(0),
+            "{from}"
+        );
+    }
+}
+
+fn rows_unset(f: &mut Value) {
+    f["fields"][6]["range"] = json!({"min": 5, "max": 60000});
+    f["fields"][6]["unset_value"] = json!(0);
+}
+
+#[test]
+fn the_source_field_is_found_when_the_first_list_entry_lacks_the_key() {
+    let doc = json!({"rows": [{"index": 0}, {"index": 1, "freq": 0, "mode": "a", "tag": "."}]});
+    assert_eq!(found_unset(rows_unset, "main", doc, "rows[].freq"), Some(0));
+}
+
+#[test]
+fn no_unset_value_is_guessed_when_no_single_source_field_can_be_named() {
+    // a second record of the same layout whose only key is a key of the header
+    let both = |f: &mut Value| {
+        source_unset()(f);
+        let mark = |mut v: Value| {
+            v["evidence"] = json!("E");
+            v["source"] = json!(["capture"]);
+            v
+        };
+        f["records"]
+            .as_array_mut()
+            .unwrap()
+            .push(mark(json!({"key": "mini.tail", "name": "Tail", "size": 4})));
+        f["fields"].as_array_mut().unwrap().push(mark(
+            json!({"key": "mini.tail.level", "record": "mini.tail",
+            "offset": 0, "size": 1, "type": "u8", "kind": "decoded", "doc_key": "level",
+            "range": {"min": 1, "max": 9}, "unset_value": 255}),
+        ));
+        f["regions"][2] = mark(
+            json!({"key": "mini_image.tail", "format": "mini_image", "layouts": ["main"],
+            "offset": 26, "size": 4, "kind": "decoded", "name": "Tail", "record": "mini.tail"}),
+        );
+    };
+    let doc = json!({"header": a_header(), "tail": {"level": 7}});
+    // the section `header` holds the keys of both records, the section `tail` only those of the second
+    assert_eq!(found_unset(both, "main", doc.clone(), "header.level"), None);
+    assert_eq!(found_unset(both, "main", doc, "tail.level"), Some(255));
+    // a path of no field, and a list path of a record that is no list
+    let doc = json!({"header": a_header(), "rows": []});
+    for from in ["header.nothing", "header[].level", "level", "rows[].freq"] {
+        assert_eq!(
+            found_unset(source_unset(), "main", doc.clone(), from),
+            None,
+            "{from}"
+        );
+    }
+}
+
+#[test]
+fn the_source_field_of_a_sub_record_is_found_by_its_whole_path() {
+    let sub = |f: &mut Value| {
+        source_unset()(f);
+        let mark = |mut v: Value| {
+            v["evidence"] = json!("E");
+            v["source"] = json!(["capture"]);
+            v
+        };
+        f["records"]
+            .as_array_mut()
+            .unwrap()
+            .push(mark(json!({"key": "mini.sub", "name": "Sub", "size": 1})));
+        f["fields"][2]["record"] = json!("mini.sub");
+        f["fields"][2]["offset"] = json!(0);
+        f["fields"].as_array_mut().unwrap().push(mark(json!({"key": "mini.header.sub", "record": "mini.header",
+            "offset": 4, "size": 1, "type": "record", "element": "mini.sub", "kind": "decoded", "doc_key": "sub"})));
+    };
+    let mut header = a_header();
+    header["sub"] = json!({"level": 0});
+    let doc = json!({"header": header});
+    assert_eq!(
+        found_unset(sub, "main", doc.clone(), "header.sub.level"),
+        Some(0)
+    );
+    assert_eq!(found_unset(sub, "main", doc, "header.level"), None);
+}
+
+#[test]
+fn a_derived_key_that_a_plain_document_leaves_out_does_not_hide_the_source_field() {
+    let derived = |f: &mut Value| {
+        source_unset()(f);
+        f["fields"].as_array_mut().unwrap().push(json!({"key": "mini.header.initial", "record": "mini.header",
+            "offset": 9, "size": 1, "type": "ascii", "kind": "decoded", "doc_key": "initial", "evidence": "E",
+            "source": ["capture"], "text_copy": {"kind": "first_chars", "of": "mini.header.name", "chars": 1}}));
+    };
+    let doc = json!({"header": a_header()});
+    assert_eq!(found_unset(derived, "main", doc, "header.level"), Some(0));
+}

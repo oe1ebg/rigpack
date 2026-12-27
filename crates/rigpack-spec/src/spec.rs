@@ -543,8 +543,8 @@ impl Field {
 
     /// The one test of the range of a number (ADR 0052): is `x` inside the range, or exactly the `unset_value` of the
     /// field? With `grid`, a value inside `min` to `max` must also lie on the `step` grid. The `unset_value` passes
-    /// also when it is off the grid. Used by the check, the edit functions, the defaults, the dependency rules and the
-    /// document schema.
+    /// also when it is off the grid. Used by the check, the edit functions, the defaults and the dependency rules. The
+    /// generated document schema states the same as `minimum`, `maximum` and a separate `const`.
     pub fn in_range_or_unset(&self, x: f64, grid: bool) -> bool {
         if self.unset_value.is_some_and(|u| u as f64 == x) {
             return true;
