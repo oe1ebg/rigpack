@@ -1280,31 +1280,65 @@ impl StreamTransport for ModeLink {
     }
 }
 
-/// One prepared read of `pack` on `line`; with `interrupt`, the caller's handle is raised from the start.
-fn moded_read(
+type ReadEnd = Result<crate::ReadImage, DriverError>;
+
+/// One prepared read of `pack` on `line`, driven by `run`. The same read runs in the mode `prepared-announced` on a
+/// fresh line with the same faults and must end the same way, hand over the same frames, take the same time and save
+/// as many files. So what a test asserts on `line` holds for both modes.
+fn in_both_modes<'a>(
     pack: PackFns,
     dir: &Path,
     line: &ModeLine,
-    interrupt: bool,
-) -> Result<crate::ReadImage, DriverError> {
-    let core = super::step::Core::new(super::flow::read(
-        pack,
-        options(dir),
-        tc1a(),
-        None,
-        ReadMode::Prepared,
-    ));
-    let mut opener = line.clone();
-    let mut lines = super::session::StreamLines(&mut Streams(&mut opener));
-    match interrupt {
-        true => super::session::pump_interruptible(
-            core,
-            &mut lines,
-            &mut line.clone(),
-            &mut Arc::new(AtomicBool::new(true)),
-        ),
-        false => super::session::pump(core, &mut lines, &mut line.clone()),
-    }
+    run: impl Fn(super::step::Core<'a, crate::ReadImage>, &ModeLine) -> (ReadEnd, usize),
+) -> (ReadEnd, usize) {
+    let read = |mode, dir: &Path, line: &ModeLine| {
+        let core = super::flow::read(pack, options(dir), tc1a(), None, mode);
+        run(super::step::Core::new(core), line)
+    };
+    let twin_dir = dir.with_extension("announced");
+    fs::create_dir_all(&twin_dir).unwrap();
+    let twin = ModeLine {
+        enter_answer: line.enter_answer,
+        silent_block: line.silent_block,
+        drop_after: line.drop_after,
+        stays_gone: line.stays_gone,
+        ..ModeLine::new()
+    };
+    let (r, seen) = read(ReadMode::Prepared, dir, line);
+    let (twin_r, twin_seen) = read(ReadMode::PreparedAnnounced, &twin_dir, &twin);
+    let end = |r: &ReadEnd| match r {
+        Ok(read) => Ok(read.image.clone()),
+        Err(e) => Err(format!("{e:?}")),
+    };
+    assert_eq!(end(&twin_r), end(&r), "prepared-announced");
+    assert_eq!(twin_seen, seen, "prepared-announced");
+    assert_eq!(twin.entries(), line.entries(), "prepared-announced");
+    assert_eq!(twin.handed, line.handed, "prepared-announced");
+    assert_eq!(twin.now, line.now, "prepared-announced");
+    assert!(twin.all_read_path(), "prepared-announced");
+    assert_eq!(files(&twin_dir).len(), files(dir).len());
+    fs::remove_dir_all(&twin_dir).unwrap();
+    (r, seen)
+}
+
+/// One prepared read of `pack` on `line`, in both modes ([`in_both_modes`]); with `interrupt`, the caller's handle is
+/// raised from the start.
+fn moded_read(pack: PackFns, dir: &Path, line: &ModeLine, interrupt: bool) -> ReadEnd {
+    let run = |core, line: &ModeLine| {
+        let mut opener = line.clone();
+        let mut lines = super::session::StreamLines(&mut Streams(&mut opener));
+        let r = match interrupt {
+            true => super::session::pump_interruptible(
+                core,
+                &mut lines,
+                &mut line.clone(),
+                &mut Arc::new(AtomicBool::new(true)),
+            ),
+            false => super::session::pump(core, &mut lines, &mut line.clone()),
+        };
+        (r, 0)
+    };
+    in_both_modes(pack, dir, line, run).0
 }
 
 /// The block reads of the held image.
@@ -1420,32 +1454,27 @@ impl crate::Interrupt for RaisedAt {
     }
 }
 
-/// One interruptible prepared read of `machine` on `line` whose handle is raised at the progress point `at`; also how
-/// many progress points the run had.
+/// One interruptible prepared read of `machine` on `line`, in both modes ([`in_both_modes`]), whose handle is raised at
+/// the progress point `at`; also how many progress points the run had.
 fn moded_read_raised_at(
     machine: fn(&Identity) -> Result<Box<dyn Machine>, ProtoError>,
     dir: &Path,
     line: &ModeLine,
     at: usize,
-) -> (Result<crate::ReadImage, DriverError>, usize) {
+) -> (ReadEnd, usize) {
     let mut pack = moded_pack(machine);
     pack.interruptible = true;
-    let core = super::step::Core::new(super::flow::read(
-        pack,
-        options(dir),
-        tc1a(),
-        None,
-        ReadMode::Prepared,
-    ));
-    let mut opener = line.clone();
-    let mut handle = RaisedAt { at, seen: 0 };
-    let r = super::session::pump_interruptible(
-        core,
-        &mut super::session::StreamLines(&mut Streams(&mut opener)),
-        &mut line.clone(),
-        &mut handle,
-    );
-    (r, handle.seen)
+    in_both_modes(pack, dir, line, |core, line| {
+        let mut opener = line.clone();
+        let mut handle = RaisedAt { at, seen: 0 };
+        let r = super::session::pump_interruptible(
+            core,
+            &mut super::session::StreamLines(&mut Streams(&mut opener)),
+            &mut line.clone(),
+            &mut handle,
+        );
+        (r, handle.seen)
+    })
 }
 
 /// Raise the handle at every progress point of a run whose block read `silent_block` gets no answer: each run sends the
@@ -1553,9 +1582,95 @@ fn a_refused_enter_answer_sends_no_leave() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A machine whose answer to every call differs from the default of [`Machine`]. The repeat and the events are there to
+/// be taken once.
+struct Telling {
+    repeat: Option<rigpack_proto::Repeat>,
+    events: Vec<rigpack_proto::events::Event>,
+}
+
+impl Machine for Telling {
+    fn start(&mut self, now: Millis) -> Vec<rigpack_proto::Action> {
+        vec![rigpack_proto::Action::Wait(now + 1)]
+    }
+    fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<rigpack_proto::Action> {
+        vec![
+            rigpack_proto::Action::Send(bytes.to_vec()),
+            rigpack_proto::Action::Wait(now + 2),
+        ]
+    }
+    fn tick(&mut self, now: Millis) -> Vec<rigpack_proto::Action> {
+        vec![rigpack_proto::Action::Wait(now + 3)]
+    }
+    fn disconnected(&mut self) -> Vec<rigpack_proto::Action> {
+        vec![rigpack_proto::Action::Wait(4)]
+    }
+    fn purge(&self) -> Option<rigpack_proto::PurgeDecl> {
+        Some(rigpack_proto::PurgeDecl {
+            after_open: true,
+            after_rate_change: false,
+            before_send: true,
+            window_ms: 5,
+            reset: None,
+        })
+    }
+    fn pause_before_send(&mut self) -> Millis {
+        6
+    }
+    fn take_repeat(&mut self) -> Option<rigpack_proto::Repeat> {
+        self.repeat.take()
+    }
+    fn take_events(&mut self) -> Vec<rigpack_proto::events::Event> {
+        std::mem::take(&mut self.events)
+    }
+    fn mode(&self) -> rigpack_proto::Mode {
+        rigpack_proto::Mode::Entered
+    }
+    fn leave_frame(&self) -> Option<rigpack_proto::LeaveFrame> {
+        Some(rigpack_proto::LeaveFrame {
+            frame: LEAVE.to_vec(),
+            step: "variant".to_string(),
+            timeout_ms: 7,
+        })
+    }
+    fn accepts_leave_answer(&self, bytes: &[u8]) -> bool {
+        bytes == LEFT
+    }
+    fn subscriptions(&self) -> Vec<rigpack_proto::SubscriptionFrames> {
+        let frame = |step: &str| rigpack_proto::StepFrame {
+            frame: step.as_bytes().to_vec(),
+            step: step.to_string(),
+            timeout_ms: 8,
+        };
+        vec![rigpack_proto::SubscriptionFrames {
+            event: "e".to_string(),
+            subscribe: frame("on"),
+            cancel: frame("off"),
+        }]
+    }
+    fn accepts_subscription_answer(&self, step: &str, bytes: &[u8]) -> bool {
+        (step, bytes) == ("s", b"x")
+    }
+    fn announced_size(&self) -> Option<usize> {
+        Some(OTHER_SIZE)
+    }
+}
+
 #[test]
 fn the_announcing_wrapper_hands_every_call_on_unchanged() {
-    let build = || (Driver::<TcGate>::fns().prepared)(&tc1a()).unwrap();
+    let build = || {
+        Box::new(Telling {
+            repeat: Some(rigpack_proto::Repeat {
+                window_ms: 20,
+                pause_ms: 30,
+            }),
+            events: vec![rigpack_proto::events::Event {
+                id: "e".to_string(),
+                frame: b"event".to_vec(),
+                at: 9,
+            }],
+        })
+    };
     let cell = super::flow::AnnouncedCell::default();
     let mut wrapped = super::flow::Announcing {
         inner: build(),
@@ -1568,19 +1683,19 @@ fn the_announcing_wrapper_hands_every_call_on_unchanged() {
     same(&wrapped.purge(), &plain.purge());
     same(&wrapped.start(0), &plain.start(0));
     same(&wrapped.pause_before_send(), &plain.pause_before_send());
+    // the repeat with its window and pause, once; then none
     same(&wrapped.take_repeat(), &plain.take_repeat());
+    assert_eq!(wrapped.take_repeat(), None);
     same(&wrapped.take_events(), &plain.take_events());
+    assert!(wrapped.take_events().is_empty());
     same(&wrapped.mode(), &plain.mode());
     same(&wrapped.leave_frame(), &plain.leave_frame());
-    assert_eq!(
-        wrapped.accepts_leave_answer(b"x"),
-        plain.accepts_leave_answer(b"x")
-    );
+    assert!(wrapped.accepts_leave_answer(LEFT));
+    assert!(!wrapped.accepts_leave_answer(b"x"));
     same(&wrapped.subscriptions(), &plain.subscriptions());
-    assert_eq!(
-        wrapped.accepts_subscription_answer("s", b"x"),
-        plain.accepts_subscription_answer("s", b"x")
-    );
+    assert!(wrapped.accepts_subscription_answer("s", b"x"));
+    assert!(!wrapped.accepts_subscription_answer("s", b"y"));
+    assert!(!wrapped.accepts_subscription_answer("t", b"x"));
     same(&wrapped.feed(b"\x00", 1), &plain.feed(b"\x00", 1));
     same(&wrapped.tick(60_000), &plain.tick(60_000));
     same(&wrapped.disconnected(), &plain.disconnected());
