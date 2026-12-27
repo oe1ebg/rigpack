@@ -50,6 +50,21 @@ impl GatePack for TpOtherTarget {
 }
 
 impl DriverPack for TpOtherTarget {
+    fn readback(identity: &rigpack_proto::Identity) -> rigpack_proto::Readback {
+        TpGate::readback(identity)
+    }
+    fn generated(identity: &rigpack_proto::Identity) -> rigpack_proto::GeneratedValues {
+        TpGate::generated(identity)
+    }
+    fn request_write(identity: &rigpack_proto::Identity) -> Option<rigpack_proto::RequestWrite> {
+        TpGate::request_write(identity)
+    }
+    fn operator_slots(identity: &rigpack_proto::Identity) -> Vec<rigpack_proto::OperatorSlot> {
+        TpGate::operator_slots(identity)
+    }
+    fn restore(identity: &rigpack_proto::Identity) -> Option<rigpack_proto::Restore> {
+        TpGate::restore(identity)
+    }
     fn identity(image: &[u8]) -> Option<Identity> {
         TpGate::identity(image)
     }

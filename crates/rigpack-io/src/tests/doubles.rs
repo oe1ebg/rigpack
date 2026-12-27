@@ -86,6 +86,75 @@ macro_rules! same_rules {
         }
     };
 }
+/// The declaration hooks of toyclone but its model compatibility, forwarded: a double with the protocol text of
+/// toyclone must return its declarations (R10.16).
+macro_rules! tc_hooks {
+    () => {
+        fn minimum_firmware() -> Option<String> {
+            TcGate::minimum_firmware()
+        }
+        fn variants() -> rigpack_proto::VariantSet {
+            TcGate::variants()
+        }
+        fn readback(identity: &Identity) -> rigpack_proto::Readback {
+            TcGate::readback(identity)
+        }
+        fn live_set_options(identity: &Identity) -> rigpack_proto::LiveSetOptions {
+            TcGate::live_set_options(identity)
+        }
+        fn restore(identity: &Identity) -> Option<rigpack_proto::Restore> {
+            TcGate::restore(identity)
+        }
+        fn privileged_read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::privileged_read_machine(identity)
+        }
+        fn drift_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::drift_machine(identity)
+        }
+        fn verification_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::verification_machine(identity)
+        }
+    };
+}
+
+#[allow(unused_imports)]
+pub(crate) use tc_hooks;
+
+/// The declaration hooks of toypacket, forwarded (R10.16).
+#[allow(unused_macros)]
+macro_rules! tp_hooks {
+    () => {
+        fn readback(identity: &Identity) -> rigpack_proto::Readback {
+            rigpack_pack_toypacket::gate::TpGate::readback(identity)
+        }
+        fn generated(identity: &Identity) -> rigpack_proto::GeneratedValues {
+            rigpack_pack_toypacket::gate::TpGate::generated(identity)
+        }
+        fn request_write(identity: &Identity) -> Option<rigpack_proto::RequestWrite> {
+            rigpack_pack_toypacket::gate::TpGate::request_write(identity)
+        }
+        fn operator_slots(identity: &Identity) -> Vec<rigpack_proto::OperatorSlot> {
+            rigpack_pack_toypacket::gate::TpGate::operator_slots(identity)
+        }
+        fn restore(identity: &Identity) -> Option<rigpack_proto::Restore> {
+            rigpack_pack_toypacket::gate::TpGate::restore(identity)
+        }
+    };
+}
+#[allow(unused_imports)]
+pub(crate) use tp_hooks;
+
+/// The model compatibility hook of toyclone, forwarded.
+macro_rules! tc_compat {
+    () => {
+        fn compat() -> rigpack_proto::CompatSet {
+            TcGate::compat()
+        }
+    };
+}
+#[allow(unused_imports)]
+pub(crate) use tc_compat;
+
 same_rules!(TcNarrowRead);
 same_rules!(TcTamperedBackup);
 same_rules!(TcSendAfterDisconnect);
@@ -100,6 +169,8 @@ impl DriverPack for TcNarrowRead {
     fn radio_owned() -> rigpack_proto::RadioOwned {
         TcGate::radio_owned()
     }
+    tc_hooks!();
+    tc_compat!();
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity)
     }
@@ -163,6 +234,8 @@ impl DriverPack for TcTamperedBackup {
     fn radio_owned() -> rigpack_proto::RadioOwned {
         TcGate::radio_owned()
     }
+    tc_hooks!();
+    tc_compat!();
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity)
     }
@@ -236,6 +309,8 @@ impl DriverPack for TcSendAfterDisconnect {
     fn radio_owned() -> rigpack_proto::RadioOwned {
         TcGate::radio_owned()
     }
+    tc_hooks!();
+    tc_compat!();
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity).map(Resend::boxed)
     }
@@ -314,6 +389,8 @@ impl DriverPack for TcBadPlan {
     fn radio_owned() -> rigpack_proto::RadioOwned {
         TcGate::radio_owned()
     }
+    tc_hooks!();
+    tc_compat!();
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity)
     }
@@ -471,6 +548,8 @@ macro_rules! pack {
             fn radio_owned() -> rigpack_proto::RadioOwned {
                 TcGate::radio_owned()
             }
+            tc_hooks!();
+            tc_compat!();
             fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
                 $read(identity)
             }
@@ -601,6 +680,8 @@ macro_rules! access_double {
             fn radio_owned() -> rigpack_proto::RadioOwned {
                 TcGate::radio_owned()
             }
+            tc_hooks!();
+            tc_compat!();
             fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
                 TcGate::read_machine(identity)
             }
@@ -667,7 +748,8 @@ macro_rules! compat_double {
             fn radio_owned() -> rigpack_proto::RadioOwned {
                 TcGate::radio_owned()
             }
-            fn compat() -> rigpack_proto::CompatSet {
+
+                        fn compat() -> rigpack_proto::CompatSet {
                 rigpack_proto::CompatSet::new($positions, $pairs)
             }
             fn convert_image(
@@ -716,6 +798,8 @@ macro_rules! owned_double {
                 let f: fn(rigpack_proto::RadioOwned) -> rigpack_proto::RadioOwned = $hook;
                 f(TcGate::radio_owned())
             }
+            tc_hooks!();
+            tc_compat!();
             fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
                 TcGate::read_machine(identity)
             }
@@ -745,6 +829,8 @@ impl DriverPack for TcNoOwnedHook {
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
     }
+    tc_hooks!();
+    tc_compat!();
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity)
     }

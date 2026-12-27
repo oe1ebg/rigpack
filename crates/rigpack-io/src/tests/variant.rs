@@ -261,6 +261,11 @@ fn a_confirmed_write_runs_the_backup_the_write_session_and_the_full_read_back() 
     pack.identity = marked_identity;
     // the stub reports TC1D while the header holds TC1A: no model-string position applies to this stub
     pack.compat = rigpack_proto::CompatSet::default;
+    // R10.17: the protocol text declares what the hooks return for the stub's identities
+    let pack = crate::driver::declared_tests::matching(
+        pack,
+        &["TC1A", "TC1D"].map(crate::driver::declared_tests::tc),
+    );
     let run = |confirmed: bool| {
         let b = Bench::new(FakeRadio::new(radio_image.clone()));
         let r = run_variant(

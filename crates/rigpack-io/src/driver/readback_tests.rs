@@ -447,9 +447,10 @@ fn a_pack_without_declarations_reports_an_empty_list_and_runs_as_before() {
     assert!(w.readback_tolerance.is_empty());
     assert_eq!(b.opens().len(), 3);
     assert_eq!(PRIVILEGED.with(Cell::get) + DRIFTS.with(Cell::get), 0);
-    // the kit default declares nothing
+    // the kit default declares nothing (the compat doubles keep the default readback hook)
     let id = TcGate::identity(&held()).unwrap();
-    assert!(crate::tests::doubles::TcNarrowRead::readback(&id).is_empty());
+    assert!(crate::tests::doubles::TcPairAsIs::readback(&id).is_empty());
+    assert!(Readback::default().is_empty());
 }
 
 // ------------------------------------------------------------------ the drift check

@@ -322,7 +322,10 @@ fn a_radio_identity_whose_slots_differ_is_refused_before_the_backup_save_and_any
             "operator-value-unknown",
         ),
     ] {
-        let mut p = with_slots(Driver::<TcPairAsIs>::fns(), slots_of);
+        // R10.17: the protocol text declares the double's pair for the TC1A and TC1E identities of the test
+        let ids = ["TC1A", "TC1E"].map(super::declared_tests::tc);
+        let pairs = super::declared_tests::matching(Driver::<TcPairAsIs>::fns(), &ids);
+        let mut p = with_slots(pairs, slots_of);
         p.write = no_write;
         p.approve = no_approve;
         let mut img = image("TC1E", "1.01", SIZE_A);
