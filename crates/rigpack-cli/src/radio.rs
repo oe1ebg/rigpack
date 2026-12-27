@@ -446,6 +446,7 @@ pub struct RadioEntry {
     device_info: DeviceInfoFn,
     device_info_packets: DeviceInfoPacketsFn,
     declares_device_info: fn() -> bool,
+    device_info_names: fn() -> Vec<String>,
     holds_private: fn(u32, u32) -> bool,
     private_mask: fn() -> Option<PrivateMask>,
     hints: fn() -> Vec<String>,
@@ -483,6 +484,11 @@ impl RadioEntry {
             device_info: rigpack_io::device_info::read_device_info::<P>,
             device_info_packets: rigpack_io::device_info::read_device_info_packets::<P>,
             declares_device_info: || P::device_info_decl().is_some(),
+            device_info_names: || {
+                P::device_info_decl()
+                    .map(|d| d.entries.iter().map(|e| e.name.clone()).collect())
+                    .unwrap_or_default()
+            },
             holds_private: rigpack_io::device_info::holds_private::<P>,
             private_mask: PrivateMask::of_pack::<P>,
             hints: P::radio_started_hints,
@@ -515,6 +521,24 @@ impl RadioEntry {
     /// Whether the pack declares a device-info list (schema 0.3.21, P47).
     pub(crate) fn declares_device_info(&self) -> bool {
         (self.declares_device_info)()
+    }
+
+    /// The names of the declared device-info entries, in declaration order (empty without a list).
+    pub(crate) fn device_info_names(&self) -> Vec<String> {
+        (self.device_info_names)()
+    }
+
+    /// The keys of the steps of the pack's protocol, in declaration order (empty when the protocol cannot be read).
+    pub(crate) fn step_keys(&self) -> Vec<String> {
+        let Ok(v) = serde_json::from_str::<Value>(self.protocol) else {
+            return Vec::new();
+        };
+        v["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["key"].as_str().map(str::to_owned))
+            .collect()
     }
 
     /// The private device-info spans of the pack, as a mask for the taps of a run: `None` without private entries.
@@ -1173,6 +1197,18 @@ impl Watch {
         }
     }
 
+    /// Keep the capture text of the run in memory, without a capture file ([`Watch::captured`]): what `report` reads.
+    pub(crate) fn keeping(self) -> Watch {
+        self.sink.0.borrow_mut().kept = Some(Vec::new());
+        self
+    }
+
+    /// The capture text of the run so far. Call it before [`Watch::finish`], which takes the kept text.
+    pub(crate) fn captured(&self) -> String {
+        let st = self.sink.0.borrow();
+        String::from_utf8_lossy(st.kept.as_deref().unwrap_or_default()).into_owned()
+    }
+
     /// The host values of the run: every capture of this watch replaces them with the placeholder.
     pub(crate) fn redacting(mut self, hosts: Vec<rigpack_proto::HostValue>) -> Watch {
         self.hosts = hosts;
@@ -1238,7 +1274,7 @@ pub(crate) enum Opened {
 impl Opened {
     /// Read over the transport kind of the radio.
     #[allow(clippy::too_many_arguments)]
-    fn read(
+    pub(crate) fn read(
         &mut self,
         entry: &RadioEntry,
         options: DriverOptions,
@@ -1328,7 +1364,7 @@ impl Opened {
     }
 
     /// Ask the radio who it is over the transport kind of the radio.
-    fn identify(
+    pub(crate) fn identify(
         &mut self,
         entry: &RadioEntry,
         clock: &mut dyn Clock,

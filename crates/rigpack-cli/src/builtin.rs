@@ -10,8 +10,8 @@ use crate::radio::RadioIo;
 use crate::util::line;
 use crate::{
     capture_cmd, convert_cmd, edit_cmd, export_cmd, import_cmd, inspect, lookup_cmd, mcp, radio,
-    radio_files, radio_read, radio_restore, radio_write, schema_cmd, Call, Extension, Product,
-    NOT_IMPLEMENTED,
+    radio_files, radio_read, radio_restore, radio_write, report, schema_cmd, Call, Extension,
+    Product, NOT_IMPLEMENTED,
 };
 
 const FILE: ValueType = ValueType::Path;
@@ -617,6 +617,44 @@ static RESTORE: CommandSpec = CommandSpec {
     rest: false,
 };
 
+static REPORT: CommandSpec = CommandSpec {
+    name: "report",
+    help: "Write one support report file for the developer of a pack, from a radio file or from one read-only session with a radio (no frame bytes, secrets, private device-info values, message texts or decoded values)",
+    args: &[
+        ArgSpec::flag(
+            "secret-prompt",
+            "Take this run's secret from one line typed at the terminal, not shown (needs a terminal). One secret source per run: --secret-prompt, --secret-stdin or --secret-env; there is no value option, no default variable and no file",
+        ),
+        ArgSpec::flag(
+            "secret-stdin",
+            "Take this run's secret from standard input up to its end (one trailing line end is removed)",
+        ),
+        ArgSpec::option(
+            "secret-env",
+            ValueType::Text,
+            "Take this run's secret from the environment variable NAME (only that variable is read)",
+        ),
+        ArgSpec::positional("file", FILE, "A radio file to report on (instead of --radio)").optional(),
+        ArgSpec::option("radio", ValueType::Text, "The radio id of the product: report on one read-only session with the radio"),
+        ArgSpec::option("port", ValueType::Text, "The serial port (a serial radio)"),
+        ArgSpec::option(
+            "model",
+            ValueType::Text,
+            "The model code the radio is expected to be (default: the radio is asked first)",
+        ),
+        ArgSpec::option(
+            "backup-dir",
+            FILE,
+            "Save the radio's backup here (default: the product's backup folder in the user's data folder)",
+        ),
+        ArgSpec::option("out", FILE, "Write the report here")
+            .short('o')
+            .required(),
+        ArgSpec::flag("force", "Overwrite an existing report file"),
+    ],
+    rest: false,
+};
+
 static CAPTURE: CommandSpec = CommandSpec {
     name: "capture",
     help: "Work with a capture: `capture decode FILE` lists the host frames of a debug capture with the gate verdicts; `capture import FILE` analyses a foreign capture offline, or turns a pcapng wire log into a recorded session; `capture export FILE --out OUT` writes a recorded session or a capture as pcapng",
@@ -665,7 +703,7 @@ static MCP: CommandSpec = CommandSpec {
 };
 
 /// The built-in subcommands, in the order of `--help`.
-static BUILTINS: [&CommandSpec; 28] = [
+static BUILTINS: [&CommandSpec; 29] = [
     &DETECT,
     &CHECK,
     &INFO,
@@ -692,6 +730,7 @@ static BUILTINS: [&CommandSpec; 28] = [
     &DEVICE_INFO,
     &WRITE,
     &RESTORE,
+    &REPORT,
     &CAPTURE,
     &MCP,
 ];
@@ -830,6 +869,7 @@ pub(crate) fn run(
         "device-info" => radio_read::device_info(&mut call, io, product.radios),
         "write" => radio_write::write(&mut call, io, product.name, product.radios),
         "restore" => radio_restore::restore(&mut call, io, product.name, product.radios),
+        "report" => report::report(&mut call, io, product.name, product.radios),
         "capture" => capture_cmd::capture(&mut call, product.radios),
         _ => convert_cmd::convert(&mut call),
     }
