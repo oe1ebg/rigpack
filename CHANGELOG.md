@@ -7,8 +7,8 @@ Not yet released:
 - **cli:** `report` writes one support report file for a pack developer, from a radio file or from one read-only
   session with a radio (schema `support_report`): versions, identity, public device-info entries, check findings
   without texts, unseen undecoded ranges, unexplained frames and the exchange log, with no frame bytes, secrets,
-  private values or decoded values. A failed session still writes it, with the failure and the missing parts. The
-  `--capture` file holds the packets of an observed USB endpoint as `observe` lines that replay skips.
+  private values or decoded values; a range that may overlap a secret is withheld. A failed session still writes it, with the failure and the missing parts. The
+  `--capture` file holds the packets of an observed USB endpoint as `observe` lines that replay skips, with the secret of the run masked.
 
 - **restore:** the restore run works over packet radios (`Driver::restore_packets` and its interruptible form); the CLI,
   the MCP restore tools and Python restore accept them, with no port. In the packet restart wait a failed device open is

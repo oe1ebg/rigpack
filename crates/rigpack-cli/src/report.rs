@@ -9,20 +9,24 @@
 //! * A radio session runs on the read path only, through the public driver, with the port rule of `read`. When it
 //!   fails, the report is still written: it holds the failure and the list of the parts that are `null` because of
 //!   it, and the exchange log and the unexplained frames keep what happened until then.
+//! * The content of an undecoded range is raw bytes of the file, so a range that overlaps a secret, or may overlap
+//!   one, is withheld, and the command asks the user to check the report before sending it.
 //! * The pure parts ([`parse_capture_lines`], [`exchange`], [`unexplained`], [`unseen_values`], [`failure_json`]) take
 //!   plain values, so a unit test needs no radio.
 
 use std::path::Path;
 
-use rigpack_codec::check::accounting::{record_stride, spec_regions, Mount, RULE_UNKNOWN};
-use rigpack_codec::{Detected, Finding, Pack};
+use rigpack_codec::check::accounting::{account, record_stride, spec_regions, Mount, RULE_UNKNOWN};
+use rigpack_codec::dump::View;
+use rigpack_codec::{Codec, Ctx, Detected, Finding, Pack};
 use rigpack_io::device_info::DeviceInfoError;
 use rigpack_io::{DriverError, DriverOptions};
 use rigpack_proto::Identity;
-use rigpack_spec::{ModelStatus, Spec};
+use rigpack_spec::{ModelStatus, Region, Spec};
 use serde_json::{json, Map, Value};
 
 use crate::backup_dir;
+use crate::edit_cmd::same_file;
 use crate::radio::{
     exit_of, exit_of_code, openers, overwrite_ok, pick, resolve_port, Link, RadioIo, Watch,
 };
@@ -33,6 +37,9 @@ type Result<T> = std::result::Result<T, u8>;
 
 /// The version of the report schema this module writes.
 const SCHEMA_VERSION: &str = "1.0.0";
+
+/// What the user reads after a report was written.
+const CHECK_FIRST: &str = "note: the report holds raw bytes of ranges that the pack does not know, which can be personal data; check it before you send it";
 
 /// `report`.
 pub(crate) fn report(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntry]) -> u8 {
@@ -52,6 +59,13 @@ fn report_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntr
         );
         return Err(NOT_IMPLEMENTED);
     }
+    if file.is_some_and(|f| same_file(&out_path, f)) {
+        line(
+            call.err,
+            &format!("-o {out_path}: the output is the input; a report never overwrites the file it reports on"),
+        );
+        return Err(NOT_IMPLEMENTED);
+    }
     overwrite_ok(call, &out_path, v.flag("force"), "--force")?;
     let (document, source, code) = match file {
         Some(file) => (file_report(call, file)?, "file", OK),
@@ -66,6 +80,7 @@ fn report_run(call: &mut Call, io: &mut RadioIo, name: &str, radios: &[RadioEntr
         line(call.err, &format!("{out_path}: {e}"));
         return Ok(FAILED);
     }
+    line(call.err, CHECK_FIRST);
     let summary = json!({"source": source, "output": out_path});
     if call.json {
         line(call.out, &summary.to_string());
@@ -145,10 +160,20 @@ fn analyse(
 ) -> std::result::Result<(Vec<Value>, Vec<Value>), String> {
     let report = kit.check(bytes).map_err(|e| e.to_string())?;
     let findings = report.findings.iter().map(finding_json).collect();
-    let unseen = match kit.detect(bytes) {
-        Ok((pack, _, d)) => unseen_values(pack.spec(), &d, bytes, &report.findings),
-        Err(_) => Vec::new(),
+    let Ok((pack, format, d)) = kit.detect(bytes) else {
+        return Ok((findings, Vec::new()));
     };
+    let parsed = format.parse(d.clone(), bytes).ok();
+    let mut views = parsed.as_ref().and_then(|p| format.views(p).ok());
+    // a format whose regions are known only at run time names them itself
+    if let Ok(regions) = format.regions(pack.spec(), bytes) {
+        for v in views.iter_mut().flatten() {
+            if v.regions.is_none() && v.format == d.format && !v.derived && v.base == 0 {
+                v.regions = Some(regions.clone());
+            }
+        }
+    }
+    let unseen = unseen_values(pack.codec(), &d, bytes, views);
     Ok((findings, unseen))
 }
 
@@ -603,33 +628,176 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The byte spans of the image that a secret holds: a secret region, and the secret fields of the records of a region.
-fn secret_spans(spec: &Spec, d: &Detected) -> Vec<(usize, usize)> {
-    let m = Mount {
-        format: &d.format,
-        layout: &d.layout,
-        base: 0,
-    };
-    let mut spans = Vec::new();
-    for r in spec_regions(spec, &m) {
-        if r.secret {
-            spans.push((r.offset, r.offset + r.size));
-        }
-        let (Some(rec), Some(stride)) = (r.record.as_deref(), record_stride(spec, &r)) else {
+/// A span of bytes: the first one and the one after the last.
+type Span = (usize, usize);
+
+/// The whole of something: what a secret holds when its place inside cannot be told.
+const WHOLE: Span = (0, usize::MAX);
+
+fn overlaps(spans: &[Span], (start, end): Span) -> bool {
+    spans.iter().any(|(lo, hi)| *lo < end && start < *hi)
+}
+
+/// `inner`, whose offsets count from the start of `outer`, cut to `outer`.
+fn within(outer: Span, inner: Span) -> Span {
+    let at = |n: usize| outer.0.saturating_add(n).min(outer.1);
+    (at(inner.0), at(inner.1))
+}
+
+/// The bytes of a record that hold a secret, those of its lists, sub-records and union cases included. `None` when
+/// their place is not fixed: a record of a variable size, a list whose length is stored, a nesting without an end.
+fn record_secrets(spec: &Spec, record: &str, depth: usize) -> Option<Vec<Span>> {
+    if depth > 16 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut fixed = !spec.record(record)?.variable;
+    for f in spec.fields_of(record) {
+        if f.secret {
+            fixed &= f.size > 0;
+            out.push((f.offset, f.offset + f.size));
             continue;
-        };
-        for f in spec.record_fields(rec).into_iter().filter(|f| f.secret) {
-            for i in 0..r.count.unwrap_or(1) {
-                let at = r.offset + i * stride + f.offset;
-                spans.push((at, at + f.size));
+        }
+        let cases = f.union.iter().flat_map(|u| &u.cases).map(|c| &c.record);
+        for nested in f.element.iter().chain(cases) {
+            let inner = record_secrets(spec, nested, depth + 1)?;
+            fixed &= inner.is_empty() || f.count_from.is_none();
+            let count = f.count.unwrap_or(1).max(1);
+            for i in 0..count {
+                let at = f.offset + i * (f.size / count);
+                out.extend(inner.iter().map(|(lo, hi)| (at + lo, at + hi)));
             }
         }
     }
-    spans
+    (fixed || out.is_empty()).then_some(out)
 }
 
-/// The places where a range of `undecoded.json` has bytes in the image: `(offset, size, mask of the first byte)`.
-fn places(spec: &Spec, d: &Detected, u: &rigpack_spec::UndecodedRange) -> Vec<(usize, usize, u8)> {
+/// The bytes of a region that hold a secret by its own declaration, from its start.
+fn region_secrets(spec: &Spec, r: &Region) -> Vec<Span> {
+    if r.secret {
+        return vec![WHOLE];
+    }
+    let Some(record) = r.record.as_deref() else {
+        return Vec::new();
+    };
+    let (Some(spans), Some(stride)) = (record_secrets(spec, record, 0), record_stride(spec, r))
+    else {
+        return vec![WHOLE];
+    };
+    if r.count.is_none() && r.size != stride && !spans.is_empty() {
+        return vec![WHOLE];
+    }
+    (0..r.count.unwrap_or(1))
+        .flat_map(|i| {
+            spans
+                .iter()
+                .map(move |(lo, hi)| (i * stride + lo, i * stride + hi))
+        })
+        .collect()
+}
+
+/// The other regions that hold the same data as `r`: its original, its copies and theirs.
+fn same_data<'a>(spec: &'a Spec, r: &Region) -> Vec<&'a Region> {
+    let mut found: Vec<&Region> = Vec::new();
+    let mut todo = vec![r];
+    while let Some(a) = todo.pop() {
+        for b in &spec.regions {
+            let linked = a.copy_of.as_ref() == Some(&b.key) || b.copy_of.as_ref() == Some(&a.key);
+            if linked && b.key != r.key && !found.iter().any(|f| f.key == b.key) {
+                found.push(b);
+                todo.push(b);
+            }
+        }
+    }
+    found
+}
+
+/// The place of a region in the bytes of its view. A region of size 0 runs to the end.
+fn place(r: &Region) -> Span {
+    match r.size {
+        0 => (r.offset, usize::MAX),
+        n => (r.offset, r.offset + n),
+    }
+}
+
+fn regions(spec: &Spec, v: &View) -> Vec<Region> {
+    v.regions.clone().unwrap_or_else(|| {
+        let m = Mount {
+            format: &v.format,
+            layout: &v.layout,
+            base: 0,
+        };
+        spec_regions(spec, &m)
+    })
+}
+
+/// The bytes of a view that hold a secret: those of its regions, and those of the regions that repeat them.
+fn view_secrets(spec: &Spec, v: &View) -> Vec<Span> {
+    let mut out = Vec::new();
+    for r in regions(spec, v) {
+        let mut spans = region_secrets(spec, &r);
+        let others = same_data(spec, &r);
+        let alike = others
+            .iter()
+            .chain([&&r])
+            .all(|o| o.copy_transform.is_none() && o.size == r.size);
+        for o in others {
+            let theirs = region_secrets(spec, o);
+            if alike || theirs.is_empty() {
+                spans.extend(theirs);
+            } else {
+                spans.push(WHOLE);
+            }
+        }
+        out.extend(spans.into_iter().map(|s| within(place(&r), s)));
+    }
+    out
+}
+
+/// The secret spans of every view of a file, each in the offsets of its view. The bytes of an embedded image are bytes
+/// of the container too, so a secret of one is a secret of the other; for a derived view (a decompressed body) that
+/// holds for the region it replaces as a whole.
+fn secret_spans(spec: &Spec, views: &[View]) -> Vec<Vec<Span>> {
+    let own: Vec<Vec<Span>> = views.iter().map(|v| view_secrets(spec, v)).collect();
+    let in_file = |v: &View, (lo, hi): Span| (v.base + lo, hi.saturating_add(v.base));
+    let mut file: Vec<Span> = Vec::new();
+    for (v, spans) in views.iter().zip(&own).filter(|(v, _)| !v.derived) {
+        file.extend(spans.iter().map(|s| in_file(v, *s)));
+    }
+    // the bytes of the file that a derived view was made from: all of them when it does not say
+    let source = |v: &View| {
+        let of = |p: &View| {
+            let r = regions(spec, p).into_iter();
+            let mut r = r.filter(|r| v.replaces.as_ref() == Some(&r.key));
+            r.next().map(|r| in_file(p, place(&r)))
+        };
+        views.iter().filter(|p| !p.derived).find_map(of)
+    };
+    let declared = file.clone();
+    for (v, spans) in views.iter().zip(&own).filter(|(v, _)| v.derived) {
+        if !spans.is_empty() {
+            file.push(source(v).unwrap_or(WHOLE));
+        }
+    }
+    let all = |(v, mut spans): (&View, Vec<Span>)| {
+        if !v.derived {
+            let local = |(lo, hi): &Span| (lo.saturating_sub(v.base), hi.saturating_sub(v.base));
+            return file.iter().map(local).collect();
+        }
+        if overlaps(&declared, source(v).unwrap_or(WHOLE)) {
+            spans.push(WHOLE);
+        }
+        spans
+    };
+    views.iter().zip(own).map(all).collect()
+}
+
+/// The places where a range of `undecoded.json` has bytes in a view: `(offset, size, mask of the first byte)`.
+fn places(
+    spec: &Spec,
+    regions: &[Region],
+    u: &rigpack_spec::UndecodedRange,
+) -> Vec<(usize, usize, u8)> {
     if let (Some(off), Some(size)) = (u.offset, u.size) {
         return vec![(off, size, 0xFF)];
     }
@@ -640,13 +808,8 @@ fn places(spec: &Spec, d: &Detected, u: &rigpack_spec::UndecodedRange) -> Vec<(u
         .ok()
         .flatten()
         .map_or(0xFF, |m| (m & 0xFF) as u8);
-    let m = Mount {
-        format: &d.format,
-        layout: &d.layout,
-        base: 0,
-    };
     let mut out = Vec::new();
-    for r in spec_regions(spec, &m)
+    for r in regions
         .iter()
         .filter(|r| r.record.as_deref() == Some(&f.record))
     {
@@ -660,62 +823,84 @@ fn places(spec: &Spec, d: &Detected, u: &rigpack_spec::UndecodedRange) -> Vec<(u
     out
 }
 
-/// The undecoded ranges of kind `unknown` that the check reported as not seen (rule `unknown_range_nonzero`), each with
-/// its key, its place and its whole content in hex, or `withheld` when it overlaps a secret. A range that no finding
-/// names is not listed, so a range whose content is in `values_seen` never is.
+/// The undecoded ranges of kind `unknown` in every view of a file (the file itself and an image inside it) whose
+/// content the pack has not seen, as the generic accounting of `check` finds them (rule `unknown_range_nonzero`), each
+/// with its key, its place and its whole content in hex. A range that overlaps a secret is `withheld`; without
+/// `views` (`None`: the file does not parse) no overlap can be told, so every range of the file is.
 pub(crate) fn unseen_values(
-    spec: &Spec,
+    codec: Codec,
     d: &Detected,
     bytes: &[u8],
-    findings: &[Finding],
+    views: Option<Vec<View>>,
 ) -> Vec<Value> {
-    unseen_with(spec, d, bytes, findings, &secret_spans(spec, d))
-}
-
-/// [`unseen_values`] with the secret byte spans `secret` (`start`, `end`) given.
-pub(crate) fn unseen_with(
-    spec: &Spec,
-    d: &Detected,
-    bytes: &[u8],
-    findings: &[Finding],
-    secret: &[(usize, usize)],
-) -> Vec<Value> {
-    let mut seen: Vec<(String, usize)> = Vec::new();
+    let spec = codec.spec;
+    let parsed = views.is_some();
+    let views = views.unwrap_or_else(|| {
+        vec![View {
+            format: d.format.clone(),
+            layout: d.layout.clone(),
+            bytes: bytes.into(),
+            base: 0,
+            replaces: None,
+            note: None,
+            derived: false,
+            regions: None,
+        }]
+    });
+    let secrets = secret_spans(spec, &views);
     let mut out = Vec::new();
-    for f in findings.iter().filter(|f| f.rule == RULE_UNKNOWN) {
-        let Some(at) = f.offset else { continue };
-        for u in spec
-            .undecoded
-            .iter()
-            .filter(|u| u.kind == "unknown" && u.format == d.format)
-            .filter(|u| u.layouts.contains(&d.layout))
-        {
-            for (start, size, mask) in places(spec, d, u) {
-                if !(start..start + size).contains(&at) || seen.contains(&(u.key.clone(), start)) {
-                    continue;
-                }
-                let Some(content) = bytes.get(start..start + size) else {
-                    continue;
-                };
-                seen.push((u.key.clone(), start));
-                let mut entry =
-                    json!({"key": u.key, "region": f.region, "offset": start, "size": size});
-                if let (Some(field), Some(o)) = (&u.field, entry.as_object_mut()) {
-                    o.insert("field".into(), json!(field));
-                }
-                let held = secret
-                    .iter()
-                    .any(|(lo, hi)| *lo < start + size && start < *hi);
-                if let Some(o) = entry.as_object_mut() {
-                    if held {
-                        o.insert("withheld".into(), json!(true));
-                    } else {
-                        let mut c = content.to_vec();
-                        c[0] &= mask;
-                        o.insert("content".into(), json!(hex(&c)));
+    for (v, secret) in views.iter().zip(&secrets) {
+        let regions = regions(spec, v);
+        let m = Mount {
+            format: &v.format,
+            layout: &v.layout,
+            base: 0,
+        };
+        let ctx = Ctx {
+            spec,
+            codec,
+            bytes: &v.bytes,
+            detected: Some(d),
+            document: None,
+            format: None,
+        };
+        let mut seen: Vec<(&str, usize)> = Vec::new();
+        for f in account(&ctx, &m, &regions) {
+            let (RULE_UNKNOWN, Some(at)) = (f.rule.as_str(), f.offset) else {
+                continue;
+            };
+            for u in spec
+                .undecoded
+                .iter()
+                .filter(|u| u.kind == "unknown" && u.format == v.format)
+                .filter(|u| u.layouts.contains(&v.layout))
+            {
+                for (start, size, mask) in places(spec, &regions, u) {
+                    if !(start..start + size).contains(&at) || seen.contains(&(&u.key, start)) {
+                        continue;
                     }
+                    let Some(mut content) = v.bytes.get(start..start + size).map(<[u8]>::to_vec)
+                    else {
+                        continue;
+                    };
+                    content[0] &= mask;
+                    let content = hex(&content);
+                    if u.values_seen.contains(&content) {
+                        continue;
+                    }
+                    seen.push((&u.key, start));
+                    let mut entry = json!({"key": u.key, "region": f.region,
+                                           "offset": v.base + start, "size": size});
+                    if let Some(field) = &u.field {
+                        entry["field"] = json!(field);
+                    }
+                    if !parsed || overlaps(secret, (start, start + size)) {
+                        entry["withheld"] = json!(true);
+                    } else {
+                        entry["content"] = json!(content);
+                    }
+                    out.push(entry);
                 }
-                out.push(entry);
             }
         }
     }

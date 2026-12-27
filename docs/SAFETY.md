@@ -637,10 +637,14 @@ and, when the pack declares a list, the device-info read. It sends only frames o
 
 The report is built from codes, offsets, lengths and the content of undecoded ranges that the pack has not seen. It has
 no member for frame bytes, message texts, secrets, private device-info values or decoded values, and the schema allows
-no other member. The exchange log and the list of unexplained frames come from the lines of the debug capture of the
-run, which the capture taps write after they replaced the host values, the private device-info spans and the secret of
-the run; the report keeps only the time, the direction and the length of a line, and the verdict of a send. An
-undecoded range that overlaps a secret region or a secret field is listed as withheld. A private device-info entry is
+no other member; it never holds the lossless export. The exchange log and the list of unexplained frames come from the
+lines of the debug capture of the run. The capture taps replace the host values and the secret of the run before they
+write a line, on the declared and on an observed endpoint; they do not replace private device-info spans. These lines
+stay in memory: the report keeps only the time, the direction and the length of a line, and the verdict of a send. An
+undecoded range is listed as withheld when it overlaps a secret region or a secret field, also in a list, a sub-record,
+a union case, a copy of a region or an image inside a container, and when the overlap cannot be told. The content of
+every other unseen range is raw bytes that the pack does not know and can be personal data, so the command says on
+stderr that the user is to check the report before sending it. The kit sends it nowhere. A private device-info entry is
 named by its key only. A session that fails still writes the report, with the code and the reason of the error and the
 list of the parts that are null; the messages on stderr and the summary on stdout hold none of these values either.
 

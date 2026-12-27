@@ -1,9 +1,10 @@
 //! Unit tests of the pure parts of `report`: the capture lines, the exchange log, the unexplained frames, the failure
 //! and the unseen values. No radio and no fixture file is used.
 
-use rigpack_codec::{Detected, Finding, Pack, Severity};
+use rigpack_codec::dump::View;
+use rigpack_codec::{Codec, Detected, FieldTypes, Finding, Severity};
 use rigpack_io::DriverError;
-use rigpack_pack_toyclone::TOYCLONE;
+use rigpack_spec::Spec;
 use serde_json::{json, Map, Value};
 
 use crate::report::*;
@@ -212,52 +213,6 @@ fn finding(code: &str, offset: usize, region: &str) -> Finding {
     )
 }
 
-fn toyclone_image(vendor: &[u8; 12]) -> (Vec<u8>, Detected) {
-    let mut bytes = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../conformance/toyclone/files/image_a_basic.tcimg"),
-    )
-    .unwrap();
-    bytes[1722..1734].copy_from_slice(vendor);
-    static KIT: rigpack_codec::Kit = rigpack_codec::Kit::new(&[&TOYCLONE]);
-    let (_, _, d) = KIT.detect(&bytes).unwrap();
-    (bytes, d)
-}
-
-#[test]
-fn an_unseen_range_is_listed_with_its_content_and_a_secret_one_is_withheld() {
-    let vendor = [9u8; 12];
-    let (bytes, d) = toyclone_image(&vendor);
-    let findings = [finding("known-undecoded", 1722, "tc_image.vendor")];
-    let list = unseen_values(TOYCLONE.spec(), &d, &bytes, &findings);
-    assert_eq!(
-        list,
-        vec![
-            json!({"key": "tc_image.vendor", "region": "tc_image.vendor",
-                    "offset": 1722, "size": 12, "content": "090909090909090909090909"})
-        ]
-    );
-    // the same finding twice names the range once; a finding of another rule or place names none
-    let twice = [findings[0].clone(), findings[0].clone()];
-    assert_eq!(unseen_values(TOYCLONE.spec(), &d, &bytes, &twice).len(), 1);
-    let mut other = findings[0].clone();
-    other.rule = "size".into();
-    assert!(unseen_values(TOYCLONE.spec(), &d, &bytes, &[other]).is_empty());
-    let away = [finding("known-undecoded", 10, "tc_image.vendor")];
-    assert!(unseen_values(TOYCLONE.spec(), &d, &bytes, &away).is_empty());
-    // a range that overlaps a secret byte span has no content
-    let held = [(1700usize, 1723usize)];
-    let list = unseen_with(TOYCLONE.spec(), &d, &bytes, &findings, &held);
-    assert_eq!(list[0]["withheld"], json!(true));
-    assert!(list[0].get("content").is_none());
-    let apart = [(0usize, 100usize)];
-    assert!(
-        unseen_with(TOYCLONE.spec(), &d, &bytes, &findings, &apart)[0]
-            .get("content")
-            .is_some()
-    );
-}
-
 #[test]
 fn a_finding_has_no_message() {
     let f = finding("known-undecoded", 4, "r");
@@ -266,4 +221,217 @@ fn a_finding_has_no_message() {
         v,
         json!({"code": "known-undecoded", "severity": "warning", "region": "r", "offset": 4})
     );
+}
+
+// --- a secret under an unknown range, in every place the dictionary can put one -----------------------------------
+
+macro_rules! demo {
+    ($file:literal) => {
+        include_str!(concat!("../../rigpack-codec/testdata/demo/", $file))
+    };
+}
+
+/// The demo dictionary with `change` made to its fields file and one more unknown range of `size` bytes at `offset` in
+/// `region`.
+fn demo_with(change: impl FnOnce(&mut Value), region: &str, offset: usize, size: usize) -> Spec {
+    let mut fields: Value = serde_json::from_str(demo!("fields.json")).unwrap();
+    change(&mut fields);
+    let mut undecoded: Value = serde_json::from_str(demo!("undecoded.json")).unwrap();
+    let mut range = undecoded["ranges"][0].clone();
+    range["key"] = json!("demo_image.probe");
+    range["regions"] = json!([region]);
+    range["offset"] = json!(offset);
+    range["size"] = json!(size);
+    undecoded["ranges"].as_array_mut().unwrap().push(range);
+    let leak = |v: Value| -> &'static str { Box::leak(v.to_string().into_boxed_str()) };
+    let files = Box::leak(Box::new([
+        ("fields.json", leak(fields)),
+        ("undecoded.json", leak(undecoded)),
+        ("enums.json", demo!("enums.json")),
+        ("check.json", demo!("check.json")),
+        ("normalisation.json", demo!("normalisation.json")),
+        ("version.json", demo!("version.json")),
+    ]));
+    Spec::new(files).unwrap()
+}
+
+/// Set `member` of the entry `key` of `list` of the fields file.
+fn set(fields: &mut Value, list: &str, key: &str, member: &str, value: Value) {
+    let all = fields[list].as_array_mut().unwrap();
+    all.iter_mut().find(|e| e["key"] == key).unwrap()[member] = value;
+}
+
+fn secret_field(fields: &mut Value, key: &str) {
+    set(fields, "fields", key, "secret", json!(true));
+}
+
+const PROBE: &str = "demo_image.probe";
+
+fn image() -> Vec<u8> {
+    (1..=80).collect()
+}
+
+fn view(format: &str, bytes: Vec<u8>, base: usize) -> View<'static> {
+    View {
+        format: format.into(),
+        layout: "image".into(),
+        bytes: bytes.into(),
+        base,
+        replaces: None,
+        note: None,
+        derived: false,
+        regions: None,
+    }
+}
+
+fn unseen(spec: &Spec, views: Option<Vec<View>>) -> Vec<Value> {
+    let d = Detected::new("demo_image", "image", "Demo", 80);
+    unseen_values(Codec::new(spec, FieldTypes::NONE), &d, &image(), views)
+}
+
+/// The entry of the probe range in the report of the demo image.
+fn probe(spec: &Spec) -> Value {
+    let u = spec.undecoded.iter().find(|u| u.key == PROBE).unwrap();
+    let list = unseen(spec, Some(vec![view("demo_image", image(), 0)]));
+    let mut found = list.into_iter().filter(|e| e["key"] == PROBE);
+    let e = found.next().unwrap();
+    assert_eq!(
+        (&e["offset"], &e["region"]),
+        (&json!(u.offset), &json!(u.regions[0]))
+    );
+    e
+}
+
+#[test]
+fn an_unknown_range_over_a_secret_is_withheld_wherever_the_dictionary_puts_the_secret() {
+    let settings = "demo_image.settings";
+    let copy = "demo_image.header_copy";
+    let spec = |key: &str, region: &str, at: usize, size: usize| {
+        demo_with(|f| secret_field(f, key), region, at, size)
+    };
+    let cases = [
+        (
+            "a secret region",
+            demo_with(|_| (), "demo_image.vault", 70, 2),
+        ),
+        ("a field", spec("demo.settings.pin", settings, 17, 1)),
+        // `limits` is a list of two pairs at 20: the second pair has its `b` at 26
+        ("a list element", spec("demo.pair.b", settings, 26, 1)),
+        (
+            "a field with elements",
+            spec("demo.settings.limits", settings, 27, 1),
+        ),
+        (
+            "a record of a table",
+            spec("demo.channel.tone", "demo_image.channels", 57, 1),
+        ),
+        (
+            "a union case",
+            spec("demo.msg_num.value", "demo_image.slot", 63, 1),
+        ),
+        ("a copy of a region", spec("demo.header.count", copy, 79, 1)),
+        ("the original of a secret copy", {
+            let mark = |f: &mut Value| set(f, "regions", copy, "secret", json!(true));
+            demo_with(mark, "demo_image.header", 1, 1)
+        }),
+        ("a copy in another byte order", {
+            let swap = |f: &mut Value| {
+                secret_field(f, "demo.header.count");
+                let t = json!({"kind": "byte_order", "width": 4});
+                set(f, "regions", copy, "copy_transform", t);
+            };
+            demo_with(swap, copy, 76, 1)
+        }),
+        ("a record of a variable size", {
+            let vary = |f: &mut Value| {
+                secret_field(f, "demo.msg_text.len");
+                set(f, "records", "demo.msg_text", "variable", json!(true));
+            };
+            demo_with(vary, "demo_image.slot", 67, 1)
+        }),
+    ];
+    for (what, spec) in &cases {
+        let e = probe(spec);
+        assert_eq!(e["withheld"], json!(true), "{what}: {e}");
+        assert!(e.get("content").is_none(), "{what}: {e}");
+    }
+    // beside the secret the content stays
+    for (key, region, at) in [
+        ("demo.pair.b", settings, 24),
+        ("demo.header.count", copy, 78),
+        ("demo.settings.pin", settings, 18),
+    ] {
+        let e = probe(&spec(key, region, at, 1));
+        assert_eq!(e["content"], json!(format!("{:02x}", at + 1)), "{key}: {e}");
+    }
+}
+
+#[test]
+fn a_range_that_is_seen_or_zero_is_not_listed_and_a_file_that_does_not_parse_withholds_all() {
+    let spec = demo_with(|_| (), "demo_image.settings", 18, 1);
+    let keys = |list: Vec<Value>| -> Vec<Value> { list.iter().map(|e| e["key"].clone()).collect() };
+    let mut zero = image();
+    zero[18] = 0;
+    let list = unseen(&spec, Some(vec![view("demo_image", zero, 0)]));
+    assert_eq!(keys(list), ["demo_image.vault_seen"]);
+    let list = unseen(&spec, None);
+    assert_eq!(list.len(), 2);
+    assert!(list
+        .iter()
+        .all(|e| e["withheld"] == json!(true) && e.get("content").is_none()));
+}
+
+/// A container `demo_box`: 4 bytes of its own, then an image (`demo_box.body`, 80 bytes), and 4 unknown bytes that lie
+/// at `at`.
+fn boxed(at: usize) -> Spec {
+    let add = |f: &mut Value| {
+        let mut format = f["formats"][0].clone();
+        format["key"] = json!("demo_box");
+        format["layouts"] = json!([{"name": "image", "size": 84, "models": ["D1"]}]);
+        f["formats"].as_array_mut().unwrap().push(format);
+        for (key, offset, size) in [("demo_box.head", 0, 4), ("demo_box.body", 4, 80)] {
+            let r = json!({"key": key, "format": "demo_box", "layouts": ["image"], "offset": offset,
+                "size": size, "kind": "unknown", "name": key, "evidence": "E", "source": ["capture"]});
+            f["regions"].as_array_mut().unwrap().push(r);
+        }
+    };
+    let spec = demo_with(add, "demo_box.body", at, 4);
+    let mut spec = spec;
+    let u = spec.undecoded.iter_mut().find(|u| u.key == PROBE).unwrap();
+    u.format = "demo_box".into();
+    spec
+}
+
+#[test]
+fn a_secret_of_an_image_inside_a_container_is_withheld_in_both() {
+    let file: Vec<u8> = (1..=84).collect();
+    let views = |derived: bool| {
+        let mut inner = view("demo_image", image(), if derived { 0 } else { 4 });
+        inner.replaces = Some("demo_box.body".into());
+        inner.derived = derived;
+        Some(vec![view("demo_box", file.clone(), 0), inner])
+    };
+    let row = |e: &Value| {
+        (
+            e["key"].clone(),
+            e["offset"].clone(),
+            e["withheld"] == json!(true),
+        )
+    };
+    let rows =
+        |spec: &Spec, derived| -> Vec<_> { unseen(spec, views(derived)).iter().map(row).collect() };
+    let vault = |at: usize| (json!("demo_image.vault_seen"), json!(at), true);
+    // the vault of the image is at 68, so at 72 of the file; the pin is at 16 of the image, so at 20
+    for (at, held) in [(72, true), (20, true), (4, false)] {
+        assert_eq!(
+            rows(&boxed(at), false),
+            [(json!(PROBE), json!(at), held), vault(72)]
+        );
+    }
+    // the bytes of a compressed body do not tell where the secret is: all of it is withheld
+    assert_eq!(
+        rows(&boxed(4), true),
+        [(json!(PROBE), json!(4), true), vault(68)]
+    );
+    assert_eq!(rows(&boxed(0), true)[1], vault(68));
 }

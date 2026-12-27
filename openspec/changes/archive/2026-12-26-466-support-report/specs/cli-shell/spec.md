@@ -7,7 +7,19 @@ Tests: crates/rigpack-cli/tests/integration/report.rs, crates/rigpack-cli/src/re
 
 #### Scenario: A report holds what the developer needs
 - **WHEN** a report is written
-- **THEN** it names the pack id, the pack's spec_version and the kit version, holds the identity and its model status, the public device-info entries (a private entry by its key only), the check findings without their message texts, the content of the undecoded ranges of kind `unknown` whose content is not in their `values_seen` (withheld when a range overlaps a secret), the frames that no step explains and the exchange log without payload bytes, and `--json` prints the source and the output only
+- **THEN** it names the pack id, the pack's spec_version and the kit version, holds the identity and its model status, the public device-info entries (a private entry by its key only), the check findings without their message texts, the content of the undecoded ranges of kind `unknown` whose content is not in their `values_seen` (an image inside a container file included), the frames that no step explains and the exchange log without payload bytes, and `--json` prints the source and the output only
+
+#### Scenario: An unknown range over a secret is withheld
+- **WHEN** an unseen range overlaps a secret region or a secret field, also in a list, a sub-record, a union case, a copy of a region or an image inside a container file, or the overlap cannot be told
+- **THEN** the report lists the range with `withheld` and without its content
+
+#### Scenario: The user is told to check the report
+- **WHEN** a report was written
+- **THEN** one line on stderr says that it holds raw bytes of unknown ranges and is to be checked before it is sent
+
+#### Scenario: The input is never overwritten
+- **WHEN** the output names the file the report is about, also through a link and also with `--force`
+- **THEN** the run is refused and the file is unchanged
 
 #### Scenario: A report of a file follows its schema
 - **WHEN** `report` runs on every synthetic fixture file
@@ -26,13 +38,17 @@ Tests: crates/rigpack-cli/tests/integration/report.rs, crates/rigpack-cli/src/re
 - **THEN** the run fails and the file is unchanged
 
 ### Requirement: R13.13 Observed packets in the CLI capture
-When the radio's USB settings declare an observed IN endpoint, the CLI debug capture SHALL hold each packet collected on that endpoint as a line `<ms> observe <endpoint> <hex>`, in time order with the other events. Replay and `capture decode` SHALL skip these lines. Without an observed endpoint the capture SHALL be unchanged.
+When the radio's USB settings declare an observed IN endpoint, the CLI debug capture SHALL hold each packet collected on that endpoint as a line `<ms> observe <endpoint> <hex>`, in time order with the other events and with the host values and the secret of the run replaced as in a receive. Replay and `capture decode` SHALL skip these lines. Without an observed endpoint the capture SHALL be unchanged.
 
 Tests: crates/rigpack-cli/tests/integration/report.rs, crates/rigpack-io/src/tests/usb.rs
 
 #### Scenario: The capture holds the observed packets
 - **WHEN** `read --capture` runs over the fake USB backend with an observed endpoint
 - **THEN** the capture holds one `observe` line per observed packet, and without the observe lines it is the capture of the same run without an observed endpoint
+
+#### Scenario: A secret echoed on the observed endpoint is masked
+- **WHEN** the radio echoes the unlock frame of the run on the observed endpoint
+- **THEN** no line of the capture holds the secret, also when the echo comes in several packets, and the caller gets the real bytes
 
 #### Scenario: A replay skips the observe lines
 - **WHEN** a capture with `observe` lines is parsed or decoded

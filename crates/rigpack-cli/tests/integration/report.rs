@@ -204,6 +204,82 @@ fn the_findings_of_a_report_are_those_of_check_without_their_texts() {
     assert!(!all.iter().any(|k| k == "channels" || k == "settings"));
 }
 
+/// `container_a.tcx` with content in the vendor range of its embedded image that the pack has not seen, and with its
+/// checksum right; and the offset of that range in the file.
+fn container_with_unseen_vendor() -> (Vec<u8>, usize) {
+    let mut b = fs::read(conformance("toyclone/files/container_a.tcx")).unwrap();
+    let at = 212 + 1722;
+    b[at..at + 12].copy_from_slice(b"ABCDEFGHIJKL");
+    let n = b.len() - 2;
+    let sum = b[..n].iter().fold(0u16, |a, x| a.wrapping_add((*x).into()));
+    b[n..].copy_from_slice(&sum.to_le_bytes());
+    (b, at)
+}
+
+#[test]
+fn a_report_lists_the_unseen_ranges_of_an_image_inside_a_container() {
+    let d = Dir::new("report-container");
+    let (bytes, at) = container_with_unseen_vendor();
+    let f = d.path("c.tcx");
+    fs::write(&f, &bytes).unwrap();
+    let o = cli(&["report", &f, "-o", &d.path("r.json")]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    let r = load(&d, "r.json");
+    schema(&r, "container");
+    // the offset is the one the finding of the range has
+    assert_eq!(r["findings"].as_array().unwrap().len(), 1, "{r}");
+    assert_eq!(r["findings"][0]["offset"], at);
+    assert_eq!(
+        r["unseen_values"],
+        json!([{"key": "tc_image.vendor", "region": "tc_image.vendor", "offset": at, "size": 12,
+                "content": "4142434445464748494a4b4c"}])
+    );
+}
+
+#[test]
+fn a_report_never_overwrites_the_file_it_reports_on() {
+    let d = Dir::new("report-same");
+    let image = fs::read(conformance("toyclone/files/image_a_basic.tcimg")).unwrap();
+    let f = d.path("mine.tcimg");
+    fs::write(&f, &image).unwrap();
+    fs::create_dir(d.0.join("sub")).unwrap();
+    let mut others = vec![f.clone(), d.path("sub/../mine.tcimg")];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&f, d.path("soft")).unwrap();
+        fs::hard_link(&f, d.path("hard")).unwrap();
+        others.extend([d.path("soft"), d.path("hard")]);
+    }
+    for out in &others {
+        let o = cli(&["report", &f, "-o", out, "--force"]);
+        assert_eq!(o.code, 2, "{out}: {}", o.err);
+        assert_eq!(d.get("mine.tcimg"), image, "{out}");
+    }
+}
+
+#[test]
+fn a_written_report_comes_with_the_hint_to_check_it_before_it_is_sent() {
+    let d = Dir::new("report-hint");
+    let path = s(&conformance("toyclone/files/image_a_basic.tcimg"));
+    for json in [&["--json"][..], &[]] {
+        let mut args = vec!["report", &path, "--force", "-o"];
+        let out = d.path("r.json");
+        args.push(&out);
+        args.extend(json);
+        let o = cli(&args);
+        assert_eq!(o.code, 0, "{}", o.err);
+        assert_eq!(o.err.lines().count(), 1, "{}", o.err);
+        assert!(o.err.contains("raw bytes"), "{}", o.err);
+        assert!(o.err.contains("before you send"), "{}", o.err);
+    }
+    let o = cli(&["report", "/no/such/file", "-o", &d.path("n.json")]);
+    assert!(
+        !o.err.contains("before you send"),
+        "no report, no hint: {}",
+        o.err
+    );
+}
+
 #[test]
 fn a_report_of_a_file_with_secrets_holds_no_secret_value() {
     let d = Dir::new("report-secret-file");
@@ -285,7 +361,7 @@ fn a_toyclone_radio_report_holds_the_session_and_sends_on_the_read_path_only() {
     // the first receive is the answer to the ident request
     assert_eq!(ex[2]["step"], "ident");
     assert_eq!(r["unexplained_frames"], json!([]));
-    assert!(rig.base().exists() || d.0.join("bk").exists());
+    assert!(!rig.base().exists(), "only the named backup folder is used");
 }
 
 #[test]
@@ -376,52 +452,6 @@ fn a_toypacket_radio_report_holds_the_public_device_info_and_names_the_private_o
         .iter()
         .filter(|e| e["direction"] == "send")
         .all(|e| e["gate"]["path"] == "read"));
-}
-
-#[test]
-fn a_radio_report_with_a_run_secret_holds_the_secret_nowhere() {
-    const SECRET: &str = "q7z9";
-    const SECRET_HEX: &str = "71377a39";
-    let text = fs::read(conformance("toypacket/unlock/unlock_accepted/01-read.json")).unwrap();
-    let session = Transcript::from_json(&serde_json::from_slice(&text).unwrap()).unwrap();
-    let rig = Rig::new(vec![], vec![session]);
-    let d = Dir::new("report-secret");
-    fs::create_dir(d.0.join("bk")).unwrap();
-    let out = d.path("r.json");
-    let io = rigpack_cli::SecretIo {
-        env: Box::new(|n| {
-            if n == "RUN_SECRET" {
-                Ok(SECRET.to_owned())
-            } else {
-                Err(rigpack_cli::EnvError::NotPresent)
-            }
-        }),
-        ..rigpack_cli::SecretIo::none()
-    };
-    let o = rig.run_secrets(
-        &[
-            "report",
-            "--json",
-            "--radio",
-            "toypacket",
-            "--model",
-            "TP1A",
-            "--secret-env",
-            "RUN_SECRET",
-            "-o",
-            &out,
-            "--backup-dir",
-            &d.path("bk"),
-        ],
-        io,
-    );
-    let report = String::from_utf8(d.get("r.json")).unwrap_or_default();
-    assert!(!report.is_empty(), "{}{}", o.out, o.err);
-    for (name, text) in [("report", &report), ("stdout", &o.out), ("stderr", &o.err)] {
-        let lower = text.to_lowercase();
-        assert!(!text.contains(SECRET), "the secret is in the {name}");
-        assert!(!lower.contains(SECRET_HEX), "the secret is in the {name}");
-    }
 }
 
 fn run_failed(sessions: Vec<Transcript>, extra: &[&str]) -> (Out, Value, Dir) {
@@ -517,6 +547,7 @@ fn a_session_that_fails_before_the_first_step_has_no_step() {
 mod observed {
     //! The observed endpoint of a USB radio (P36) in the debug capture and in the report, over the fake USB backend.
 
+    use rigpack_cli::{Product, RadioEntry, SecretIo};
     use rigpack_io::usb::fake::{FakeUsb, InStep};
     use rigpack_io::{Clock, PacketOpener};
     use rigpack_pack_toypacket::fake_radio::{FakeRadio, Reply, Who};
@@ -554,8 +585,13 @@ mod observed {
     }
 
     fn run(fake: &FakeUsb, args: &[&str]) -> Out {
+        run_as(&crate::common::PRODUCT, fake, args, SecretIo::none())
+    }
+
+    fn run_as(product: &Product, fake: &FakeUsb, args: &[&str], secrets: SecretIo) -> Out {
         let rig = Rig::none();
         let mut io = rig.io();
+        io.secrets = secrets;
         let fake = fake.clone();
         io.packet = Some(Box::new(move |settings| {
             Box::new(fake.opener(settings.clone(), Box::new(Idle))) as Box<dyn PacketOpener>
@@ -563,8 +599,7 @@ mod observed {
         let mut full = vec!["toykit".to_owned()];
         full.extend(args.iter().map(|s| (*s).to_owned()));
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code =
-            rigpack_cli::run_with(&crate::common::PRODUCT, &full, &mut io, &mut out, &mut err);
+        let code = rigpack_cli::run_with(product, &full, &mut io, &mut out, &mut err);
         Out {
             code,
             out: String::from_utf8(out).unwrap(),
@@ -666,5 +701,107 @@ mod observed {
             .count();
         assert_eq!(n, observed.len());
         assert!(!String::from_utf8(d.get("r.json")).unwrap().contains("ee01"));
+    }
+
+    /// The secret of the recorded session of the locked toy radio, and its bytes in hex.
+    const SECRET: &str = "ok";
+    const SECRET_HEX: &str = "6f6b";
+
+    /// The identity of the locked toy radio, which takes the unlock frame.
+    fn locked(model: &str) -> Option<rigpack_proto::Identity> {
+        (model == "TP1A").then(|| rigpack_proto::Identity {
+            model: model.into(),
+            firmware: "LK-1.0".into(),
+            size: 172,
+        })
+    }
+
+    static LOCKED_RADIOS: [RadioEntry; 1] =
+        [RadioEntry::of::<rigpack_pack_toypacket::TpGate>(locked)];
+    static LOCKED: Product = Product {
+        radios: &LOCKED_RADIOS,
+        ..crate::common::PRODUCT
+    };
+
+    /// The locked toy radio on the fake bus, which plays the recorded session `unlock_accepted` and echoes every
+    /// packet it gets on the observed endpoint; and the packets it got.
+    fn locked_bus() -> (FakeUsb, std::rc::Rc<std::cell::RefCell<Vec<Vec<u8>>>>) {
+        let file = conformance("toypacket/unlock/unlock_accepted/01-read.json");
+        let doc: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        let bytes = |v: &Value| -> Vec<u8> {
+            let h = v.as_str().unwrap();
+            (0..h.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
+                .collect()
+        };
+        let play: Vec<(Vec<u8>, Vec<u8>)> = doc["events"]
+            .as_array()
+            .unwrap()
+            .chunks(2)
+            .map(|e| (bytes(&e[0]["send"]), bytes(&e[1]["recv"])))
+            .collect();
+        let s = protocol().usb().unwrap().clone();
+        let fake = FakeUsb::new();
+        fake.plug(s.device.vendor_id, s.device.product_id, 64);
+        fake.respond_on(s.observed_endpoint_in.unwrap(), |out| {
+            vec![InStep::Packet(out.to_vec())]
+        });
+        let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = got.clone();
+        fake.respond_with_steps(move |out| {
+            let mut seen = seen.borrow_mut();
+            let answer = play.get(seen.len()).filter(|(send, _)| send == out);
+            seen.push(out.to_vec());
+            answer.map_or_else(Vec::new, |(_, a)| vec![InStep::Packet(a.clone())])
+        });
+        (fake, got)
+    }
+
+    fn from_env() -> SecretIo {
+        SecretIo {
+            env: Box::new(|_| Ok(SECRET.to_owned())),
+            ..SecretIo::none()
+        }
+    }
+
+    #[test]
+    fn a_run_secret_that_is_sent_and_echoed_is_in_no_report_and_no_capture() {
+        let (d, model) = (Dir::new("report-secret"), "TP1A");
+        fs::create_dir(d.0.join("bk")).unwrap();
+        let (out, cap, bk) = (d.path("r.json"), d.path("cap.txt"), d.path("bk"));
+        for (cmd, more) in [("report", &["--json"][..]), ("read", &["--capture", &cap])] {
+            let (fake, got) = locked_bus();
+            let mut args = vec![cmd, "--radio", "toypacket", "--model", model];
+            args.extend(["--secret-env", "S", "--backup-dir", &bk, "--force", "-o"]);
+            args.push(&out);
+            args.extend(more);
+            let o = run_as(&LOCKED, &fake, &args, from_env());
+            // the secret really went out, and the image was read
+            assert_eq!(got.borrow()[0], b"\xb1ok  \xcb", "{cmd}: {}", o.err);
+            for text in [&o.out, &o.err] {
+                assert!(!text.contains(SECRET_HEX), "{cmd}: {text}");
+            }
+            if cmd == "read" {
+                assert_eq!(o.code, 0, "{}", o.err);
+                continue;
+            }
+            let r = load(&d, "r.json");
+            schema(&r, "locked radio");
+            assert!(r["findings"].is_array(), "{r}");
+            assert_eq!(r["identity"]["firmware"], "LK-1.0");
+            // the length of the echo is in the report, its bytes are not
+            assert_eq!(r["unexplained_frames"][0]["length"], 6);
+            assert!(!r.to_string().contains(SECRET_HEX));
+        }
+        let cap = String::from_utf8(d.get("cap.txt")).unwrap();
+        let masked = |l: &&str| l.contains("b12a2a");
+        assert_eq!(cap.lines().filter(masked).count(), 2, "{cap}");
+        assert!(!cap.contains(SECRET_HEX), "{cap}");
+        let times: Vec<u64> = cap
+            .lines()
+            .map(|l| l.split(' ').next().unwrap().parse().unwrap())
+            .collect();
+        assert!(times.is_sorted(), "{cap}");
     }
 }
