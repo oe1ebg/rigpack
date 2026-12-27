@@ -811,6 +811,14 @@ pub(crate) fn same_restore(
     same(hook, dictionary)
 }
 
+/// `model_access`: the same `(read, write)` allowances of the model.
+pub(crate) fn same_access(
+    hook: &(bool, bool),
+    dictionary: &(bool, bool),
+) -> Result<(), &'static str> {
+    same(hook, dictionary)
+}
+
 fn row_radio_owned(pack: &PackFns, p: &Protocol, _: &Identity) -> Result<(), &'static str> {
     same_radio_owned(&(pack.radio_owned)(), p.radio_owned())
 }
@@ -863,8 +871,17 @@ fn row_restore(pack: &PackFns, p: &Protocol, id: &Identity) -> Result<(), &'stat
     same_restore(&(pack.restore)(id), &p.restore().for_model(&id.model))
 }
 
+// the status of the hook comes from the version dictionary, so only the allowances are compared
+fn row_model_access(pack: &PackFns, p: &Protocol, id: &Identity) -> Result<(), &'static str> {
+    let access = (pack.model_access)(&id.model);
+    same_access(
+        &(access.read, access.write),
+        &p.model_access().allowances(&id.model),
+    )
+}
+
 /// The rows of the declaration check, one per section of the protocol dictionary that a hook returns (R10.16).
-pub(crate) const DECLARATION_ROWS: [DeclarationRow; 10] = [
+pub(crate) const DECLARATION_ROWS: [DeclarationRow; 11] = [
     DeclarationRow {
         section: "radio_owned",
         hook: "radio_owned",
@@ -914,6 +931,11 @@ pub(crate) const DECLARATION_ROWS: [DeclarationRow; 10] = [
         section: "restore",
         hook: "restore",
         check: row_restore,
+    },
+    DeclarationRow {
+        section: "model_access",
+        hook: "model_access",
+        check: row_model_access,
     },
 ];
 

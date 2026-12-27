@@ -2018,8 +2018,10 @@ A model without an entry is allowed on both paths. The loader refuses an entry w
 model listed twice, and an entry that allows the write but not the read (a write needs its backup read). Every
 `DriverPack` implements the required method `model_access(model)`, which returns the status and the two allowances; a
 pack builds it from `Spec::model_status` and `Protocol::model_access()`, so a pack cannot treat its models as verified
-by default. A model that is unverified is written only with the operator's explicit flag for that write; an unknown
-model and a model whose allowance is false are refused with or without it.
+by default. The two allowances must be those of the dictionary for the model: the driver refuses a write, a restore or a
+live set with a `pack` error that names `model_access` when the hook allows more or less (R10.16). A model that is
+unverified is written only with the operator's explicit flag for that write; an unknown model and a model whose
+allowance is false are refused with or without it.
 
 ### Radio-owned parts (schema 0.3.26, P44)
 
@@ -2055,9 +2057,11 @@ restore and live set with a `pack` error that names `radio_owned` (R10.16). The 
 against the pack's spec: only `RadioOwned::resolve(spec)` gives a marker its position, and the driver refuses a hook
 that returns an unresolved marker (R10.18). The same holds for every other hook that returns the declaration of a
 protocol section (`minimum_firmware`, `readback`, `generated`, `request_write`, `operator_slots`, `live_set_options`,
-`variants`, `compat` and `restore`): it must return what the dictionary declares for the identity, usually
-`protocol().<section>()...` as in the synthetic packs (R10.16). The merge only moves bytes toward the radio's backup; the unchanged
-image policy still decides what a write may change.
+`variants`, `compat`, `restore` and the allowances of `model_access`): it must return what the dictionary declares for
+the identity, usually `protocol().<section>()...` as in the synthetic packs (R10.16). The check does not run for reads,
+identify, live get, subscriptions or a direct `run_session`, and it cannot tell against which spec a hook was resolved
+(R10.18, R10.20, R10.21, `docs/SAFETY.md`). The merge only moves bytes toward the radio's backup; the unchanged image
+policy still decides what a write may change.
 
 ### Model compatibility (schema 0.3.25, P45)
 

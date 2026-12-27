@@ -114,6 +114,11 @@ fn files(d: &Path) -> usize {
     fs::read_dir(d).unwrap().count()
 }
 
+/// `pack` with a protocol text that declares the allowances of its hook (R10.16).
+fn declared(pack: &PackFns) -> PackFns {
+    super::declared_tests::matching(*pack, &["TC1A", "TC1D"].map(super::declared_tests::tc))
+}
+
 /// A write of `img` to a radio holding `radio`, with the variant confirmation set.
 fn write_to(
     pack: &PackFns,
@@ -127,7 +132,7 @@ fn write_to(
     let b = Bench::new(FakeRadio::new(radio));
     let mut opener = b.clone();
     let r = run_variant(
-        pack,
+        &declared(pack),
         &options(&d, live, flag),
         true,
         img,
@@ -356,7 +361,7 @@ fn live_set(
     let mut opener = b.clone();
     let id = TcGate::identity(&held()).unwrap();
     let r = live::set(
-        pack,
+        &declared(pack),
         &options(&d, live, flag),
         &id,
         &[("volume", json!(7))],

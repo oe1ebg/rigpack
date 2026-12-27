@@ -348,6 +348,7 @@ fn the_merge_runs_after_the_model_checks_and_the_transfer_and_before_the_save_an
             "compat",          // the model and compatibility checks
             "merge", // the declaration check for the radio's identity (R10.16): the radio-owned hook
             "compat", // and the compatibility hook
+            "access", // and the model access hook
             "access", // the model access: the radio's model
             "access", // and the image's
             "compat", // the model-string transfer of the write-as-is pair

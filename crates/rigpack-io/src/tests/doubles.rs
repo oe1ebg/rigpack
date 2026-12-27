@@ -78,9 +78,12 @@ pub fn disconnected_calls() -> usize {
 
 macro_rules! same_rules {
     ($t:ty) => {
+        same_rules!($t, TcGate::PROTOCOL);
+    };
+    ($t:ty, $protocol:expr) => {
         impl GatePack for $t {
             const ID: &'static str = TcGate::ID;
-            const PROTOCOL: &'static str = TcGate::PROTOCOL;
+            const PROTOCOL: &'static str = $protocol;
             const REFINEMENTS: &'static [Refinement] = TcGate::REFINEMENTS;
             const RESOLVERS: &'static [Resolver] = TcGate::RESOLVERS;
         }
@@ -658,14 +661,57 @@ pack!(
     || TcGate::identify_machine().map(Twisted::boxed(save_backup_first))
 );
 
+/// toyclone's protocol text with `section` (a member and its comma) as its first member. `N` is the length of both.
+const fn with_member<const N: usize>(section: &str) -> [u8; N] {
+    let (s, base) = (section.as_bytes(), TcGate::PROTOCOL.as_bytes());
+    assert!(base[0] == b'{' && N == base.len() + s.len());
+    let mut out = [b'{'; N];
+    let mut i = 1;
+    while i < N {
+        out[i] = if i <= s.len() {
+            s[i - 1]
+        } else {
+            base[i - s.len()]
+        };
+        i += 1;
+    }
+    out
+}
+
+macro_rules! protocol_with_member {
+    ($(#[$doc:meta])* $name:ident, $section:expr) => {
+        $(#[$doc])*
+        const $name: &str = {
+            const TEXT: [u8; TcGate::PROTOCOL.len() + $section.len()] = with_member($section);
+            match std::str::from_utf8(&TEXT) {
+                Ok(text) => text,
+                Err(_) => panic!("the text is UTF-8"),
+            }
+        };
+    };
+}
+
+protocol_with_member!(
+    /// The dictionary of [`TcWriteForbidden`] and [`TcAccessMore`]: it forbids the write to TC1A and TC1F.
+    WRITE_FORBIDDEN,
+    r#""model_access": [{"model": "TC1A", "read": true, "write": false},
+                        {"model": "TC1F", "read": true, "write": false}],"#
+);
+protocol_with_member!(
+    /// The dictionary of [`TcReadWriteForbidden`]: it forbids both paths of TC1A.
+    READ_WRITE_FORBIDDEN,
+    r#""model_access": [{"model": "TC1A", "read": false, "write": false}],"#
+);
+
 /// A toyclone double whose model access is fixed for every model (P43, ADR 0033 approval (c)): the verification
 /// status and the two allowances. toyclone's own protocol forbids nothing, so the refusal of a forbidden path and of an
-/// unknown model is proven on these doubles, in both tiers. Everything else is toyclone's.
+/// unknown model is proven on these doubles, in both tiers. The last argument is the protocol text; two doubles have one
+/// that does not match the hook (R10.16). Everything else is toyclone's.
 macro_rules! access_double {
-    ($(#[$doc:meta])* $t:ident, $status:expr, $read:expr, $write:expr) => {
+    ($(#[$doc:meta])* $t:ident, $status:expr, $read:expr, $write:expr, $protocol:expr) => {
         $(#[$doc])*
         pub struct $t;
-        same_rules!($t);
+        same_rules!($t, $protocol);
         impl DriverPack for $t {
             fn model_access(_model: &str) -> rigpack_proto::ModelAccess {
                 rigpack_proto::ModelAccess {
@@ -706,28 +752,48 @@ access_double!(
     TcWriteForbidden,
     rigpack_spec::ModelStatus::Verified,
     true,
-    false
+    false,
+    WRITE_FORBIDDEN
 );
 access_double!(
     /// A verified model whose read and write allowances are both false.
     TcReadWriteForbidden,
     rigpack_spec::ModelStatus::Verified,
     false,
-    false
+    false,
+    READ_WRITE_FORBIDDEN
 );
 access_double!(
     /// A model the pack identifies but its version dictionary does not list: the status is unknown.
     TcStatusUnknown,
     rigpack_spec::ModelStatus::Unknown,
     true,
-    true
+    true,
+    TcGate::PROTOCOL
 );
 access_double!(
     /// A model that is listed but not verified, whatever its model code says.
     TcStatusUnverified,
     rigpack_spec::ModelStatus::Unverified,
     true,
-    true
+    true,
+    TcGate::PROTOCOL
+);
+access_double!(
+    /// The dictionary forbids the write and the hook allows it: refused by the declaration check.
+    TcAccessMore,
+    rigpack_spec::ModelStatus::Verified,
+    true,
+    true,
+    WRITE_FORBIDDEN
+);
+access_double!(
+    /// The dictionary allows both paths and the hook forbids the write: refused by the declaration check.
+    TcAccessLess,
+    rigpack_spec::ModelStatus::Verified,
+    true,
+    false,
+    TcGate::PROTOCOL
 );
 
 /// A toyclone double with its own model compatibility set (P45, ADR 0033 approval (e)) and its own conversion: the

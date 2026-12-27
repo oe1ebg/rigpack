@@ -370,6 +370,27 @@ fn a_restore_is_refused_at_its_write_step_for_a_hook_that_differs_from_the_dicti
 }
 
 #[test]
+fn a_model_access_hook_that_allows_more_or_less_than_the_dictionary_is_refused() {
+    use super::doubles::{TcAccessLess, TcAccessMore};
+    write_refused::<TcAccessMore>("model_access");
+    write_refused::<TcAccessLess>("model_access");
+    live_set_refused::<TcAccessMore>("model_access");
+    live_set_refused::<TcAccessLess>("model_access");
+    restore_refused::<TcAccessMore>("model_access");
+    restore_refused::<TcAccessLess>("model_access");
+    // the refusal comes before the backup folder is probed: a folder that does not exist gives the same error
+    let missing = dir("access-no-folder").join("missing");
+    let b = Bench::new(FakeRadio::new(held()));
+    let r = Driver::<TcAccessMore>::new(options(&missing, true)).write(
+        edited(),
+        &mut b.clone(),
+        &mut b.clock(),
+    );
+    refused(&r.expect_err("refused"), "model_access");
+    assert!(b.events.borrow().is_empty() && !missing.exists());
+}
+
+#[test]
 fn a_protocol_text_that_does_not_load_is_refused_before_any_line_opens() {
     use super::doubles::TcBadPlan;
     write_refused::<TcBadPlan>("");

@@ -12,15 +12,16 @@ use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_pack_toypacket::gate::TpGate;
 use rigpack_proto::{
     CompatOutcome, CompatPair, CompatSet, DriftCheck, Generated, GeneratedValues, Identity,
-    LinkItem, LiveSetOptions, Mask, ModelPosition, OwnedMerge, OwnedRange, RadioOwned, Readback,
-    Restore, Rewritten, SecretView, Span, VariantPair, VariantSet, VerificationRead,
+    LinkItem, LiveSetOptions, Mask, ModelAccess, ModelPosition, OwnedMerge, OwnedRange, RadioOwned,
+    Readback, Restore, Rewritten, SecretView, Span, VariantPair, VariantSet, VerificationRead,
 };
+use rigpack_spec::ModelStatus;
 use serde_json::{json, Map, Value};
 
 use super::rules::{
-    check_declarations, protocol_of, same_compat, same_generated, same_live_set, same_minimum,
-    same_operator_slots, same_radio_owned, same_readback, same_request_write, same_restore,
-    same_variants, DECLARATION_ROWS,
+    check_declarations, protocol_of, same_access, same_compat, same_generated, same_live_set,
+    same_minimum, same_operator_slots, same_radio_owned, same_readback, same_request_write,
+    same_restore, same_variants, DECLARATION_ROWS,
 };
 use super::PackFns;
 use crate::{Driver, DriverError};
@@ -243,6 +244,22 @@ fn groups<T: PartialEq + Clone>(
     out
 }
 
+/// The `model_access` section: an entry for each model whose hook forbids a path.
+fn access_section(hooks: &PackFns, identities: &[Identity]) -> Value {
+    groups(
+        identities,
+        |id| (hooks.model_access)(&id.model),
+        |a| a.read && a.write,
+    )
+    .iter()
+    .flat_map(|(models, a)| {
+        models
+            .iter()
+            .map(|m| json!({"model": m, "read": a.read, "write": a.write, "doc": "Made up."}))
+    })
+    .collect()
+}
+
 fn set_or_remove(o: &mut Map<String, Value>, key: &str, value: Option<Value>) {
     match value {
         Some(v) => o.insert(key.into(), v),
@@ -310,6 +327,9 @@ pub(crate) fn matching(mut pack: PackFns, identities: &[Identity]) -> PackFns {
         if differ["variant_set"] {
             set_or_remove(o, "variant_set", variant_section(&(hooks.variants)()));
         }
+        if differ["model_access"] {
+            o.insert("model_access".into(), access_section(&hooks, identities));
+        }
     });
     for id in identities {
         if let Err(e) = check_declarations(&pack, id) {
@@ -335,10 +355,6 @@ const EXCLUDED: &[(&str, &str)] = &[
     (
         "identity",
         "reads an image; it is pack code, not a declaration",
-    ),
-    (
-        "model_access",
-        "the status comes from the version dictionary; the write policy decides on it",
     ),
     (
         "unlock_frame",
@@ -453,7 +469,7 @@ fn every_driver_pack_hook_is_a_row_of_the_check_or_on_the_exclusion_list() {
 }
 
 #[test]
-fn the_check_has_one_row_for_each_of_the_ten_sections() {
+fn the_check_has_one_row_for_each_of_the_eleven_sections() {
     let rows: Vec<(&str, &str)> = DECLARATION_ROWS
         .iter()
         .map(|r| (r.section, r.hook))
@@ -471,6 +487,7 @@ fn the_check_has_one_row_for_each_of_the_ten_sections() {
             ("variant_set", "variants"),
             ("model_compatibility", "compat"),
             ("restore", "restore"),
+            ("model_access", "model_access"),
         ]
     );
 }
@@ -575,6 +592,17 @@ fn each_row_refuses_a_hook_that_differs_and_names_its_section() {
                 ..base
             },
         ),
+        (
+            "model_access",
+            PackFns {
+                model_access: |_| ModelAccess {
+                    status: ModelStatus::Verified,
+                    read: true,
+                    write: false,
+                },
+                ..base
+            },
+        ),
     ];
     assert_eq!(cases.len(), DECLARATION_ROWS.len());
     for (section, pack) in cases {
@@ -613,6 +641,19 @@ fn the_check_compares_for_the_model_of_the_identity() {
     check_declarations(&pack, &tc("TC1C")).unwrap();
     let e = check_declarations(&pack, &tc("TC1A")).unwrap_err();
     assert!(e.to_string().starts_with("pack: restore: "), "{e}");
+    // a dictionary that forbids the write to TC1A only, and a hook that forbids it for every model
+    let pack = PackFns {
+        model_access: |_| ModelAccess {
+            status: ModelStatus::Verified,
+            read: true,
+            write: false,
+        },
+        ..Driver::<TcGate>::fns()
+    };
+    let pack = matching(pack, &[tc("TC1A")]);
+    check_declarations(&pack, &tc("TC1A")).unwrap();
+    let e = check_declarations(&pack, &tc("TC1B")).unwrap_err();
+    assert!(e.to_string().starts_with("pack: model_access: "), "{e}");
 }
 
 // ------------------------------------------------------------------ REQ-2: every part takes part in its compare
@@ -680,6 +721,28 @@ fn every_part_of_the_minimum_firmware_takes_part() {
         vec![("version", Some("1.01".into())), ("presence", None)],
         |a, b| same_minimum(a, b).is_ok(),
     );
+}
+
+#[test]
+fn every_part_of_the_model_access_takes_part() {
+    each_differs(
+        &(true, true),
+        vec![("read", (false, true)), ("write", (true, false))],
+        |a, b| same_access(a, b).is_ok(),
+    );
+}
+
+#[test]
+fn the_model_status_is_not_part_of_the_check() {
+    let pack = PackFns {
+        model_access: |_| ModelAccess {
+            status: ModelStatus::Unknown,
+            read: true,
+            write: true,
+        },
+        ..Driver::<TcGate>::fns()
+    };
+    check_declarations(&pack, &tc("TC1A")).unwrap();
 }
 
 #[test]

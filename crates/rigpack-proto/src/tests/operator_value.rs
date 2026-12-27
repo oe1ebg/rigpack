@@ -287,6 +287,30 @@ fn every_part_of_a_slot_is_in_the_declaration_compare() {
             }),
         ),
         ("doc", Box::new(|v| slot(v)["doc"] = json!("Another text."))),
+        (
+            "step",
+            Box::new(|v| {
+                v["steps"] = json!([{"key": "stamp"}, {"key": "stamp2"}]);
+                slot(v)["step"] = json!("stamp2");
+            }),
+        ),
+        (
+            "rule",
+            Box::new(|v| {
+                v["write_set"][0]["id"] = json!("wr_other");
+                slot(v)["rule"] = json!("wr_other");
+            }),
+        ),
+        (
+            "layout",
+            Box::new(|v| {
+                v["frame_layouts"][0]["key"] = json!("outer2");
+                v["write_set"][0]["match"]["layout"] = json!("outer2");
+                slot(v)["layout"] = json!("outer2");
+            }),
+        ),
+        // the same field without its layout name
+        ("field", Box::new(|v| slot(v)["field"] = json!("unit"))),
     ];
     for (what, edit) in edits {
         let mut v = base();
@@ -308,4 +332,22 @@ fn every_part_of_a_slot_is_in_the_declaration_compare() {
         !optional(5).same_declaration(&optional(6)),
         "default is in the compare"
     );
+    // the parts are public, so a hook can change one alone
+    let mut other = base_slot.clone();
+    other.required = false;
+    assert!(
+        !base_slot.same_declaration(&other),
+        "required is in the compare"
+    );
+}
+
+#[test]
+fn the_frame_layouts_are_left_out_of_the_declaration_compare() {
+    // the target field one byte further: the declaration is the same, the filled bytes are not
+    let mut v = base();
+    v["frame_layouts"][1]["fields"][1]["offset"] = json!(2);
+    let (a, b) = (load(&base()).unwrap(), load(&v).unwrap());
+    assert!(a.slots()[0].same_declaration(&b.slots()[0]));
+    let frame = [0x55, 7, 0, 0, 0, 0];
+    assert_ne!(a.slots()[0].fill(&frame, 5), b.slots()[0].fill(&frame, 5));
 }

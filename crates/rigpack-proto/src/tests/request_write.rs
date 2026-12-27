@@ -331,3 +331,16 @@ fn every_part_of_a_request_write_is_in_the_declaration_compare() {
         assert!(!base.same_declaration(&other), "{what} is in the compare");
     }
 }
+
+#[test]
+fn the_frame_layouts_are_left_out_of_the_declaration_compare() {
+    // the same declaration from a protocol with one more layout
+    let mut v = doc(|_| {});
+    let layouts = v["frame_layouts"].as_array_mut().unwrap();
+    let mut more = layouts[0].clone();
+    more["key"] = json!("one_more");
+    layouts.push(more);
+    let p = Protocol::from_value(&v).unwrap();
+    let other = p.request_write().for_identity(&id("DEMO1", "9.9"));
+    assert!(rw().same_declaration(&other.unwrap()));
+}

@@ -76,8 +76,8 @@ impl MarkerSource {
 /// A condition of a set: the raw bytes of a declared field equal `value`.
 ///
 /// The parts are private to this crate. Code outside it reads a marker through the accessors and builds a new one with
-/// [`Marker::new`], which has no position. Only [`RadioOwned::resolve`] sets the position, from the pack's spec (R10.18),
-/// so no code can give a marker a position that does not belong to its field.
+/// [`Marker::new`], which has no position. Only [`RadioOwned::resolve`] sets the position, from the spec it is given
+/// (R10.18). Nothing checks that this is the spec of the pack's image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Marker {
     /// Whose bytes the marker reads.
@@ -424,7 +424,7 @@ impl RadioOwned {
     }
 
     /// Whether `other` declares the same sets, parts, masks, markers and write kinds as `self`, in the same order. The
-    /// resolved marker position ([`Marker::at`]) is left out: it follows from the field and the pack's spec. The driver
+    /// resolved marker position ([`Marker::at`]) is left out: it is not in the dictionary. The driver
     /// compares a pack's hook with its dictionary with this (R10.16).
     pub fn same_declaration(&self, other: &RadioOwned) -> bool {
         fn markers_eq(a: &[Marker], b: &[Marker]) -> bool {
