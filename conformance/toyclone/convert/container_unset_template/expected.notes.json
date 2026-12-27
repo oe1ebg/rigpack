@@ -1,0 +1,16 @@
+[
+ {
+  "code": "out-of-range",
+  "from": 0,
+  "path": "settings.squelch",
+  "text": "settings.squelch: the source value is not set and the target has no value for that; the default or the template's value is used",
+  "to": null
+ },
+ {
+  "code": "out-of-range",
+  "from": 0,
+  "path": "settings.timeout_s",
+  "text": "settings.timeout_s: 0 is outside the target range; 5 is used",
+  "to": 5
+ }
+]

@@ -9,6 +9,7 @@
 #![cfg(feature = "integration")]
 
 mod convert;
+mod unset;
 
 use std::fs;
 use std::path::{Path, PathBuf};

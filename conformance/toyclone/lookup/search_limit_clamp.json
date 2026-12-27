@@ -661,14 +661,20 @@
      "section": "rules"
     },
     {
+     "dictionary": "toyclone/conversion",
+     "doc": "A container over a template or the defaults, with the step and the squelch taken from the timeout and the timeout from the squelch of the source container (made up: it shows a value that means not set).",
+     "key": "container_unset",
+     "section": "rules"
+    },
+    {
      "dictionary": "toyclone/normalisation",
      "doc": "The made-up vendor program TC Writer accepts only these steps; the radio stores any multiple of 125 Hz.",
      "key": "writer_step",
      "section": "rules"
     }
    ],
-   "shown": 108,
-   "total": 108
+   "shown": 109,
+   "total": 109
   }
  },
  "name": "search_limit_clamp",

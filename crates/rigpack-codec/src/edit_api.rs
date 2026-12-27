@@ -571,7 +571,7 @@ fn check_value(spec: &Spec, f: &Field, key: &str, v: &Value) -> Result<()> {
         } else if let (Some(r), Some(n)) = (&f.range, e.as_f64()) {
             let lo = r.get("min").and_then(Value::as_f64);
             let hi = r.get("max").and_then(Value::as_f64);
-            if lo.is_some_and(|m| n < m) || hi.is_some_and(|m| n > m) {
+            if !f.in_range_or_unset(n, false) {
                 let show = |x: Option<f64>| x.map_or("-".to_owned(), |x| x.to_string());
                 return Err(request(format!(
                     "{key}: outside the range {} to {}",
