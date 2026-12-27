@@ -1,27 +1,33 @@
 //! The prepared read (P41), the diagnostic region read (P40) and the record read (P46) of the driver (SPEC G3, R10;
 //! schema 0.3.20): a toyclone fake radio whose prepare answer comes late (or never), and the toypacket fake radio's
 //! diagnostic regions and records. Every frame goes through a read-path gate; no read builds a write-path gate or
-//! calls the write factory or the image policy. Data-free: the images are built by the test bench.
+//! calls the write factory or the image policy. Data-free: the images are built by the test bench. A prepared read
+//! with declared enter and leave steps (schema 1.1.0, R8.10) leaves once after a block failure, an interrupt or a
+//! disconnect after the enter answer, leaves once on success by its own frame, and never before the mode is entered.
 
 use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 
 use rigpack_codec::format::walker::sha256_hex;
 use rigpack_pack_toyclone::fake_radio::FakeRadio;
 use rigpack_pack_toyclone::gate::TcGate;
+use rigpack_pack_toyclone::proto::TcPrepared;
 use rigpack_pack_toypacket::fake_radio::{diagnostic_blob, FakeRadio as PacketRadio, Who};
 use rigpack_pack_toypacket::{tp_spec, TpGate};
 use rigpack_proto::{
-    ApprovedImage, DriverPack, GatePack, GatePath, GatedFrame, Identity, Machine, Millis,
-    ProtoError, ReadMode, Reason,
+    AnswerError, ApprovedImage, DriverPack, GatePack, GatePath, GatedFrame, Identity, Machine,
+    Millis, PreparedHooks, PreparedRead, ProtoError, Protocol, ReadMode, Reason,
 };
 use serde_json::Value;
 
 use super::exchange::GateFn;
 use super::link::Streams;
 use super::{side_read, PackFns};
+use crate::error::LeaveOutcome;
 use crate::tests::bench::{edited, held, Bench, PacketBench, LATENCY};
 use crate::{
     Clock, Control, Driver, DriverError, DriverOptions, IoError, Opener, Report, SentFrame,
@@ -645,4 +651,486 @@ fn a_refused_record_read_ends_with_machine_failed_naming_the_record_session() {
         matches!(&e, DriverError::MachineFailed { session: "record", failure } if failure.step == "read_entry"),
         "{e:?}"
     );
+}
+
+// ------------------------------------------------------------------ prepared with a declared mode (schema 1.1.0)
+
+/// The enter frame of the moded prepared read: the toyclone ident request, which the read path admits (`rd_ident`).
+const ENTER: &[u8] = b"TC?\r\n";
+/// The made-up answer that accepts the enter frame.
+const ENTERED: &[u8] = b"TCIN\r\n";
+/// The leave frame: the toyclone variant query, which the read path admits (`rd_variant`).
+const LEAVE: &[u8] = rigpack_pack_toyclone::proto::VARIANT_QUERY;
+/// The made-up answer that accepts the leave frame.
+const LEFT: &[u8] = b"TCOUT\r\n";
+
+/// The toyclone prepared hooks with an enter frame and a leave frame.
+struct ModedTc;
+
+impl PreparedHooks for ModedTc {
+    fn prepare_frame(&self) -> Vec<u8> {
+        TcPrepared.prepare_frame()
+    }
+    fn prepare_answer(&self, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        TcPrepared.prepare_answer(frame)
+    }
+    fn block_frame(&self, address: u32, length: usize) -> Vec<u8> {
+        TcPrepared.block_frame(address, length)
+    }
+    fn block_answer(&self, a: u32, l: usize, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        TcPrepared.block_answer(a, l, frame)
+    }
+    fn enter_frame(&self) -> Option<Vec<u8>> {
+        Some(ENTER.to_vec())
+    }
+    fn enter_answer(&self, frame: &[u8]) -> Result<(), AnswerError> {
+        (frame == ENTERED).then_some(()).ok_or(AnswerError::Nak)
+    }
+    fn leave_frame(&self) -> Option<Vec<u8>> {
+        Some(LEAVE.to_vec())
+    }
+    fn leave_answer(&self, frame: &[u8]) -> Result<(), AnswerError> {
+        (frame == LEFT).then_some(()).ok_or(AnswerError::Nak)
+    }
+}
+
+/// The toyclone protocol at schema 1.1.0 whose prepared read declares the enter step `ident` and the leave step
+/// `variant`, with `extra` merged into the declaration.
+fn moded_protocol(extra: Value) -> Protocol {
+    let mut v: Value = serde_json::from_str(TcGate::PROTOCOL).unwrap();
+    v["schema_version"] = Value::from("1.1.0");
+    let d = v["prepared_read"].as_object_mut().unwrap();
+    d.insert("enter_step".to_string(), Value::from("ident"));
+    d.insert("leave_step".to_string(), Value::from("variant"));
+    d.extend(extra.as_object().unwrap().clone());
+    Protocol::from_value(&v).unwrap()
+}
+
+fn moded_prepared(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    static P: OnceLock<Protocol> = OnceLock::new();
+    let p = P.get_or_init(|| moded_protocol(serde_json::json!({})));
+    PreparedRead::read(p, ModedTc).map(|m| Box::new(m) as _)
+}
+
+fn retrying_prepared(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    static P: OnceLock<Protocol> = OnceLock::new();
+    let p = P.get_or_init(|| {
+        moded_protocol(serde_json::json!({"block_retry": {"limit": 1, "window_ms": 20}}))
+    });
+    PreparedRead::read(p, ModedTc).map(|m| Box::new(m) as _)
+}
+
+/// The read-only toyclone table whose prepared read is `prepared`.
+fn moded_pack(prepared: fn(&Identity) -> Result<Box<dyn Machine>, ProtoError>) -> PackFns {
+    let mut pack = tc_read_only();
+    pack.prepared = prepared;
+    pack
+}
+
+/// A toyclone fake radio behind a stream line that answers the enter and leave frames itself, may leave one block
+/// read unanswered and may drop the link after a number of frames.
+#[derive(Clone)]
+struct ModeLine {
+    radio: Rc<RefCell<FakeRadio>>,
+    now: Rc<Cell<Millis>>,
+    sent: Rc<RefCell<Vec<SentFrame>>>,
+    /// Every frame handed to the link, sent or refused because the link was gone.
+    handed: Rc<RefCell<Vec<Vec<u8>>>>,
+    enter_answer: &'static [u8],
+    /// The block read (counted from 0, repeats included) that gets no answer.
+    silent_block: Option<usize>,
+    blocks: Rc<Cell<usize>>,
+    /// After this many sent frames, the next receive reports a disconnect.
+    drop_after: Option<usize>,
+    /// Whether the link stays gone after the disconnect (else it is back at once).
+    stays_gone: bool,
+    gone: Rc<Cell<bool>>,
+}
+
+impl ModeLine {
+    fn new() -> ModeLine {
+        ModeLine {
+            radio: Rc::new(RefCell::new(FakeRadio::new(held()))),
+            now: Rc::default(),
+            sent: Rc::default(),
+            handed: Rc::default(),
+            enter_answer: ENTERED,
+            silent_block: None,
+            blocks: Rc::default(),
+            drop_after: None,
+            stays_gone: true,
+            gone: Rc::default(),
+        }
+    }
+
+    fn entries(&self) -> Vec<String> {
+        self.sent.borrow().iter().map(|f| f.entry.clone()).collect()
+    }
+
+    fn leaves(&self) -> usize {
+        self.handed.borrow().iter().filter(|f| *f == LEAVE).count()
+    }
+
+    fn all_read_path(&self) -> bool {
+        self.sent.borrow().iter().all(|f| f.path == GatePath::Read)
+    }
+}
+
+impl Clock for ModeLine {
+    fn sleep(&mut self, ms: Millis) {
+        self.now.set(self.now.get() + ms);
+    }
+}
+
+struct ModeLink {
+    line: ModeLine,
+    pending: Option<(Millis, Vec<u8>)>,
+}
+
+impl Opener for ModeLine {
+    fn open(&mut self) -> crate::Result<Box<dyn StreamTransport>> {
+        if self.gone.get() {
+            return Err(IoError::Disconnected);
+        }
+        self.radio.borrow_mut().reopen();
+        Ok(Box::new(ModeLink {
+            line: self.clone(),
+            pending: None,
+        }))
+    }
+}
+
+impl StreamTransport for ModeLink {
+    fn send(&mut self, frame: GatedFrame) -> crate::Result<()> {
+        let line = &self.line;
+        assert!(line.handed.borrow().len() < 100, "the driver keeps sending");
+        let (path, entry, bytes) = (frame.path(), frame.entry().to_string(), frame.into_send());
+        line.handed.borrow_mut().push(bytes.clone());
+        if line.gone.get() {
+            return Err(IoError::Disconnected);
+        }
+        let answer = if bytes == ENTER {
+            Some(line.enter_answer.to_vec())
+        } else if bytes == LEAVE {
+            Some(LEFT.to_vec())
+        } else if entry == "rd_block" {
+            let n = line.blocks.get();
+            line.blocks.set(n + 1);
+            let answer = line.radio.borrow_mut().answer(&bytes);
+            answer.filter(|_| line.silent_block != Some(n))
+        } else {
+            line.radio.borrow_mut().answer(&bytes)
+        };
+        let at = line.now.get() + LATENCY + line.radio.borrow().answer_delay();
+        line.sent
+            .borrow_mut()
+            .push(SentFrame { path, entry, bytes });
+        self.pending = answer.map(|a| (at, a));
+        Ok(())
+    }
+
+    fn recv(&mut self, deadline: Millis) -> crate::Result<Vec<u8>> {
+        let line = &self.line;
+        let now = &line.now;
+        if line.gone.get() {
+            return Err(IoError::Disconnected);
+        }
+        if line.drop_after == Some(line.sent.borrow().len()) && self.pending.is_some() {
+            self.pending = None;
+            line.gone.set(line.stays_gone);
+            return Err(IoError::Disconnected);
+        }
+        match self.pending.take() {
+            Some((at, bytes)) if at <= deadline => {
+                now.set(now.get().max(at));
+                Ok(bytes)
+            }
+            pending => {
+                self.pending = pending;
+                now.set(now.get().max(deadline));
+                Err(IoError::Timeout)
+            }
+        }
+    }
+
+    fn now(&self) -> Millis {
+        self.line.now.get()
+    }
+
+    fn apply(&mut self, _control: Control) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+/// One prepared read of `pack` on `line`; with `interrupt`, the caller's handle is raised from the start.
+fn moded_read(
+    pack: PackFns,
+    dir: &Path,
+    line: &ModeLine,
+    interrupt: bool,
+) -> Result<crate::ReadImage, DriverError> {
+    let core = super::step::Core::new(super::flow::read(
+        pack,
+        options(dir),
+        tc1a(),
+        None,
+        ReadMode::Prepared,
+    ));
+    let mut opener = line.clone();
+    let mut lines = super::session::StreamLines(&mut Streams(&mut opener));
+    match interrupt {
+        true => super::session::pump_interruptible(
+            core,
+            &mut lines,
+            &mut line.clone(),
+            &mut Arc::new(AtomicBool::new(true)),
+        ),
+        false => super::session::pump(core, &mut lines, &mut line.clone()),
+    }
+}
+
+/// The block reads of the held image.
+fn block_count() -> usize {
+    held().len().div_ceil(256)
+}
+
+#[test]
+fn a_moded_prepared_read_sends_enter_prepare_blocks_and_its_own_leave_once() {
+    let dir = folder("moded-ok");
+    let line = ModeLine::new();
+    let r = moded_read(moded_pack(moded_prepared), &dir, &line, false).unwrap();
+    assert_eq!(r.image, held());
+    let entries = line.entries();
+    assert_eq!(&entries[..2], ["rd_ident", "rd_prepare"]);
+    assert!(entries[2..2 + block_count()]
+        .iter()
+        .all(|e| e == "rd_block"));
+    assert_eq!(entries[2 + block_count()..], ["rd_variant"]);
+    // the machine's own leave frame, and no second one from the session core
+    assert_eq!(line.leaves(), 1);
+    assert!(line.all_read_path());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_block_failure_after_the_enter_sends_the_leave_once_and_stays_machine_failed() {
+    let dir = folder("moded-block");
+    let line = ModeLine {
+        silent_block: Some(1),
+        ..ModeLine::new()
+    };
+    let e = moded_read(moded_pack(moded_prepared), &dir, &line, false).unwrap_err();
+    assert_eq!(e.code(), "machine-failed", "{e:?}");
+    assert_eq!(e.leave(), Some(LeaveOutcome::Answered), "{e:?}");
+    match &e {
+        DriverError::Left { error, .. } => match error.as_ref() {
+            DriverError::MachineFailed { session, failure } => {
+                assert_eq!(*session, "read");
+                assert_eq!(failure.reason, Reason::Timeout);
+                assert_eq!(failure.step, "read_block");
+            }
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        line.entries(),
+        [
+            "rd_ident",
+            "rd_prepare",
+            "rd_block",
+            "rd_block",
+            "rd_variant"
+        ]
+    );
+    assert_eq!(line.leaves(), 1);
+    assert!(line.all_read_path());
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_declared_block_retry_repeats_the_block_and_the_run_leaves_once() {
+    let dir = folder("moded-retry");
+    let line = ModeLine {
+        silent_block: Some(1),
+        ..ModeLine::new()
+    };
+    let r = moded_read(moded_pack(retrying_prepared), &dir, &line, false).unwrap();
+    assert_eq!(r.image, held());
+    let sent = line.sent.borrow();
+    let blocks: Vec<&SentFrame> = sent.iter().filter(|f| f.entry == "rd_block").collect();
+    assert_eq!(blocks.len(), block_count() + 1);
+    assert_eq!(
+        blocks[1].bytes, blocks[2].bytes,
+        "the same block is read again"
+    );
+    drop(sent);
+    assert_eq!(line.leaves(), 1);
+    assert!(line.all_read_path());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_interrupt_after_the_enter_sends_the_leave_once() {
+    let dir = folder("moded-interrupt");
+    let line = ModeLine::new();
+    let mut pack = moded_pack(moded_prepared);
+    pack.interruptible = true;
+    let e = moded_read(pack, &dir, &line, true).unwrap_err();
+    assert_eq!(e.code(), "interrupted", "{e:?}");
+    assert_eq!(e.leave(), Some(LeaveOutcome::Answered), "{e:?}");
+    let entries = line.entries();
+    assert_eq!(&entries[..2], ["rd_ident", "rd_prepare"]);
+    assert_eq!(entries.last().map(String::as_str), Some("rd_variant"));
+    assert_eq!(line.leaves(), 1);
+    assert!(line.all_read_path());
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An interrupt handle that is raised at the progress point `at` (counted from 0) and counts the points it saw.
+struct RaisedAt {
+    at: usize,
+    seen: usize,
+}
+
+impl crate::Interrupt for RaisedAt {
+    fn interrupted(&mut self) -> bool {
+        self.seen += 1;
+        self.seen > self.at
+    }
+}
+
+/// One interruptible prepared read of `machine` on `line` whose handle is raised at the progress point `at`; also how
+/// many progress points the run had.
+fn moded_read_raised_at(
+    machine: fn(&Identity) -> Result<Box<dyn Machine>, ProtoError>,
+    dir: &Path,
+    line: &ModeLine,
+    at: usize,
+) -> (Result<crate::ReadImage, DriverError>, usize) {
+    let mut pack = moded_pack(machine);
+    pack.interruptible = true;
+    let core = super::step::Core::new(super::flow::read(
+        pack,
+        options(dir),
+        tc1a(),
+        None,
+        ReadMode::Prepared,
+    ));
+    let mut opener = line.clone();
+    let mut handle = RaisedAt { at, seen: 0 };
+    let r = super::session::pump_interruptible(
+        core,
+        &mut super::session::StreamLines(&mut Streams(&mut opener)),
+        &mut line.clone(),
+        &mut handle,
+    );
+    (r, handle.seen)
+}
+
+/// Raise the handle at every progress point of a run whose block read `silent_block` gets no answer: each run sends the
+/// leave frame exactly once.
+fn leaves_once_at_every_point(name: &str, silent_block: Option<usize>) {
+    let dir = folder(name);
+    let line = || ModeLine {
+        silent_block,
+        ..ModeLine::new()
+    };
+    // one point after the prepare answer and one after each block
+    let points = 1 + block_count();
+    for at in 0..points {
+        let line = line();
+        let (r, seen) = moded_read_raised_at(retrying_prepared, &dir, &line, at);
+        let e = r.unwrap_err();
+        assert_eq!(e.code(), "interrupted", "point {at}: {e:?}");
+        assert_eq!(seen, at + 1, "point {at}");
+        assert_eq!(line.leaves(), 1, "point {at}: {:?}", line.entries());
+        assert_eq!(line.entries().last().unwrap(), "rd_variant", "point {at}");
+        assert!(line.all_read_path());
+        assert!(files(&dir).is_empty(), "point {at}");
+        // the last point lies between the machine's own leave frame and its answer: the core sends no second one
+        let answered = (at + 1 < points).then_some(LeaveOutcome::Answered);
+        assert_eq!(e.leave(), answered, "point {at}");
+    }
+    // a handle raised after the last point, while the leave answer is awaited: the run ends as usual
+    let line = line();
+    let (r, seen) = moded_read_raised_at(retrying_prepared, &dir, &line, points);
+    assert_eq!(r.unwrap().image, held());
+    assert_eq!((seen, line.leaves()), (points, 1));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_interrupt_at_every_progress_point_sends_the_leave_exactly_once() {
+    leaves_once_at_every_point("moded-every-point", None);
+}
+
+#[test]
+fn an_interrupt_after_a_repeat_of_the_last_block_sends_the_leave_exactly_once() {
+    leaves_once_at_every_point("moded-last-repeat", Some(block_count() - 1));
+}
+
+#[test]
+fn a_disconnect_after_the_enter_follows_the_leave_rule() {
+    // the link stays gone: the leave frame is handed to it once and is unsent
+    let dir = folder("moded-gone");
+    let line = ModeLine {
+        drop_after: Some(3),
+        ..ModeLine::new()
+    };
+    let e = moded_read(moded_pack(moded_prepared), &dir, &line, false).unwrap_err();
+    assert_eq!(e.leave(), Some(LeaveOutcome::Unsent), "{e:?}");
+    assert_eq!(line.leaves(), 1);
+    assert_eq!(line.entries(), ["rd_ident", "rd_prepare", "rd_block"]);
+    assert!(line.all_read_path());
+    // the link is back at once: the leave frame is sent once and answered
+    let line = ModeLine {
+        drop_after: Some(3),
+        stays_gone: false,
+        ..ModeLine::new()
+    };
+    let e = moded_read(moded_pack(moded_prepared), &dir, &line, false).unwrap_err();
+    assert_eq!(e.leave(), Some(LeaveOutcome::Answered), "{e:?}");
+    assert_eq!(line.leaves(), 1);
+    assert_eq!(
+        line.entries(),
+        ["rd_ident", "rd_prepare", "rd_block", "rd_variant"]
+    );
+    assert!(line.all_read_path());
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_refused_enter_answer_sends_no_leave() {
+    let dir = folder("moded-refused");
+    let line = ModeLine {
+        enter_answer: b"TCNO\r\n",
+        ..ModeLine::new()
+    };
+    let e = moded_read(moded_pack(moded_prepared), &dir, &line, false).unwrap_err();
+    assert_eq!(e.leave(), None, "{e:?}");
+    match &e {
+        DriverError::MachineFailed { failure, .. } => {
+            assert_eq!(failure.step, "ident");
+            assert_eq!(failure.reason, Reason::Nak);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(line.entries(), ["rd_ident"]);
+    assert_eq!(line.leaves(), 0);
+    // an interrupt before the enter answer was accepted sends none either
+    let line = ModeLine {
+        enter_answer: b"TCNO\r\n",
+        ..ModeLine::new()
+    };
+    let mut pack = moded_pack(moded_prepared);
+    pack.interruptible = true;
+    let e = moded_read(pack, &dir, &line, true).unwrap_err();
+    assert_eq!(e.leave(), None, "{e:?}");
+    assert_eq!(line.leaves(), 0);
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
 }
