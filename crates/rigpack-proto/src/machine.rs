@@ -45,6 +45,13 @@ pub trait Machine {
     fn take_events(&mut self) -> Vec<Event> {
         Vec::new()
     }
+    /// Takes the session bound that an answer the machine accepted announced since the last call, as `(bound, value)`
+    /// (R10.22, ADR 0054). The session core narrows that bound of a read-path session to the smaller of the bound in
+    /// force and the value, for the rest of that session. The pack's compiled code names the bound; the value comes
+    /// only from an accepted answer. The default reports nothing.
+    fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
+        None
+    }
     /// Where the machine is with the radio's mode (ADR 0033 WP14). The default is [`Mode::None`].
     fn mode(&self) -> Mode {
         Mode::None
@@ -250,9 +257,17 @@ pub struct Core {
     /// The key of the framing of the answer in force.
     framing: String,
     events: Vec<Event>,
+    /// The session bound that an accepted answer announced, not yet taken (R10.22).
+    answer_bound: Option<(&'static str, u64)>,
 }
 
 impl Core {
+    /// Report that an accepted answer announces `value` for the session bound `bound` (R10.22). The session core
+    /// takes it through [`Machine::take_answer_bound`]; a second report before the take replaces the first.
+    pub fn report_answer_bound(&mut self, bound: &'static str, value: u64) {
+        self.answer_bound = Some((bound, value));
+    }
+
     /// A core for a protocol.
     pub fn new(protocol: Protocol) -> Core {
         let rate = protocol.transport.as_ref().map_or(0, |t| t.rate);
@@ -266,6 +281,7 @@ impl Core {
             copies: StartCopies::default(),
             framing: String::new(),
             events: Vec::new(),
+            answer_bound: None,
             started: false,
             done: false,
             framer: None,
@@ -537,6 +553,10 @@ impl<T: Flow> Machine for T {
 
     fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.core().events)
+    }
+
+    fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
+        self.core().answer_bound.take()
     }
 
     fn take_repeat(&mut self) -> Option<Repeat> {

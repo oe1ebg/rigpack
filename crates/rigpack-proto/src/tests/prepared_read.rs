@@ -98,6 +98,71 @@ fn a_size_outside_the_limits_names_the_size_source_without_block_requests() {
     }
 }
 
+/// The hooks of `Hooks`, with a named session bound for the size (R10.22).
+struct Bounded;
+
+impl PreparedHooks for Bounded {
+    fn size_bound(&self) -> Option<&'static str> {
+        Some("image_length")
+    }
+    fn prepare_frame(&self) -> Vec<u8> {
+        Hooks.prepare_frame()
+    }
+    fn prepare_answer(&self, f: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        Hooks.prepare_answer(f)
+    }
+    fn block_frame(&self, address: u32, length: usize) -> Vec<u8> {
+        Hooks.block_frame(address, length)
+    }
+    fn block_answer(&self, address: u32, length: usize, f: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        Hooks.block_answer(address, length, f)
+    }
+}
+
+fn prepare_answer(size: u16) -> Vec<u8> {
+    let mut a = vec![b'p'];
+    a.extend_from_slice(&size.to_le_bytes());
+    line(&a)
+}
+
+#[test]
+fn an_accepted_prepare_answer_reports_its_size_under_the_named_bound_once() {
+    let mut m = PreparedRead::read(&proto(), Bounded).unwrap();
+    m.start(0);
+    assert_eq!(m.take_answer_bound(), None, "nothing before the answer");
+    let batch = m.feed(&prepare_answer(40), 1);
+    assert!(batch.iter().any(|a| matches!(a, Action::Send(_))));
+    // reported with the batch that holds the first block request, and taken once
+    assert_eq!(m.take_answer_bound(), Some(("image_length", 40)));
+    assert_eq!(m.take_answer_bound(), None);
+}
+
+#[test]
+fn hooks_that_name_no_bound_report_nothing() {
+    let mut m = machine();
+    m.start(0);
+    m.feed(&prepare_answer(40), 1);
+    assert_eq!(m.take_answer_bound(), None);
+    let (_, end) = run(&mut machine(), radio(40, Some(1)));
+    assert!(matches!(end, Action::Done(Outcome::Image(_))));
+}
+
+#[test]
+fn a_refused_prepare_answer_or_a_size_outside_the_limits_reports_nothing() {
+    for answer in [
+        prepare_answer(7),
+        prepare_answer(61),
+        line(b"x"),
+        line(b"p"),
+    ] {
+        let mut m = PreparedRead::read(&proto(), Bounded).unwrap();
+        m.start(0);
+        let batch = m.feed(&answer, 1);
+        assert!(batch.iter().any(|a| matches!(a, Action::Failed(_))));
+        assert_eq!(m.take_answer_bound(), None);
+    }
+}
+
 #[test]
 fn a_short_size_field_or_a_bad_answer_fails() {
     let mut r = |_: &[u8]| Some((line(b"p"), 1));

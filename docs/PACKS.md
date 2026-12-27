@@ -651,6 +651,10 @@ The machine (`PreparedRead`) sends the prepare frame and no block read before th
 the wait, is a `timeout` at the prepare step, a size outside the limits is an `unexpected-answer` at the step
 `prepared_read.size`. The size is never taken from a data block. The read mode `prepared` (`ReadMode::Prepared`) runs the
 pack's `DriverPack::prepared_machine`; its default is a pack error.
+`PreparedHooks::size_bound` (default none) names the session bound that the accepted prepare answer narrows (R10.22,
+ADR 0054): the machine reports the size under that name, and the session core gates the rest of the read session with the
+bound at the smaller of the bound in force and the size. The bound must be one that the pack's static session holds; the
+bound is named in code, never in `protocol.json`. toyclone names `image_length`.
 
 `record_read` (P46) declares one `step` and the `records`, each with an `id`, its allowed `sub_selectors` (at least one) and
 a `max_length`. The loader refuses a record id declared twice. The machine (`RecordRead`) reads one record by id and

@@ -385,6 +385,10 @@ impl PreparedHooks for TcPrepared {
         }
     }
 
+    fn size_bound(&self) -> Option<&'static str> {
+        Some(IMAGE_LENGTH)
+    }
+
     fn block_frame(&self, address: u32, length: usize) -> Vec<u8> {
         TcHooks.read_request(&Block { address, length })
     }

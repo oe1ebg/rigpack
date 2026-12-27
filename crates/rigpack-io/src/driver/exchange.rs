@@ -11,6 +11,11 @@
 //! * On the write path every admitted frame is shown to the pack's `announced` hook in batch order. An announced bound
 //!   narrows the gate of the rest of the session (the rest of the batch included); a value above the bound in force,
 //!   or a bound the static session lacks, ends the session before that frame is emitted (`announced-bound`).
+//! * On a read path (not a probe) the bound that the machine reports for an answer it accepted
+//!   ([`Machine::take_answer_bound`], R10.22, ADR 0054) narrows the gate before its batch is gated: the bound becomes
+//!   the smaller of the bound in force and the value, in a gate rebuilt from the pack's static session with the
+//!   target, the opt-ins, the subscription and the secret marker kept. A larger value or a bound the static session
+//!   lacks changes nothing and is no error; the narrowing lasts for the session. The write path ignores the report.
 //! * A `SaveBackup` must have the saved backup's SHA-256 (`backup-digest`); a read path has none.
 //! * A disconnect ends the session: the machine is asked once for its failure and no further frame is emitted. The
 //!   write path ends with `write-disconnected`; on a read path a machine that answers with frames ends it with
@@ -87,8 +92,8 @@ use std::collections::VecDeque;
 
 use rigpack_proto::{
     Action, Failure, Gate, GatePack, GatePath, GatedAction, GatedVendorRequest, Identity, Machine,
-    Millis, Mode, Outcome, PurgeDecl, Reason, Refusal, Repeat, StepFrame, TransportSettings,
-    VendorRequest,
+    Millis, Mode, Outcome, ProtoError, PurgeDecl, Reason, Refusal, Repeat, SecretValue, StepFrame,
+    TransportSettings, VendorRequest,
 };
 
 use super::rules::{check_digest, gate_requests};
@@ -108,6 +113,16 @@ pub(crate) trait PathGate {
     fn actions(&self, actions: Vec<Action>) -> Result<Vec<GatedAction>, Refusal>;
     /// [`Gate::check_vendor`].
     fn vendor(&self, request: &VendorRequest) -> Result<GatedVendorRequest, Refusal>;
+    /// This read-path gate rebuilt from the pack's static session with its bounds lowered by `narrowed` and every
+    /// other input kept (target, opt-ins, subscription, and the per-run secret marker given as `secret`): R10.22, ADR
+    /// 0054. `None` for a gate that does not know its inputs; the session core then rebuilds the pack's plain gate.
+    fn narrowed(
+        &self,
+        _narrowed: &[(&'static str, u64)],
+        _secret: Option<&SecretValue>,
+    ) -> Option<Result<GateFn, ProtoError>> {
+        None
+    }
 }
 
 impl<P: GatePack> PathGate for Gate<P> {
@@ -123,7 +138,8 @@ impl<P: GatePack> PathGate for Gate<P> {
 /// The gate of one path of a pack.
 pub(crate) type GateFn = Box<dyn PathGate>;
 
-/// The session bounds a write session narrowed: name and value in force.
+/// The session bounds a session narrowed: name and value in force (a write session by its announced frames, a read
+/// session by its machine's accepted answers, R10.22).
 pub(crate) type Narrowed = Vec<(&'static str, u64)>;
 
 /// The machine of a session: built by the core, or lent by the caller of [`super::run_session`].
@@ -575,6 +591,11 @@ impl<'a> Exchange<'a> {
     /// A new batch of the machine, produced at `now`: the probe rule, then the gate of the whole batch, then its
     /// steps. A batch with a frame takes the machine's declared pause and repeat along (schema 0.3.9).
     fn batch(&mut self, actions: Vec<Action>, now: Millis) -> Poll<SessionEnd> {
+        // the bound an accepted answer of this batch's event announced narrows the gate before anything of it is
+        // gated (R10.22)
+        if let Err(e) = self.narrow_by_answer() {
+            return Poll::Ready(Err(e));
+        }
         // a batch of the session's machine comes only once the earlier one was handed over in full; while a re-lock
         // runs, the held batch keeps its mark
         if matches!(self.cred, Cred::Off | Cred::Open) {
@@ -683,6 +704,63 @@ impl<'a> Exchange<'a> {
         }
     }
 
+    /// The bound in force of `bound`: the value this session narrowed it to, else the static session's value. `None`
+    /// when the static session lacks the bound.
+    fn bound_in_force(&self, bound: &str) -> Option<u64> {
+        self.narrowed
+            .iter()
+            .find(|(name, _)| *name == bound)
+            .map(|&(_, v)| v)
+            .or_else(|| {
+                (self.setup.pack.bounds)(&self.setup.identity)
+                    .into_iter()
+                    .find(|(name, _)| name == bound)
+                    .map(|(_, v)| v)
+            })
+    }
+
+    /// Narrow the gate of a read-path session by the bound that an accepted answer of its machine announced (R10.22,
+    /// ADR 0054). The bound becomes the smaller of the bound in force and the value: a larger value, or a bound the
+    /// static session lacks, changes nothing and is no error. The gate is rebuilt from the pack's static session with
+    /// every other input kept, and gates every later frame of the session. A write-path session ignores the report
+    /// (only its announced frames narrow it), and so does a probe session, which runs behind the empty session.
+    fn narrow_by_answer(&mut self) -> Result<(), DriverError> {
+        let Some((bound, value)) = self.setup.machine.get().take_answer_bound() else {
+            return Ok(());
+        };
+        if self.setup.path != GatePath::Read || self.setup.probe {
+            return Ok(());
+        }
+        match self.bound_in_force(bound) {
+            Some(limit) if value < limit => {}
+            _ => return Ok(()),
+        }
+        self.narrowed.retain(|(name, _)| *name != bound);
+        self.narrowed.push((bound, value));
+        let pack = self.setup.pack;
+        let identity = &self.setup.identity;
+        let unlock = self.setup.unlock.as_ref();
+        let rebuilt = self
+            .setup
+            .gate
+            .narrowed(&self.narrowed, unlock.map(|u| &*u.secret));
+        self.setup.gate = match rebuilt {
+            Some(gate) => gate.map_err(DriverError::Pack)?,
+            // a gate without its inputs: the pack's read gate, which is never wider than the session's
+            None => super::unlock::session_gate(
+                &pack,
+                GatePath::Read,
+                identity,
+                None,
+                &self.narrowed,
+                self.setup.subscribe,
+                unlock,
+                || (pack.gate)(GatePath::Read, identity, &self.narrowed),
+            )?,
+        };
+        Ok(())
+    }
+
     /// Narrow the write gate when `gated` is a frame that announces a session bound. The announced value must not
     /// exceed the bound in force, and the static session must have the bound.
     fn narrow(&mut self, gated: &GatedAction) -> Result<(), DriverError> {
@@ -694,18 +772,7 @@ impl<'a> Exchange<'a> {
         let Some((bound, value)) = announced else {
             return Ok(());
         };
-        let limit = self
-            .narrowed
-            .iter()
-            .find(|(name, _)| *name == bound)
-            .map(|&(_, v)| v)
-            .or_else(|| {
-                (pack.bounds)(&self.setup.identity)
-                    .into_iter()
-                    .find(|(name, _)| name == bound)
-                    .map(|(_, v)| v)
-            });
-        match limit {
+        match self.bound_in_force(bound) {
             Some(limit) if value <= limit => {
                 self.narrowed.retain(|(name, _)| *name != bound);
                 self.narrowed.push((bound, value));

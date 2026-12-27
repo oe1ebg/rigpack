@@ -55,7 +55,9 @@
 //!    the blocks of [`rigpack_proto::BlockPlan::write_blocks`] (with `partial_write`, only the changed ones). Its
 //!    `SaveBackup` must have the saved digest (`backup-digest`). A frame that announces a session bound (the pack's
 //!    [`DriverPack::announced`]) narrows that bound for the rest of the write session; a larger value, or a bound
-//!    the static session lacks, ends it before that frame is sent (`announced-bound`). The driver ends the write on any disconnect
+//!    the static session lacks, ends it before that frame is sent (`announced-bound`). A bound that the machine
+//!    reports for an answer it accepted ([`Machine::take_answer_bound`]) narrows only a read-path session, never the
+//!    write session (R10.22, ADR 0054). The driver ends the write on any disconnect
 //!    (`write-disconnected`), whatever the machine answers; nothing is retried, reopened or sent again. On a read
 //!    path a machine that answers a disconnect with frames ends the session with `send-after-disconnect`.
 //!    For an identity whose pack declares a request-driven write ([`DriverPack::request_write`], schema 0.3.15, P26),
@@ -834,16 +836,7 @@ fn opt_in_gate_of<P: DriverPack + 'static>(
     identity: &Identity,
     opt_in: &str,
 ) -> Result<GateFn, ProtoError> {
-    let session = P::session(identity);
-    let opt_ins: Vec<&str> = session.opt_ins.iter().copied().chain([opt_in]).collect();
-    Gate::<P>::new(
-        GatePath::Read,
-        &Session {
-            opt_ins: &opt_ins,
-            ..session
-        },
-    )
-    .map(|g| Box::new(g) as GateFn)
+    read_gate_with::<P>(identity, Some(opt_in), &[], false, None)
 }
 
 /// The gate of `path` for the pack type `P` and a run for `identity` with the per-run secret marker (schema 0.3.33):
@@ -859,20 +852,12 @@ fn marked_gate_of<P: DriverPack + 'static>(
     subscribing: bool,
     secret: &rigpack_proto::SecretValue,
 ) -> Result<GateFn, ProtoError> {
+    if path == GatePath::Read {
+        return read_gate_with::<P>(identity, opt_in, narrowed, subscribing, Some(secret));
+    }
     let session = P::session(identity);
     let bounds = rules::narrow_bounds(session.bounds, narrowed);
-    // a protocol that does not load has no gate either: `Gate::new_with_secret` refuses the same text
-    let protocol = (subscribing && path == GatePath::Read)
-        .then(|| rules::protocol_of(P::PROTOCOL).ok())
-        .flatten();
-    let subscription = protocol.as_ref().and_then(|p| p.subscriptions().opt_in());
-    let opt_ins: Vec<&str> = session
-        .opt_ins
-        .iter()
-        .copied()
-        .chain(opt_in)
-        .chain(subscription)
-        .collect();
+    let opt_ins: Vec<&str> = session.opt_ins.iter().copied().chain(opt_in).collect();
     let session = Session {
         opt_ins: &opt_ins,
         bounds: &bounds,
@@ -889,25 +874,90 @@ fn subscription_gate_of<P: DriverPack + 'static>(
     identity: &Identity,
     extra: Option<&str>,
 ) -> Result<GateFn, ProtoError> {
-    // a protocol that does not load has no gate either: `Gate::new` refuses the same text
-    let protocol = rules::protocol_of(P::PROTOCOL).ok();
-    let subscription = protocol.as_ref().and_then(|p| p.subscriptions().opt_in());
+    read_gate_with::<P>(identity, extra, &[], true, None)
+}
+
+/// The one builder of the kit's read-path gates of a run for `identity` (the plain, opt-in, subscription and marked
+/// read gate): the pack's session with `opt_in` enabled besides its opt-ins, the protocol's subscription opt-in when
+/// `subscribing` is on and the protocol declares subscriptions, its bounds lowered by `narrowed` (never raised or
+/// added), and the per-run secret marker when `secret` is given ([`Gate::new_with_secret`]). The gate keeps these
+/// inputs, so that the session core can rebuild it with a bound that an accepted answer narrowed (R10.22, ADR 0054):
+/// only the bounds change, never the target, an opt-in, the subscription or the secret marker.
+fn read_gate_with<P: DriverPack + 'static>(
+    identity: &Identity,
+    opt_in: Option<&str>,
+    narrowed: &[(&'static str, u64)],
+    subscribing: bool,
+    secret: Option<&rigpack_proto::SecretValue>,
+) -> Result<GateFn, ProtoError> {
     let session = P::session(identity);
+    let bounds = rules::narrow_bounds(session.bounds, narrowed);
+    // a protocol that does not load has no gate either: `Gate::new` refuses the same text
+    let protocol = subscribing
+        .then(|| rules::protocol_of(P::PROTOCOL).ok())
+        .flatten();
+    let subscription = protocol.as_ref().and_then(|p| p.subscriptions().opt_in());
     let opt_ins: Vec<&str> = session
         .opt_ins
         .iter()
         .copied()
-        .chain(extra)
+        .chain(opt_in)
         .chain(subscription)
         .collect();
-    Gate::<P>::new(
-        GatePath::Read,
-        &Session {
-            opt_ins: &opt_ins,
-            ..session
-        },
-    )
-    .map(|g| Box::new(g) as GateFn)
+    let session = Session {
+        opt_ins: &opt_ins,
+        bounds: &bounds,
+        ..session
+    };
+    let gate = match secret {
+        Some(secret) => Gate::<P>::new_with_secret(GatePath::Read, &session, secret)?,
+        None => Gate::<P>::new(GatePath::Read, &session)?,
+    };
+    Ok(Box::new(ReadGate {
+        gate,
+        identity: identity.clone(),
+        opt_in: opt_in.map(str::to_string),
+        subscribing,
+    }))
+}
+
+/// A read-path gate of the pack type with the inputs it was built from ([`read_gate_with`]). It decides exactly as
+/// its [`Gate`]; the session core asks it for its rebuild with narrowed bounds (R10.22).
+struct ReadGate<P: DriverPack> {
+    gate: Gate<P>,
+    identity: Identity,
+    opt_in: Option<String>,
+    subscribing: bool,
+}
+
+impl<P: DriverPack + 'static> exchange::PathGate for ReadGate<P> {
+    fn actions(
+        &self,
+        actions: Vec<rigpack_proto::Action>,
+    ) -> Result<Vec<rigpack_proto::GatedAction>, rigpack_proto::Refusal> {
+        self.gate.gate_actions(actions)
+    }
+
+    fn vendor(
+        &self,
+        request: &rigpack_proto::VendorRequest,
+    ) -> Result<rigpack_proto::GatedVendorRequest, rigpack_proto::Refusal> {
+        self.gate.check_vendor(request)
+    }
+
+    fn narrowed(
+        &self,
+        narrowed: &[(&'static str, u64)],
+        secret: Option<&rigpack_proto::SecretValue>,
+    ) -> Option<Result<GateFn, ProtoError>> {
+        Some(read_gate_with::<P>(
+            &self.identity,
+            self.opt_in.as_deref(),
+            narrowed,
+            self.subscribing,
+            secret,
+        ))
+    }
 }
 
 /// The gate of `path` for the pack type `P` and a run for `identity`: `Gate::<P>::new(path, &P::session(identity))`.
@@ -943,7 +993,12 @@ fn gate_of<P: DriverPack + 'static>(
     identity: &Identity,
     narrowed: &[(&'static str, u64)],
 ) -> Result<GateFn, ProtoError> {
-    narrowed_gate::<P>(path, identity, narrowed).map(|g| Box::new(g) as GateFn)
+    match path {
+        GatePath::Read => read_gate_with::<P>(identity, None, narrowed, false, None),
+        GatePath::Write => {
+            narrowed_gate::<P>(path, identity, narrowed).map(|g| Box::new(g) as GateFn)
+        }
+    }
 }
 
 /// Save `backup`, the image of a radio of `identity`, in `dir` under the backup rules: `<P::ID>-<sha256>.img` and a

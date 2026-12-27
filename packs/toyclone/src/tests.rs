@@ -3300,8 +3300,7 @@ mod prepared {
     use crate::gate::TcGate;
     use crate::proto::{prepared_read, protocol, IMAGE_LENGTH, PREPARE_REQUEST};
 
-    fn gate() -> Gate<TcGate> {
-        let size = protocol().block_plan().unwrap().image_size as u64;
+    fn gate_with(size: u64) -> Gate<TcGate> {
         Gate::<TcGate>::new(
             GatePath::Read,
             &Session {
@@ -3313,10 +3312,15 @@ mod prepared {
         .unwrap()
     }
 
+    fn gate() -> Gate<TcGate> {
+        gate_with(protocol().block_plan().unwrap().image_size as u64)
+    }
+
     /// Run the prepared machine against the fake: every frame is checked by the read-path gate; an answer arrives
-    /// after the fake's delay, and a silent radio gets a tick far past every deadline.
+    /// after the fake's delay, and a silent radio gets a tick far past every deadline. A bound that the machine
+    /// reports (R10.22) narrows the gate to the smaller value, as the session core does.
     fn run(radio: &mut FakeRadio) -> (Vec<Vec<u8>>, Action) {
-        let g = gate();
+        let mut g = gate();
         let mut m = prepared_read().unwrap();
         let mut now: Millis = 0;
         let mut batch = m.start(now);
@@ -3341,7 +3345,14 @@ mod prepared {
             batch = match radio.answer(&frame) {
                 Some(a) => {
                     now += radio.answer_delay();
-                    m.feed(&a, now)
+                    let batch = m.feed(&a, now);
+                    if let Some((bound, value)) = m.take_answer_bound() {
+                        assert_eq!(bound, IMAGE_LENGTH);
+                        g = gate_with(
+                            value.min(protocol().block_plan().unwrap().image_size as u64),
+                        );
+                    }
+                    batch
                 }
                 None => {
                     now += 100_000;
@@ -3349,6 +3360,42 @@ mod prepared {
                 }
             };
         }
+    }
+
+    #[test]
+    fn the_prepare_answer_reports_its_size_as_the_image_length_bound() {
+        let mut m = prepared_read().unwrap();
+        m.start(0);
+        let mut radio = FakeRadio::new(blank(b"TC1A")).with_prepare_size(1024);
+        let answer = radio.answer(PREPARE_REQUEST).unwrap();
+        assert_eq!(m.take_answer_bound(), None);
+        m.feed(&answer, 1);
+        assert_eq!(m.take_answer_bound(), Some((IMAGE_LENGTH, 1024)));
+        assert_eq!(m.take_answer_bound(), None);
+    }
+
+    #[test]
+    fn a_prepare_size_below_the_image_reads_that_size_behind_the_narrowed_gate() {
+        let image = blank(b"TC1A");
+        let mut radio = FakeRadio::new(image.clone()).with_prepare_size(1024);
+        let (sent, end) = run(&mut radio);
+        assert_eq!(end, Action::Done(Outcome::Image(image[..1024].to_vec())));
+        assert_eq!(sent.len(), 1 + 1024 / 256);
+    }
+
+    #[test]
+    fn a_block_read_past_the_announced_size_is_refused_by_the_narrowed_gate() {
+        use rigpack_proto::{Block, BlockHooks, Refusal};
+        let read = |address, length| crate::proto::TcHooks.read_request(&Block { address, length });
+        let narrowed = gate_with(1024);
+        assert!(narrowed.check(&read(768, 256)).is_ok());
+        let e = narrowed.check(&read(1024, 256)).unwrap_err();
+        assert!(
+            matches!(e, Refusal::BoundExceeded { ref bound, .. } if bound == IMAGE_LENGTH),
+            "{e:?}"
+        );
+        // the static gate admits it
+        assert!(gate().check(&read(1024, 256)).is_ok());
     }
 
     #[test]

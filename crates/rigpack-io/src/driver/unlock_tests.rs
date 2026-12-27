@@ -1648,3 +1648,169 @@ fn a_read_of_a_radio_that_echoes_the_phrase_succeeds_and_its_transcript_holds_no
         assert_eq!(b.radio.borrow().unlock_frames(), 1, "{echo:?}");
     }
 }
+
+// ------------------------------------------------------------------ a bound an accepted answer narrows (R10.22)
+
+/// A session machine that sends its scripted batches one per event (an answer or a timeout) and reports `report`
+/// as the bound an accepted answer announced after its first event.
+struct Announcing {
+    batches: std::collections::VecDeque<Vec<rigpack_proto::Action>>,
+    report: Option<(&'static str, u64)>,
+    pending: Option<(&'static str, u64)>,
+}
+
+impl Announcing {
+    fn new(batches: Vec<Vec<rigpack_proto::Action>>, report: (&'static str, u64)) -> Announcing {
+        Announcing {
+            batches: batches.into(),
+            report: Some(report),
+            pending: None,
+        }
+    }
+
+    fn next(&mut self) -> Vec<rigpack_proto::Action> {
+        self.pending = self.report.take();
+        self.batches.pop_front().unwrap_or_else(|| {
+            vec![rigpack_proto::Action::Done(
+                rigpack_proto::Outcome::Completed,
+            )]
+        })
+    }
+}
+
+impl rigpack_proto::Machine for Announcing {
+    fn start(&mut self, _: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        self.batches.pop_front().unwrap_or_default()
+    }
+
+    fn feed(&mut self, _: &[u8], _: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        self.next()
+    }
+
+    fn tick(&mut self, _: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        self.next()
+    }
+
+    fn disconnected(&mut self) -> Vec<rigpack_proto::Action> {
+        Vec::new()
+    }
+
+    fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
+        self.pending.take()
+    }
+}
+
+/// A block read of the toypacket protocol.
+fn block_read(address: u16, length: u16) -> Vec<u8> {
+    use rigpack_pack_toypacket::proto::{cmd, message, mode};
+    message(cmd::READ, mode::NORMAL, address, length, &[])
+}
+
+/// A batch that sends `frames` and waits for an answer.
+fn sends(frames: &[Vec<u8>]) -> Vec<rigpack_proto::Action> {
+    frames
+        .iter()
+        .map(|f| rigpack_proto::Action::Send(f.clone()))
+        .chain([rigpack_proto::Action::Wait(1_000_000)])
+        .collect()
+}
+
+/// One session of `machine` on the locked radio: on the read path, with the good secret when `secret` is set (it then
+/// unlocks), or on the write path with `digest` (no unlock covers it).
+fn bound_session(
+    machine: Announcing,
+    digest: Option<String>,
+    secret: bool,
+) -> (Result<super::SessionEnd, DriverError>, RadioLink) {
+    use super::step::{Core, Output};
+    let mut link = RadioLink {
+        radio: PacketRadio::new(locked_image(), Who::Normal).locked(LOCK_PHRASE),
+        now: 0,
+        pending: Default::default(),
+        event: None,
+        sent: Vec::new(),
+    };
+    let admitted = admitted(GOOD).filter(|_| secret);
+    let end = unlock::scoped(admitted, || {
+        let mut core = Core::new(super::flow::session_on(
+            Driver::<TpGate>::fns(),
+            "read",
+            digest,
+            locked_identity(),
+            super::exchange::Held::Owned(Box::new(machine)),
+            super::served::Serving::Off,
+        ));
+        let mut output = core.start();
+        loop {
+            match output {
+                Output::Step(step) => output = core.step(link.answer(step)),
+                Output::End(result) => return result,
+            }
+        }
+    });
+    (end, link)
+}
+
+fn on_image_length(e: &DriverError) -> bool {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    matches!(
+        e,
+        DriverError::GateRefused {
+            path: rigpack_proto::GatePath::Read,
+            refusal: rigpack_proto::Refusal::BoundExceeded { bound, .. },
+        } if bound == IMAGE_LENGTH
+    )
+}
+
+#[test]
+fn an_unlocking_read_session_that_narrows_refuses_a_read_past_the_bound_and_still_relocks() {
+    use rigpack_pack_toypacket::proto::{IMAGE_LENGTH, RELOCK_SYNC, UNLOCK_SYNC};
+    let batches = vec![
+        sends(&[block_read(0, 32)]),
+        sends(&[block_read(32, 32)]),
+        sends(&[block_read(64, 32)]),
+    ];
+    let (end, link) = bound_session(Announcing::new(batches, (IMAGE_LENGTH, 64)), None, true);
+    let e = end.unwrap_err();
+    assert!(on_image_length(&e), "{e:?}");
+    // the read up to the narrowed bound went out, the one past it did not
+    assert!(link.sent.contains(&block_read(32, 32)));
+    assert!(!link.sent.contains(&block_read(64, 32)));
+    // the gate rebuilt with the secret marker still admits the session's re-lock frame, once
+    assert_eq!(sent_with(&link, UNLOCK_SYNC), 1);
+    assert_eq!(sent_with(&link, RELOCK_SYNC), 1);
+    assert_eq!(link.radio.relocks(), 1);
+}
+
+#[test]
+fn a_narrowing_gates_the_whole_batch_it_arrives_with_and_a_larger_value_changes_nothing() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    let batch = [block_read(32, 16), block_read(48, 16), block_read(56, 16)];
+    let batches = vec![sends(&[block_read(0, 32)]), sends(&batch)];
+    let (end, link) = bound_session(
+        Announcing::new(batches.clone(), (IMAGE_LENGTH, 64)),
+        None,
+        false,
+    );
+    assert!(on_image_length(&end.unwrap_err()));
+    // the last frame ends past 64: no frame of that batch is sent
+    assert!(batch.iter().all(|f| !link.sent.contains(f)));
+    // a value above the static bound changes nothing: the same batch goes out in full
+    let (end, link) = bound_session(
+        Announcing::new(batches, (IMAGE_LENGTH, 100_000)),
+        None,
+        false,
+    );
+    assert_eq!(end.unwrap().outcome, Ok(rigpack_proto::Outcome::Completed));
+    assert!(batch.iter().all(|f| link.sent.contains(f)));
+}
+
+#[test]
+fn a_write_path_session_ignores_the_bound_its_machine_reports() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    let batches = vec![sends(&[block_read(0, 32)]), sends(&[block_read(64, 32)])];
+    let machine = Announcing::new(batches, (IMAGE_LENGTH, 64));
+    let (end, link) = bound_session(machine, Some("0".repeat(64)), false);
+    assert_eq!(end.unwrap().outcome, Ok(rigpack_proto::Outcome::Completed));
+    assert!(link.sent.contains(&block_read(64, 32)));
+}
