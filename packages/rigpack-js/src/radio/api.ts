@@ -59,8 +59,8 @@ export interface ReadOptions {
   radio: string;
   /** The model code whose image to read. */
   model: string;
-  /** How the read runs: `plan` (the default), `radio-started`, `grown` or `prepared`. Another text is a request error. */
-  mode?: 'plan' | 'radio-started' | 'grown' | 'prepared';
+  /** How the read runs: `plan` (the default), `radio-started`, `grown`, `prepared` or `prepared-announced`. Another text is a request error. */
+  mode?: 'plan' | 'radio-started' | 'grown' | 'prepared' | 'prepared-announced';
   /**
    * The secret of this run only (ADR 0040 WP-A4), a string: for a product whose unlock entry covers the radio. It is
    * checked by the core before anything opens (`secret-missing` without it where the slot is required, `secret-invalid`

@@ -457,6 +457,91 @@ fn machine_session<'a>(
     })
 }
 
+/// The announced size of a prepared-announced read (R8.11), as the driver last saw it.
+pub(super) type AnnouncedCell = std::rc::Rc<std::cell::Cell<Option<usize>>>;
+
+/// A machine that keeps the size its inner machine announces in a cell after every call that can change it. It hands
+/// every call on unchanged: no frame, step, timeout, retry, mode or leave differs from the inner machine's.
+pub(super) struct Announcing {
+    pub(super) inner: Box<dyn rigpack_proto::Machine>,
+    pub(super) announced: AnnouncedCell,
+}
+
+impl Announcing {
+    fn noted(&mut self, actions: Vec<Action>) -> Vec<Action> {
+        self.announced.set(self.inner.announced_size());
+        actions
+    }
+}
+
+impl rigpack_proto::Machine for Announcing {
+    fn start(&mut self, now: Millis) -> Vec<Action> {
+        let actions = self.inner.start(now);
+        self.noted(actions)
+    }
+    fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<Action> {
+        let actions = self.inner.feed(bytes, now);
+        self.noted(actions)
+    }
+    fn tick(&mut self, now: Millis) -> Vec<Action> {
+        let actions = self.inner.tick(now);
+        self.noted(actions)
+    }
+    fn disconnected(&mut self) -> Vec<Action> {
+        let actions = self.inner.disconnected();
+        self.noted(actions)
+    }
+    fn purge(&self) -> Option<rigpack_proto::PurgeDecl> {
+        self.inner.purge()
+    }
+    fn pause_before_send(&mut self) -> Millis {
+        self.inner.pause_before_send()
+    }
+    fn take_repeat(&mut self) -> Option<rigpack_proto::Repeat> {
+        self.inner.take_repeat()
+    }
+    fn take_events(&mut self) -> Vec<rigpack_proto::events::Event> {
+        self.inner.take_events()
+    }
+    fn mode(&self) -> rigpack_proto::Mode {
+        self.inner.mode()
+    }
+    fn leave_frame(&self) -> Option<rigpack_proto::LeaveFrame> {
+        self.inner.leave_frame()
+    }
+    fn accepts_leave_answer(&self, bytes: &[u8]) -> bool {
+        self.inner.accepts_leave_answer(bytes)
+    }
+    fn subscriptions(&self) -> Vec<rigpack_proto::SubscriptionFrames> {
+        self.inner.subscriptions()
+    }
+    fn accepts_subscription_answer(&self, step: &str, bytes: &[u8]) -> bool {
+        self.inner.accepts_subscription_answer(step, bytes)
+    }
+    fn announced_size(&self) -> Option<usize> {
+        self.inner.announced_size()
+    }
+}
+
+/// A read session of a prepared-announced read (R8.11): [`machine_session`] with the machine that `factory` builds,
+/// whose announced size lands in `announced`.
+fn announcing_session<'a>(
+    pack: PackFns,
+    factory: fn(&Identity) -> Result<Box<dyn rigpack_proto::Machine>, ProtoError>,
+    identity: Identity,
+    name: &'static str,
+    announced: AnnouncedCell,
+) -> BoxFlow<'a, Vec<u8>> {
+    and(
+        factory(&identity).map_err(DriverError::Pack),
+        move |inner| {
+            let m: Box<dyn rigpack_proto::Machine> = Box::new(Announcing { inner, announced });
+            session_on(pack, name, None, identity, Held::Owned(m), Serving::Off)
+                .then(move |end| done(failed(name, end).map(image_of)))
+        },
+    )
+}
+
 /// A full read of `identity` on the open link (a read, a backup, a read-back): for a model with a secret view (P32)
 /// the privileged read behind the read-path gate with the view's read-only opt-in, else the plan read, whose machine
 /// `plan_read` builds ([`machine_session`]).
@@ -1121,6 +1206,9 @@ pub(crate) fn read<'a>(
     and(checked, move |rule| {
         backup_dir(&options).then(move |dir| {
             let id = identity.clone();
+            // the size the prepared machine announces (R8.11); no other mode reads it
+            let announced = AnnouncedCell::default();
+            let noted = announced.clone();
             open(receive)
                 .then(move |()| {
                     let factory = rule.factory(&pack);
@@ -1128,18 +1216,27 @@ pub(crate) fn read<'a>(
                     let reading = subscribing(pack);
                     match rule {
                         ReadRule::Plan => full_read(reading, factory, id, "read"),
+                        ReadRule::PreparedAnnounced { .. } => {
+                            announcing_session(reading, factory, id, "read", noted)
+                        }
                         _ => machine_session(reading, factory, id, "read"),
                     }
                 })
                 .then(move |image| {
-                    let (radio, expected) = rule.radio(&pack, &identity, &image);
-                    let radio = radio.ok_or(DriverError::BackupUnknown).and_then(|radio| {
-                        check_model(&identity, &radio)?;
-                        check_size(&expected, &radio, image.len())?;
-                        // P43: the identity that was read, again, before the image is saved
-                        check_access(&pack, &radio.model, AccessPath::Read, false)?;
-                        Ok(radio)
-                    });
+                    let radio = rule
+                        .radio(&pack, &identity, &image, announced.get())
+                        .and_then(|(radio, expected)| {
+                            radio
+                                .ok_or(DriverError::BackupUnknown)
+                                .map(|r| (r, expected))
+                        })
+                        .and_then(|(radio, expected)| {
+                            check_model(&identity, &radio)?;
+                            check_size(&expected, &radio, image.len())?;
+                            // P43: the identity that was read, again, before the image is saved
+                            check_access(&pack, &radio.model, AccessPath::Read, false)?;
+                            Ok(radio)
+                        });
                     and(radio, move |radio| {
                         save(&dir, pack.id, &radio, &image).then(move |saved| {
                             let (backup, sidecar, sha256) = saved.into_parts();

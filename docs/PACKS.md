@@ -650,7 +650,7 @@ With schema 1.1.0 it also takes `enter_step` and `leave_step` (declared together
 The machine (`PreparedRead`) sends the prepare frame and no block read before the answer; a missing answer, or one after
 the wait, is a `timeout` at the prepare step, a size outside the limits is an `unexpected-answer` at the step
 `prepared_read.size`. The size is never taken from a data block. The read mode `prepared` (`ReadMode::Prepared`) runs the
-pack's `DriverPack::prepared_machine`; its default is a pack error.
+pack's `DriverPack::prepared_machine`; its default is a pack error. The read mode `prepared-announced` (`ReadMode::PreparedAnnounced`, R8.11) runs the same machine; the expected size is the size that the prepare answer announces (inside `min_size` and `max_size`), not the size of the caller's identity. The driver compares the image length with the announced size itself; the model is still compared.
 
 `record_read` (P46) declares one `step` and the `records`, each with an `id`, its allowed `sub_selectors` (at least one) and
 a `max_length`. The loader refuses a record id declared twice. The machine (`RecordRead`) reads one record by id and
@@ -794,8 +794,10 @@ answer the first frame late (`FakeRadio::with_first_answer_delay`), lose the ans
 A machine that enters a mode of the radio reports it through `Machine::mode` (`Mode::NotEntered`, `Entered`, `Leaving`,
 `Left`; the default `Mode::None` means no mode), builds its leave frame in `Machine::leave_frame` and checks the answer
 to it in `Machine::accepts_leave_answer` (ADR 0033, WP14). After a session that entered the mode ends in an error, an
-interrupt or a disconnect, the session core sends that frame once through the gate of the session's path. A machine
-that never reports a mode is unchanged. The toypacket machines report their mode; a made-up password request at the
+interrupt or a disconnect, the session core sends that frame once through the gate of the session's path. The leave
+frame must be the same bytes each time in a session, in `Machine::leave_frame` and in the machine's own leave step: the
+core finds the machine's unsent leave frame by its bytes (R10.19). A machine that never reports a mode is unchanged.
+The toypacket machines report their mode; a made-up password request at the
 enter step (`FakeRadio::asking_for_password`) ends the machine at that step with a refusal and then the leave.
 
 ### Radio-started read (schema 0.3.10, ADR 0032)
@@ -822,8 +824,8 @@ sequence without `radio_started`; `first_frame_ms` of 0 or above 600000; `radio_
 `data_step` that the protocol does not declare.
 
 **Read modes.** A read has a `ReadMode` (`rigpack_proto::ReadMode`): `plan` (the default: the pack's `read_machine`, the
-host asks for every block), `radio-started` (the machine above) and `grown` (the total size comes from the first block
-within the limits of `read_growth`). The caller chooses; the plan read is never replaced on its own. The CLI takes
+host asks for every block), `radio-started` (the machine above) `grown` (the total size comes from the first block
+within the limits of `read_growth`), `prepared` and `prepared-announced` (the prepared read, see above). The caller chooses; the plan read is never replaced on its own. The CLI takes
 `--mode`, the MCP read tool and the Python and wasm/JS `read` take `mode`. A write run, its backup read and its
 read-back always use the plan read.
 
@@ -937,7 +939,9 @@ mark. `docs/SAFETY.md` has the invariants.
 - **`frame_layouts`**: named layouts for structured matchers. `binary`: fields (`name`, `offset`, `width` 1, 2 or 4,
   `byte_order`), an optional `length` field with an `adjust` (frame length = value + adjust), an optional `checksum`
   (`sum8`: the byte at `at` is the sum of `start`..`end`, modulo 256) and an optional `payload` span with a nested
-  `layout`. Negative offsets of the checksum and payload count from the end. `text`: `terminator`, `separator` and
+  `layout`. Schema 1.2.0 also admits the checksum kinds `ones16` (with `byte_order`) and `inv_sum8_plus` (with
+  `constant`); the schema states their arithmetic. The loader refuses both, because the kit does not check them yet (issue
+  473). Negative offsets of the checksum and payload count from the end. `text`: `terminator`, `separator` and
   `value_type` (`text` or `decimal`); the fields are `key` and `value`.
 - **`read_allowlist`, `write_set`, `deny`**: entries with a unique `id` (unique across the four lists) and a `match`:
   `literal` (`bytes`, hex, whole frame), `regex` (`pattern`, the portable subset: printable ASCII, `.`, groups, `|`,

@@ -317,6 +317,10 @@ impl<H: PreparedHooks> Flow for PreparedRead<H> {
         self.leave.is_some() && self.hooks.leave_answer(bytes).is_ok()
     }
 
+    fn announced_size(&self) -> Option<usize> {
+        self.total
+    }
+
     fn begin(&mut self, now: Millis, out: &mut Vec<Action>) {
         self.core.configure(out);
         match (&self.enter, self.hooks.enter_frame()) {
@@ -431,8 +435,8 @@ impl<H: PreparedHooks> PreparedRead<H> {
             (Some(leave), Some(f)) => {
                 self.phase = Phase::Leave;
                 self.mode = Mode::Leaving;
-                // the leave frame goes first: an interrupt at the progress drops the rest of the batch, and the session
-                // core sends no leave frame for a machine that is already leaving
+                // the leave frame goes first: an interrupt at the progress then finds it sent, and the session core
+                // sends no second one (R10.19)
                 self.core.send(out, now, leave, f, (None, None));
                 out.push(progress);
             }
