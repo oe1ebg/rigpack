@@ -7,13 +7,15 @@ use std::path::{Path, PathBuf};
 use rigpack_pack_toypacket::fake_radio::{FakeRadio as PacketRadio, Fault, Who};
 use rigpack_pack_toypacket::proto::{LOCKED_FIRMWARE, LOCK_PHRASE};
 use rigpack_pack_toypacket::TpGate;
-use rigpack_proto::{DriverPack, GatePath, Identity, SecretValue, UnlockEntry, UnlockPath};
+use rigpack_proto::{
+    DriverPack, GatePath, GatedFrame, Identity, Millis, SecretValue, UnlockEntry, UnlockPath,
+};
 use serde_json::json;
 
 use super::{unlock, Report};
-use crate::error::DriverError;
+use crate::error::{DriverError, IoError};
 use crate::tests::bench::{Cut, PacketBench};
-use crate::{Driver, DriverOptions, Interrupt};
+use crate::{Control, Driver, DriverOptions, Interrupt, PacketOpener, PacketTransport};
 
 /// The made-up secret that the locked toy radio takes (its phrase without the pad).
 const GOOD: &str = "ok";
@@ -494,6 +496,116 @@ fn a_disconnect_during_the_relock_sends_it_once_and_no_leave_follows() {
     // radio, and no re-lock follows it
     assert_eq!(count(&b, "rd_leave"), 0);
     assert_eq!(e.leave(), Some(crate::error::LeaveOutcome::Unsent), "{e:?}");
+}
+
+/// The packet link of `bench` with a fault that is not a disconnect in session `open`: at the send of its re-lock
+/// frame, or at the receive of the answer.
+struct RelockFault {
+    bench: PacketBench,
+    open: usize,
+    at_send: bool,
+}
+
+struct RelockFaultLink {
+    link: Box<dyn PacketTransport>,
+    armed: bool,
+    at_send: bool,
+    relocking: bool,
+}
+
+fn fault<T>() -> crate::Result<T> {
+    Err(IoError::Unsupported("fault".into()))
+}
+
+impl PacketOpener for RelockFault {
+    fn open(&mut self) -> crate::Result<Box<dyn PacketTransport>> {
+        let link = self.bench.open()?;
+        Ok(Box::new(RelockFaultLink {
+            link,
+            armed: self.bench.opens.get() == self.open,
+            at_send: self.at_send,
+            relocking: false,
+        }))
+    }
+}
+
+impl PacketTransport for RelockFaultLink {
+    fn send(&mut self, frame: GatedFrame) -> crate::Result<()> {
+        self.relocking = self.armed && frame.entry() == "cr_relock";
+        if self.relocking && self.at_send {
+            return fault();
+        }
+        self.link.send(frame)
+    }
+
+    fn recv(&mut self, timeout: Millis, max_len: usize) -> crate::Result<Vec<u8>> {
+        if self.relocking {
+            return fault();
+        }
+        self.link.recv(timeout, max_len)
+    }
+
+    fn now(&self) -> Millis {
+        self.link.now()
+    }
+
+    fn apply(&mut self, control: Control) -> crate::Result<()> {
+        self.link.apply(control)
+    }
+
+    fn reset(&mut self) -> crate::Result<()> {
+        self.link.reset()
+    }
+}
+
+#[test]
+fn a_link_fault_at_the_relock_of_a_live_write_installs_the_image_and_ends_with_io_and_no_read_back()
+{
+    let away = image(LOCKED_FIRMWARE, "Away");
+    let whole = locked_radio();
+    let d = dir("relock-fault-whole");
+    driver(&d, true, Some(GOOD))
+        .write_packets(away.clone(), &mut whole.clone(), &mut whole.clock())
+        .unwrap();
+    fs::remove_dir_all(&d).unwrap();
+    // the write session is the one line on the write path; the read-back follows it
+    let open = whole
+        .sent
+        .borrow()
+        .iter()
+        .find(|(_, f)| f.path == GatePath::Write)
+        .unwrap()
+        .0;
+    assert!(whole.opens.get() > open);
+    let sent = line(&whole, open);
+    for at_send in [true, false] {
+        let b = locked_radio();
+        let d = dir("relock-fault");
+        let mut opener = RelockFault {
+            bench: b.clone(),
+            open,
+            at_send,
+        };
+        let e = driver(&d, true, Some(GOOD))
+            .write_packets(away.clone(), &mut opener, &mut b.clock())
+            .unwrap_err();
+        fs::remove_dir_all(&d).unwrap();
+        assert_eq!(e.code(), "io", "{at_send}: {e:?}");
+        assert_eq!(e.leave(), Some(crate::error::LeaveOutcome::Answered));
+        // every frame of a whole write session, the leave frame once and last; a re-lock that failed at its send
+        // never reached the radio
+        let want: Vec<String> = sent
+            .iter()
+            .filter(|f| !at_send || *f != "cr_relock")
+            .cloned()
+            .collect();
+        assert_eq!(line(&b, open), want, "{at_send}");
+        assert_eq!(want.iter().filter(|f| *f == "rd_leave").count(), 1);
+        assert_eq!(want.last().map(String::as_str), Some("rd_leave"));
+        // the radio holds the complete image, and no read-back was opened
+        assert_eq!(b.radio.borrow().image(), &away[..], "{at_send}");
+        assert_eq!(b.opens.get(), open, "{at_send}");
+    }
 }
 
 #[test]

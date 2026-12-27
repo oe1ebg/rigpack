@@ -50,7 +50,9 @@ pub trait Machine {
         Mode::None
     }
     /// The leave frame the session core sends once after a failure, an interrupt or a disconnect, when the mode is
-    /// [`Mode::Entered`]. The default is none.
+    /// [`Mode::Entered`], or when it is [`Mode::Leaving`] or [`Mode::Left`] and the ending drops the machine's own
+    /// leave frame unsent (R10.19). The core finds that frame by its bytes, so every call in a session returns the
+    /// same bytes, those of the machine's own leave frame. The default is none.
     fn leave_frame(&self) -> Option<LeaveFrame> {
         None
     }

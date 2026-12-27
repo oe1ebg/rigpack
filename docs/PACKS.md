@@ -794,8 +794,10 @@ answer the first frame late (`FakeRadio::with_first_answer_delay`), lose the ans
 A machine that enters a mode of the radio reports it through `Machine::mode` (`Mode::NotEntered`, `Entered`, `Leaving`,
 `Left`; the default `Mode::None` means no mode), builds its leave frame in `Machine::leave_frame` and checks the answer
 to it in `Machine::accepts_leave_answer` (ADR 0033, WP14). After a session that entered the mode ends in an error, an
-interrupt or a disconnect, the session core sends that frame once through the gate of the session's path. A machine
-that never reports a mode is unchanged. The toypacket machines report their mode; a made-up password request at the
+interrupt or a disconnect, the session core sends that frame once through the gate of the session's path. The leave
+frame must be the same bytes each time in a session, in `Machine::leave_frame` and in the machine's own leave step: the
+core finds the machine's unsent leave frame by its bytes (R10.19). A machine that never reports a mode is unchanged.
+The toypacket machines report their mode; a made-up password request at the
 enter step (`FakeRadio::asking_for_password`) ends the machine at that step with a refusal and then the leave.
 
 ### Radio-started read (schema 0.3.10, ADR 0032)

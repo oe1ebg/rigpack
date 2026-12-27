@@ -336,6 +336,9 @@ pub(crate) struct Exchange<'a> {
     /// The machine's own leave frame is in its latest batch and not yet handed to the link (gated and waiting, or
     /// the batch is held back for a re-lock or for cancel frames): a leaving or left mode does not count yet (R10.19).
     own_leave_unsent: bool,
+    /// The machine's own leave frame was handed to the link once. It stays set: a machine that repeats the frame gets
+    /// none from the core.
+    own_leave_sent: bool,
 }
 
 impl<'a> Exchange<'a> {
@@ -380,6 +383,7 @@ impl<'a> Exchange<'a> {
             sent_at: 0,
             leave_entered: false,
             own_leave_unsent: false,
+            own_leave_sent: false,
         }
     }
 
@@ -574,7 +578,7 @@ impl<'a> Exchange<'a> {
         // a batch of the session's machine comes only once the earlier one was handed over in full; while a re-lock
         // runs, the held batch keeps its mark
         if matches!(self.cred, Cred::Off | Cred::Open) {
-            self.own_leave_unsent = self.holds_own_leave(&actions);
+            self.own_leave_unsent = !self.own_leave_sent && self.holds_own_leave(&actions);
         }
         if let Some(sides) = self.sides_before(&actions) {
             self.sides = sides;
@@ -776,6 +780,7 @@ impl<'a> Exchange<'a> {
                     if self.is_own_leave(frame.bytes()) {
                         // handed to the link: from here a leaving or left mode counts, also when the send fails
                         self.own_leave_unsent = false;
+                        self.own_leave_sent = true;
                     }
                     self.state = State::Sending;
                     return Poll::Emit(Step::Send {

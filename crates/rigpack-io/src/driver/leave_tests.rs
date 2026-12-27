@@ -52,6 +52,8 @@ struct Script {
     fed: Vec<Action>,
     /// The mode after the first bytes (unchanged when none).
     fed_mode: Option<Mode>,
+    /// The answer to the first tick (a failure by timeout when empty).
+    ticked: Vec<Action>,
     /// The answer to a disconnect, and the mode after it.
     gone: Vec<Action>,
     gone_mode: Mode,
@@ -65,6 +67,7 @@ impl Script {
             started,
             fed,
             fed_mode: None,
+            ticked: Vec::new(),
             gone: vec![Action::Failed(failure(Reason::Disconnected))],
             gone_mode: started,
             leave: Some(LeaveFrame {
@@ -91,7 +94,10 @@ impl Machine for Script {
     }
 
     fn tick(&mut self, _now: Millis) -> Vec<Action> {
-        vec![Action::Failed(failure(Reason::Timeout))]
+        match std::mem::take(&mut self.ticked) {
+            none if none.is_empty() => vec![Action::Failed(failure(Reason::Timeout))],
+            ticked => ticked,
+        }
     }
 
     fn disconnected(&mut self) -> Vec<Action> {
@@ -644,6 +650,23 @@ fn a_machines_own_leave_frame_that_was_sent_gets_no_second_one() {
     let e = read(own_leave(), &mut link).unwrap_err();
     assert_eq!(e.leave(), None, "{e:?}");
     assert_eq!(link.refused, 0);
+    assert_eq!(frames(&link), [ident(), leave_frame()]);
+}
+
+#[test]
+fn a_machine_that_repeats_its_own_leave_frame_behind_a_progress_gets_no_second_one() {
+    let mut machine = Script::new(
+        Mode::Entered,
+        vec![Action::Send(leave_frame()), Action::Wait(500)],
+    );
+    machine.fed_mode = Some(Mode::Leaving);
+    // no answer to the leave frame: the machine repeats it behind a progress, where the interrupt is taken
+    machine.ticked = progress_then_own_leave(3, 3).fed;
+    let mut link = Link::replying(vec![got(b"x", 5)]);
+    link.interrupt = true;
+    let e = session(pack(true), GatePath::Read, machine, &mut link).unwrap_err();
+    assert!(matches!(e, DriverError::Interrupted), "{e:?}");
+    assert_eq!(link.asks, 1);
     assert_eq!(frames(&link), [ident(), leave_frame()]);
 }
 

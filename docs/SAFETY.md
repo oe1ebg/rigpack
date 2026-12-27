@@ -117,6 +117,12 @@ mode) and builds the leave frame; the pack's protocol declares it, so the protoc
   never sent. The core then sends the declared leave frame once, by the same path: the same gate, the same timeout, the
   outcome in the error. The re-lock frame goes first, once. No cancel or re-lock frame is sent twice. A frame that was
   sent, also one whose answer is missing, gets no second one. The error code does not change.
+- A failed live write can still be installed. When all write blocks were sent and answered and the link then reports a
+  fault other than a disconnect during the re-lock, the core sends the leave frame. A radio that installs the image at
+  the leave frame then installs the complete approved image, but the run ends with `io` and without a read-back, and the
+  error does not say that the image was installed. A lost answer to the last write block has the same effect: the run
+  ends with an error, the leave frame is sent and there is no read-back. After such an error, read the radio to see
+  which image it holds.
 - No leave is sent when the mode was never entered: a failure before the enter frame, an enter that was refused, or a
   machine without a mode.
 - After a disconnect the driver hands the same link only the cancel frames of a subscribing read session (section
