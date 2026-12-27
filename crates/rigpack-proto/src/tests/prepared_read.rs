@@ -4,8 +4,9 @@ use serde_json::{json, Value};
 
 use super::diagnostic_read::{base, failed, line, proto, refusal, run};
 use crate::action::{Action, Outcome, Reason};
+use crate::machine::Mode;
 use crate::prepared_read::{PreparedHooks, PreparedRead, SIZE_SOURCE};
-use crate::AnswerError;
+use crate::{AnswerError, Machine};
 
 struct Hooks;
 
@@ -198,40 +199,413 @@ fn the_loader_refuses_a_wrong_prepared_declaration() {
     );
 }
 
-/// Schema 1.1.0 admits a mode and a block retry that the machine does not run yet (issue 474): they are refused at
-/// load, never ignored.
+/// A protocol at `version` whose `prepared_read` has the members of `members` merged in.
+fn load(version: &str, members: &Value) -> Result<crate::Protocol, crate::ProtoError> {
+    base(|v| {
+        v["schema_version"] = Value::from(version);
+        let d = v["prepared_read"].as_object_mut().unwrap();
+        d.extend(members.as_object().unwrap().clone());
+    })
+}
+
+fn moded() -> Value {
+    json!({"enter_step": "d_enter", "leave_step": "d_leave",
+        "block_retry": {"limit": 2, "window_ms": 50, "pause_ms": 20}})
+}
+
 #[test]
-fn the_loader_refuses_the_members_that_the_machine_does_not_run() {
-    let retry = json!({"limit": 2, "window_ms": 50});
-    for version in ["1.0.0", "1.1.0"] {
-        let load = |members: &Value| {
-            base(|v| {
-                v["schema_version"] = Value::from(version);
-                let d = v["prepared_read"].as_object_mut().unwrap();
-                d.extend(members.as_object().unwrap().clone());
-            })
-        };
-        assert!(load(&json!({})).is_ok(), "{version}");
-        // enter_step and leave_step come together: the schema refuses one without the other
-        for (members, named) in [
-            (json!({"enter_step": "s", "leave_step": "s"}), "enter_step"),
-            (json!({"block_retry": retry}), "block_retry"),
-            (
-                json!({"enter_step": "s", "leave_step": "s", "block_retry": retry}),
-                "enter_step",
-            ),
-        ] {
-            let m = refusal(load(&members));
-            assert!(
-                m.starts_with(&format!("prepared_read: {named} is declared"))
-                    && m.contains("does not run")
-                    && m.contains("issue 474"),
-                "{version}: {m}"
-            );
-        }
-        for alone in ["enter_step", "leave_step"] {
-            let m = refusal(load(&json!({alone: "s"})));
-            assert!(m.contains("does not follow protocol.schema.json"), "{m}");
+fn the_loader_accepts_the_mode_and_the_block_retry_and_keeps_their_values() {
+    let p = load("1.1.0", &moded()).unwrap();
+    let d = p.prepared_read().unwrap();
+    assert_eq!(d.enter_step.as_deref(), Some("d_enter"));
+    assert_eq!(d.leave_step.as_deref(), Some("d_leave"));
+    let r = d.block_retry.unwrap();
+    assert_eq!((r.limit, r.window_ms, r.pause_ms), (2, 50, Some(20)));
+    let p = load("1.1.0", &json!({})).unwrap();
+    let d = p.prepared_read().unwrap();
+    assert!(d.enter_step.is_none() && d.leave_step.is_none() && d.block_retry.is_none());
+}
+
+#[test]
+fn the_loader_refuses_a_wrong_mode_or_block_retry() {
+    let m = refusal(load(
+        "1.1.0",
+        &json!({"enter_step": "nope", "leave_step": "d_leave"}),
+    ));
+    assert!(
+        m.starts_with("prepared_read:") && m.contains("\"nope\""),
+        "{m}"
+    );
+    let m = refusal(load(
+        "1.1.0",
+        &json!({"enter_step": "d_enter", "leave_step": "nope"}),
+    ));
+    assert!(m.contains("\"nope\""), "{m}");
+    for limit in [0, 9] {
+        let m = refusal(load(
+            "1.1.0",
+            &json!({"block_retry": {"limit": limit, "window_ms": 5}}),
+        ));
+        assert!(
+            m.starts_with("prepared_read:") && m.contains("from 1 to 8"),
+            "{m}"
+        );
+    }
+    let m = refusal(load(
+        "1.1.0",
+        &json!({"block_retry": {"limit": 1, "window_ms": 0}}),
+    ));
+    assert!(
+        m.starts_with("prepared_read:") && m.contains("block_retry window_ms must not be 0"),
+        "{m}"
+    );
+    for alone in ["enter_step", "leave_step"] {
+        let m = refusal(load("1.1.0", &json!({alone: "d_enter"})));
+        assert!(m.contains("does not follow protocol.schema.json"), "{m}");
+    }
+}
+
+#[test]
+fn the_loader_refuses_each_member_below_schema_1_1_0() {
+    let members = [
+        json!({"enter_step": "d_enter", "leave_step": "d_leave"}),
+        json!({"block_retry": {"limit": 2, "window_ms": 50}}),
+    ];
+    for m in &members {
+        let msg = refusal(load("1.0.0", m));
+        assert!(
+            msg.starts_with("prepared_read:") && msg.contains("1.1.0"),
+            "{msg}"
+        );
+        assert!(!msg.contains("474") && !msg.contains("yet"), "{msg}");
+    }
+}
+
+/// Hooks with an enter frame and a leave frame.
+struct Moded;
+
+impl PreparedHooks for Moded {
+    fn prepare_frame(&self) -> Vec<u8> {
+        Hooks.prepare_frame()
+    }
+    fn prepare_answer(&self, f: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        Hooks.prepare_answer(f)
+    }
+    fn block_frame(&self, a: u32, l: usize) -> Vec<u8> {
+        Hooks.block_frame(a, l)
+    }
+    fn block_answer(&self, a: u32, l: usize, f: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        match f.strip_suffix(b"\n") {
+            Some([b'C']) => Err(AnswerError::Checksum),
+            _ => Hooks.block_answer(a, l, f),
         }
     }
+    fn enter_frame(&self) -> Option<Vec<u8>> {
+        Some(line(b"E"))
+    }
+    fn enter_answer(&self, f: &[u8]) -> Result<(), AnswerError> {
+        (f == b"e\n").then_some(()).ok_or(AnswerError::Nak)
+    }
+    fn leave_frame(&self) -> Option<Vec<u8>> {
+        Some(line(b"L"))
+    }
+    fn leave_answer(&self, f: &[u8]) -> Result<(), AnswerError> {
+        (f == b"l\n").then_some(()).ok_or(AnswerError::Nak)
+    }
+}
+
+fn moded_machine(members: &Value) -> PreparedRead<Moded> {
+    PreparedRead::read(&load("1.1.0", members).unwrap(), Moded).unwrap()
+}
+
+/// A radio for the moded machine; `enter` and `leave` are the answers to the two mode frames.
+fn moded_radio(
+    enter: &'static [u8],
+    leave: &'static [u8],
+    prepare_delay: u64,
+) -> impl FnMut(&[u8]) -> Option<(Vec<u8>, u64)> {
+    let mut inner = radio(40, Some(prepare_delay));
+    move |f: &[u8]| match f[0] {
+        b'E' => Some((line(enter), 1)),
+        b'L' => Some((line(leave), 1)),
+        _ => inner(f),
+    }
+}
+
+fn sends(actions: &[Action]) -> Vec<Vec<u8>> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::Send(f) => Some(f.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_enter_frame_comes_first_and_the_modes_follow_the_run() {
+    let mut m = moded_machine(&json!({"enter_step": "d_enter", "leave_step": "d_leave"}));
+    assert_eq!(m.mode(), Mode::NotEntered);
+    let first = m.start(0);
+    assert!(matches!(first[0], Action::Configure(_)));
+    assert_eq!(sends(&first), vec![line(b"E")]);
+    assert_eq!(m.mode(), Mode::NotEntered);
+    let second = m.feed(&line(b"e"), 10);
+    assert_eq!(sends(&second), vec![line(b"P")]);
+    assert_eq!(m.mode(), Mode::Entered);
+    // 16 + 16 + 8 bytes by block, then the leave frame once
+    let mut now = 10;
+    let mut a = m.feed(&line(&[b'p', 40, 0]), now);
+    for _ in 0..3 {
+        let f = sends(&a).pop().unwrap();
+        assert_eq!(f[0], b'B');
+        assert_eq!(m.mode(), Mode::Entered);
+        now += 1;
+        let data = image(40);
+        let (at, n) = (f[1] as usize, f[2] as usize);
+        let mut d = data[at..at + n].to_vec();
+        d[0] = 0x40 + at as u8;
+        a = m.feed(&line(&d), now);
+    }
+    assert_eq!(sends(&a), vec![line(b"L")]);
+    // the leave frame comes before the last progress: an interrupt taken there finds it sent
+    assert!(
+        matches!(
+            a[..],
+            [
+                Action::Send(_),
+                Action::Wait(_),
+                Action::Progress {
+                    done: 3,
+                    total: 3,
+                    ..
+                }
+            ]
+        ),
+        "{a:?}"
+    );
+    assert_eq!(m.mode(), Mode::Leaving);
+    assert!(!a.iter().any(|x| matches!(x, Action::Done(_))));
+    let end = m.feed(&line(b"l"), now + 1);
+    let Some(Action::Done(Outcome::Image(img))) = end.last() else {
+        panic!("{end:?}")
+    };
+    assert_eq!(img.len(), 40);
+    assert_eq!(m.mode(), Mode::Left);
+}
+
+#[test]
+fn a_refused_enter_answer_ends_the_run_without_prepare_or_blocks() {
+    let mut m = moded_machine(&moded());
+    let (sent, end) = run(&mut m, moded_radio(b"x", b"l", 1));
+    assert_eq!(sent, vec![line(b"E")]);
+    assert_eq!(failed(&end), (Reason::Nak, "d_enter".to_string(), None));
+    assert_eq!(m.mode(), Mode::NotEntered);
+}
+
+#[test]
+fn the_wait_for_the_prepare_answer_starts_at_the_prepare_frame() {
+    // the enter answer takes 1400 ms; the prepare answer comes 1500 ms after the prepare frame
+    let mut m = moded_machine(&json!({"enter_step": "d_enter", "leave_step": "d_leave"}));
+    let mut now = 0;
+    m.start(now);
+    now += 1400;
+    m.feed(&line(b"e"), now);
+    now += 1500;
+    let a = m.feed(&line(&[b'p', 40, 0]), now);
+    assert!(sends(&a)[0][0] == b'B', "{a:?}");
+    // one millisecond later is too late
+    let mut m = moded_machine(&json!({"enter_step": "d_enter", "leave_step": "d_leave"}));
+    m.start(0);
+    m.feed(&line(b"e"), 1400);
+    let a = m.feed(&line(&[b'p', 40, 0]), 1400 + 1501);
+    assert!(a.iter().any(|x| matches!(x, Action::Failed(_))), "{a:?}");
+}
+
+#[test]
+fn the_leave_frame_ends_the_run_and_a_refused_leave_answer_fails_at_the_leave_step() {
+    let mut m = moded_machine(&moded());
+    let (sent, end) = run(&mut m, moded_radio(b"e", b"l", 1));
+    assert!(matches!(end, Action::Done(Outcome::Image(ref i)) if i.len() == 40));
+    assert_eq!(sent.iter().filter(|f| f[0] == b'L').count(), 1);
+    assert_eq!(sent.last().unwrap(), &line(b"L"));
+    let mut m = moded_machine(&moded());
+    let (_, end) = run(&mut m, moded_radio(b"e", b"x", 1));
+    assert_eq!(failed(&end), (Reason::Nak, "d_leave".to_string(), None));
+    assert_eq!(m.mode(), Mode::Leaving);
+}
+
+#[test]
+fn the_machine_reports_its_leave_frame_and_checks_the_leave_answer() {
+    let m = moded_machine(&moded());
+    let l = m.leave_frame().unwrap();
+    assert_eq!(l.frame, line(b"L"));
+    assert_eq!(l.step, "d_leave");
+    assert_eq!(l.timeout_ms, 100);
+    assert!(m.accepts_leave_answer(&line(b"l")));
+    assert!(!m.accepts_leave_answer(&line(b"x")));
+    // without a declared mode there is nothing to leave
+    let m = machine();
+    assert_eq!(m.mode(), Mode::None);
+    assert!(m.leave_frame().is_none());
+    assert!(!m.accepts_leave_answer(&line(b"l")));
+}
+
+#[test]
+fn a_declared_mode_without_hook_frames_is_refused_before_any_frame() {
+    let p = load(
+        "1.1.0",
+        &json!({"enter_step": "d_enter", "leave_step": "d_leave"}),
+    )
+    .unwrap();
+    assert!(PreparedRead::read(&p, Hooks).is_err());
+    struct NoLeave;
+    impl PreparedHooks for NoLeave {
+        fn prepare_frame(&self) -> Vec<u8> {
+            Hooks.prepare_frame()
+        }
+        fn prepare_answer(&self, f: &[u8]) -> Result<Vec<u8>, AnswerError> {
+            Hooks.prepare_answer(f)
+        }
+        fn block_frame(&self, a: u32, l: usize) -> Vec<u8> {
+            Hooks.block_frame(a, l)
+        }
+        fn block_answer(&self, a: u32, l: usize, f: &[u8]) -> Result<Vec<u8>, AnswerError> {
+            Hooks.block_answer(a, l, f)
+        }
+        fn enter_frame(&self) -> Option<Vec<u8>> {
+            Some(line(b"E"))
+        }
+    }
+    assert!(PreparedRead::read(&p, NoLeave).is_err());
+    // the provided answers of the hooks refuse everything
+    assert_eq!(Hooks.enter_answer(b"e\n"), Err(AnswerError::Unexpected));
+    assert_eq!(Hooks.leave_answer(b"l\n"), Err(AnswerError::Unexpected));
+    assert!(Hooks.enter_frame().is_none() && Hooks.leave_frame().is_none());
+}
+
+/// A radio whose first `fails` answers to the block at `at` are `how`.
+fn flaky(at: u8, fails: usize, how: &'static str) -> impl FnMut(&[u8]) -> Option<(Vec<u8>, u64)> {
+    let mut inner = radio(40, Some(1));
+    let mut left = fails;
+    move |f: &[u8]| {
+        if f[0] == b'B' && f[1] == at && left > 0 {
+            left -= 1;
+            return match how {
+                "silent" => None,
+                "checksum" => Some((line(b"C"), 1)),
+                "nak" => Some((line(b"N"), 1)),
+                _ => Some((line(b"\x40"), 1)),
+            };
+        }
+        inner(f)
+    }
+}
+
+#[test]
+fn a_failed_block_read_is_repeated_up_to_the_limit() {
+    let retry = json!({"block_retry": {"limit": 2, "window_ms": 50, "pause_ms": 20}});
+    for how in ["silent", "checksum"] {
+        let mut m = moded_machine(&retry);
+        let (sent, end) = run(&mut m, flaky(16, 2, how));
+        assert!(
+            matches!(end, Action::Done(Outcome::Image(ref i)) if i.len() == 40),
+            "{how}"
+        );
+        assert_eq!(
+            sent.iter().filter(|f| f[0] == b'B' && f[1] == 16).count(),
+            3
+        );
+        // a later block has its own repeats
+        let mut m = moded_machine(&retry);
+        let mut r = flaky(16, 2, how);
+        let mut r2 = flaky(32, 2, how);
+        let (_, end) = run(&mut m, |f: &[u8]| {
+            if f[0] == b'B' && f[1] == 32 {
+                r2(f)
+            } else {
+                r(f)
+            }
+        });
+        assert!(matches!(end, Action::Done(_)), "{how}");
+        let mut m = moded_machine(&retry);
+        let (sent, end) = run(&mut m, flaky(16, 3, how));
+        let (reason, step, _) = failed(&end);
+        assert_eq!(step, "p_block");
+        assert_eq!(
+            reason,
+            if how == "silent" {
+                Reason::Timeout
+            } else {
+                Reason::Checksum
+            }
+        );
+        assert_eq!(
+            sent.iter().filter(|f| f[0] == b'B' && f[1] == 16).count(),
+            3
+        );
+    }
+}
+
+#[test]
+fn a_repeat_carries_the_declared_drain_and_pause() {
+    let mut m =
+        moded_machine(&json!({"block_retry": {"limit": 2, "window_ms": 50, "pause_ms": 20}}));
+    m.start(0);
+    m.feed(&line(&[b'p', 40, 0]), 0);
+    let first = m.tick(1000);
+    assert_eq!(sends(&first), vec![line(&[b'B', 0, 16])]);
+    let r = m.take_repeat().unwrap();
+    assert_eq!((r.window_ms, r.pause_ms), (50, 20));
+    // without pause_ms the pause is 0
+    let mut m = moded_machine(&json!({"block_retry": {"limit": 1, "window_ms": 30}}));
+    m.start(0);
+    m.feed(&line(&[b'p', 40, 0]), 0);
+    let first = m.tick(1000);
+    assert_eq!(sends(&first), vec![line(&[b'B', 0, 16])]);
+    let r = m.take_repeat().unwrap();
+    assert_eq!((r.window_ms, r.pause_ms), (30, 0));
+    // a normal send carries no repeat
+    assert!(m.take_repeat().is_none());
+}
+
+#[test]
+fn a_nak_or_an_odd_answer_is_not_repeated_and_nothing_is_repeated_without_block_retry() {
+    let retry = json!({"block_retry": {"limit": 2, "window_ms": 50}});
+    for how in ["nak", "odd"] {
+        let mut m = moded_machine(&retry);
+        let (sent, end) = run(&mut m, flaky(0, 1, how));
+        assert!(matches!(end, Action::Failed(_)), "{how}");
+        assert_eq!(sent.iter().filter(|f| f[0] == b'B').count(), 1);
+    }
+    let mut m = machine();
+    let (sent, end) = run(&mut m, flaky(0, 1, "silent"));
+    assert_eq!(failed(&end).0, Reason::Timeout);
+    assert_eq!(sent.iter().filter(|f| f[0] == b'B').count(), 1);
+}
+
+#[test]
+fn the_mode_and_prepare_steps_are_never_repeated() {
+    let both = json!({"enter_step": "d_enter", "leave_step": "d_leave",
+        "block_retry": {"limit": 2, "window_ms": 50}});
+    // silent enter
+    let mut m = moded_machine(&both);
+    let (sent, end) = run(&mut m, |_: &[u8]| None);
+    assert_eq!(failed(&end), (Reason::Timeout, "d_enter".to_string(), None));
+    assert_eq!(sent.len(), 1);
+    // silent prepare
+    let mut m = moded_machine(&both);
+    let mut r = moded_radio(b"e", b"l", 1501);
+    let (sent, end) = run(&mut m, &mut r);
+    assert_eq!(failed(&end).1, "p_prepare");
+    assert_eq!(sent, vec![line(b"E"), line(b"P")]);
+    // silent leave
+    let mut m = moded_machine(&both);
+    let mut inner = moded_radio(b"e", b"l", 1);
+    let (sent, end) = run(
+        &mut m,
+        |f: &[u8]| if f[0] == b'L' { None } else { inner(f) },
+    );
+    assert_eq!(failed(&end), (Reason::Timeout, "d_leave".to_string(), None));
+    assert_eq!(sent.iter().filter(|f| f[0] == b'L').count(), 1);
 }
