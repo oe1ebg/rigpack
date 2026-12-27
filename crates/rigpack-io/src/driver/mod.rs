@@ -251,6 +251,8 @@ mod access_tests;
 mod backup;
 #[cfg(test)]
 mod compat_tests;
+#[cfg(test)]
+pub(crate) mod declared_tests;
 mod digest;
 #[cfg(test)]
 mod digest_tests;

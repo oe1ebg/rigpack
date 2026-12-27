@@ -762,6 +762,8 @@ impl DriverPack for TcNoOwnedHook {
     }
 }
 
+/// `d` with `f` applied to its sets and kinds, resolved again against toyclone's spec: the declaration of a hook that
+/// resolves what it builds (R10.18).
 fn redeclared(
     d: rigpack_proto::RadioOwned,
     f: impl FnOnce(&mut Vec<rigpack_proto::OwnedSet>, &mut Vec<rigpack_proto::KindParts>),
@@ -770,6 +772,21 @@ fn redeclared(
     let mut kinds = d.kinds().to_vec();
     f(&mut sets, &mut kinds);
     rigpack_proto::RadioOwned::new(sets, kinds)
+        .resolve(rigpack_pack_toyclone::toyclone_spec())
+        .expect("the changed declaration resolves against toyclone's spec")
+}
+
+/// `marker` with its value replaced.
+fn with_value(marker: &rigpack_proto::Marker, value: Vec<u8>) -> rigpack_proto::Marker {
+    rigpack_proto::Marker::new(marker.source(), marker.field(), value)
+}
+
+/// `marker` with its source replaced.
+fn with_source(
+    marker: &rigpack_proto::Marker,
+    source: rigpack_proto::MarkerSource,
+) -> rigpack_proto::Marker {
+    rigpack_proto::Marker::new(source, marker.field(), marker.value().to_vec())
 }
 
 owned_double!(
@@ -778,13 +795,15 @@ owned_double!(
     |d| d
 );
 owned_double!(
-    /// The hook returns toyclone's declaration with every resolved marker position left out: the same declaration.
+    /// The hook returns toyclone's declaration with markers built in code and never resolved (R10.18).
     TcOwnedUnresolved,
-    |d| redeclared(d, |sets, _| {
+    |d| {
+        let mut sets = d.sets().to_vec();
         for m in sets.iter_mut().flat_map(|s| s.markers.iter_mut()) {
-            m.at = None;
+            *m = with_value(m, m.value().to_vec());
         }
-    })
+        rigpack_proto::RadioOwned::new(sets, d.kinds().to_vec())
+    }
 );
 owned_double!(
     /// The hook returns an extra set that the dictionary does not declare.
@@ -818,13 +837,14 @@ owned_double!(
 owned_double!(
     /// The hook returns a marker with a changed value.
     TcOwnedChangedMarker,
-    |d| redeclared(d, |sets, _| sets[0].markers[0].value = vec![0x01, 0x02])
+    |d| redeclared(d, |sets, _| sets[0].markers[0] =
+        with_value(&sets[0].markers[0], vec![0x01, 0x02]))
 );
 owned_double!(
     /// The hook returns a marker that reads another source.
     TcOwnedChangedSource,
-    |d| redeclared(d, |sets, _| sets[0].markers[0].source =
-        rigpack_proto::MarkerSource::Image)
+    |d| redeclared(d, |sets, _| sets[0].markers[0] =
+        with_source(&sets[0].markers[0], rigpack_proto::MarkerSource::Image))
 );
 owned_double!(
     /// The hook leaves out the write kind that the dictionary declares.

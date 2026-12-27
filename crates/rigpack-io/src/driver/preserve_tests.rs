@@ -95,19 +95,18 @@ fn owned_outside() -> RadioOwned {
     )
 }
 
-/// A declaration whose marker is not placed in the image: the hook and the dictionary declare it alike (R10.16 leaves
-/// out the marker position), and the merge refuses it.
+/// A declaration whose marker is built in code and never resolved: the hook and the dictionary declare it alike, but
+/// the declaration check refuses the unresolved marker (R10.18).
 fn owned_unplaced() -> RadioOwned {
     RadioOwned::new(
         vec![
             OwnedSet {
                 id: "far".into(),
-                markers: vec![Marker {
-                    source: MarkerSource::Radio,
-                    field: "tc.header.build".into(),
-                    value: vec![0x39, 0x05],
-                    at: None,
-                }],
+                markers: vec![Marker::new(
+                    MarkerSource::Radio,
+                    "tc.header.build",
+                    vec![0x39, 0x05],
+                )],
                 ranges: vec![range("far_bytes", 300, 1)],
                 merges: vec![],
             },
@@ -150,8 +149,8 @@ fn dictionary_of(base: &str, owned: &RadioOwned) -> &'static str {
                     .markers
                     .iter()
                     .map(|m| {
-                        let value: String = m.value.iter().map(|b| format!("{b:02x}")).collect();
-                        json!({"source": m.source.name(), "field": m.field, "value": value})
+                        let value: String = m.value().iter().map(|b| format!("{b:02x}")).collect();
+                        json!({"source": m.source().name(), "field": m.field(), "value": value})
                     })
                     .collect();
                 json!({"id": s.id, "markers": markers, "ranges": ranges(&s.ranges),
@@ -315,6 +314,9 @@ fn the_merge_runs_after_the_model_checks_and_the_transfer_and_before_the_save_an
     pack.protocol = dictionary_of(pack.protocol, &owned());
     pack.approve = rec_approve;
     pack.write = rec_write;
+    // R10.17: the protocol text declares what the hooks return for the image's TC1E and the radio's TC1A
+    let pack =
+        super::declared_tests::matching(pack, &["TC1E", "TC1A"].map(super::declared_tests::tc));
     let d = dir("order");
     FOLDER.with(|f| *f.borrow_mut() = Some(d.clone()));
     STEPS.with(|s| s.borrow_mut().clear());
@@ -344,13 +346,15 @@ fn the_merge_runs_after_the_model_checks_and_the_transfer_and_before_the_save_an
         [
             "read",            // the backup read
             "compat",          // the model and compatibility checks
-            "access",          // the model access: the radio's model
-            "access",          // and the image's
-            "compat",          // the model-string transfer of the write-as-is pair
-            "merge",           // the radio-owned parts
+            "merge", // the declaration check for the radio's identity (R10.16): the radio-owned hook
+            "compat", // and the compatibility hook
+            "access", // the model access: the radio's model
+            "access", // and the image's
+            "compat", // the model-string transfer of the write-as-is pair
+            "merge", // the radio-owned parts
             "approve (saved)", // the backup is saved, then the policy approves
-            "write (saved)",   // the write session
-            "read (saved)",    // the read-back
+            "write (saved)", // the write session
+            "read (saved)", // the read-back
         ]
     );
     // the radio holds the user's image with its own model string and its own parts
@@ -493,16 +497,24 @@ fn a_change_outside_every_part_and_every_writable_range_is_still_refused() {
 }
 
 #[test]
-fn a_merge_refusal_comes_before_the_backup_save_and_any_write_frame() {
-    let r = live(&pack_with(owned_unplaced), user(), "unplaced", false);
-    assert_eq!((r.bench.write_frames(), r.saved), (0, 0));
-    let e = r.result.unwrap_err();
-    assert_eq!(e.code(), "preserve-refused");
-    assert!(
-        matches!(&e, DriverError::PreserveRefused { item, message }
-            if item == "set far marker 1" && message.contains("does not lie inside")),
-        "{e:?}"
-    );
+fn an_unresolved_marker_is_refused_by_the_declaration_check_before_any_line() {
+    // R10.18: a hook whose marker has no position never reaches the merge
+    let pack = pack_with(owned_unplaced);
+    for live in [false, true] {
+        let r = write(
+            &pack,
+            held(),
+            user(),
+            "unplaced",
+            options(Path::new("."), live, false),
+        );
+        assert!(r.bench.opens().is_empty(), "live {live}");
+        assert_eq!((r.bench.write_frames(), r.saved), (0, 0));
+        let e = r.result.unwrap_err();
+        assert_eq!(e.code(), "pack");
+        assert!(e.to_string().contains("radio_owned"), "{e}");
+        assert!(e.to_string().contains("resolved position"), "{e}");
+    }
 }
 
 // ------------------------------------------------------------------ the clone option
@@ -580,19 +592,29 @@ fn a_hook_declaration_where_the_dictionary_declares_none_is_refused_before_any_l
 }
 
 #[test]
-fn a_hook_without_marker_positions_matches_the_resolved_dictionary() {
+fn a_hook_with_unresolved_markers_is_refused_and_the_resolved_dictionary_passes() {
+    // R10.18: markers built in code have no position; the declaration is the same, but the check refuses it
     let resolved = (Driver::<TcGate>::fns().radio_owned)();
-    let mut unresolved = resolved.clone();
-    let sets: Vec<OwnedSet> = unresolved
+    assert!(resolved.is_resolved());
+    let sets: Vec<OwnedSet> = resolved
         .sets()
         .iter()
         .cloned()
         .map(|mut s| {
-            s.markers.iter_mut().for_each(|m| m.at = None);
+            s.markers = s
+                .markers
+                .iter()
+                .map(|m| Marker::new(m.source(), m.field(), m.value().to_vec()))
+                .collect();
             s
         })
         .collect();
-    unresolved = RadioOwned::new(sets, unresolved.kinds().to_vec());
+    let unresolved = RadioOwned::new(sets, resolved.kinds().to_vec());
     assert!(unresolved.same_declaration(&resolved));
-    assert!(super::rules::check_radio_owned(&Driver::<TcGate>::fns()).is_ok());
+    assert!(!unresolved.is_resolved());
+    let e = super::rules::same_radio_owned(&unresolved, &resolved).unwrap_err();
+    assert!(e.contains("resolved position"), "{e}");
+    assert!(super::rules::same_radio_owned(&resolved, &resolved).is_ok());
+    let identity = (Driver::<TcGate>::fns().identity)(&held()).unwrap();
+    assert!(super::rules::check_declarations(&Driver::<TcGate>::fns(), &identity).is_ok());
 }

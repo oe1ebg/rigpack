@@ -187,13 +187,18 @@ fn no_write(
 }
 
 /// The toyclone table with the test's declarations and machines.
-fn pack() -> PackFns {
+fn hooks() -> PackFns {
     let mut pack = Driver::<TcGate>::fns();
     pack.readback = decls_of;
     pack.read = plan_read;
     pack.privileged_read = privileged_read;
     pack.drift = drift_read;
     pack
+}
+
+/// [`hooks`] with a protocol text that declares what its hooks return (R10.17).
+fn pack() -> PackFns {
+    super::declared_tests::matching(hooks(), &[super::declared_tests::tc("TC1A")])
 }
 
 fn folder(name: &str) -> PathBuf {
@@ -514,12 +519,15 @@ fn a_pack_without_a_drift_machine_or_with_an_undeclared_opt_in_is_a_pack_error()
     assert_eq!(e.code(), "pack", "{e:?}");
     assert_eq!(b.write_frames(), 0);
 
+    // an undeclared opt-in cannot be in a dictionary that loads: the declaration check refuses the hook before any
+    // line opens (R10.16)
     declare(drift_check("tc_undeclared"));
     let b = bench();
-    let e = write_on(pack(), &b, "drift-opt-in", true).unwrap_err();
+    let e = write_on(hooks(), &b, "drift-opt-in", true).unwrap_err();
     assert_eq!(e.code(), "pack", "{e:?}");
-    assert_eq!(DRIFTS.with(Cell::get), 1);
-    assert_eq!(b.write_frames(), 0);
+    assert!(e.to_string().contains("readback"), "{e}");
+    assert_eq!(DRIFTS.with(Cell::get), 0);
+    assert!(b.opens().is_empty());
 }
 
 #[test]
@@ -647,8 +655,11 @@ fn a_privileged_read_whose_opt_in_gate_cannot_be_built_is_a_pack_error() {
         None,
     );
     declare(view);
+    // the declaration check refuses the hook before any line opens: no dictionary that loads declares it (R10.16)
     let b = bench();
-    let e = write_on(pack(), &b, "secret-opt-in", true).unwrap_err();
+    let e = write_on(hooks(), &b, "secret-opt-in", true).unwrap_err();
     assert_eq!(e.code(), "pack", "{e:?}");
+    assert!(e.to_string().contains("readback"), "{e}");
     assert!(b.sent().is_empty());
+    assert!(b.opens().is_empty());
 }

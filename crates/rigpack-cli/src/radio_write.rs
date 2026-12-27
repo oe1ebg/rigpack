@@ -446,8 +446,8 @@ fn print_preserve_plan(call: &mut Call, p: &rigpack_proto::PlannedPreserve) {
             .markers
             .iter()
             .map(|m| {
-                let hex: String = m.value.iter().map(|b| format!("{b:02x}")).collect();
-                format!("{} {} = {hex}", m.source.name(), m.field)
+                let hex: String = m.value().iter().map(|b| format!("{b:02x}")).collect();
+                format!("{} {} = {hex}", m.source().name(), m.field())
             })
             .collect();
         let markers = if markers.is_empty() {

@@ -253,3 +253,59 @@ fn the_demo_protocol_has_no_slots() {
     assert!(crate::testkit::demo_protocol().operator_values().is_empty());
     assert!(load(&crate::testkit::demo_json()).unwrap().is_empty());
 }
+
+#[test]
+fn every_part_of_a_slot_is_in_the_declaration_compare() {
+    let first = |edit: &dyn Fn(&mut Value)| {
+        let mut v = base();
+        edit(&mut v);
+        load(&v).unwrap().slots()[0].clone()
+    };
+    let base_slot = first(&|_| {});
+    assert!(base_slot.same_declaration(&first(&|_| {})));
+    type Edit = Box<dyn Fn(&mut Value)>;
+    let edits: Vec<(&str, Edit)> = vec![
+        ("key", Box::new(|v| slot(v)["key"] = json!("other"))),
+        (
+            "models",
+            Box::new(|v| {
+                slot(v)["models"] = json!(["M1", "M2"]);
+                v["write_set"][0]["targets"] = json!(["M1", "M2"]);
+            }),
+        ),
+        (
+            "firmware",
+            Box::new(|v| slot(v)["firmware"] = json!(["F2"])),
+        ),
+        ("min", Box::new(|v| slot(v)["min"] = json!(2))),
+        ("max", Box::new(|v| slot(v)["max"] = json!(9000))),
+        (
+            "required",
+            Box::new(|v| {
+                slot(v)["required"] = json!(false);
+                slot(v)["default"] = json!(5);
+            }),
+        ),
+        ("doc", Box::new(|v| slot(v)["doc"] = json!("Another text."))),
+    ];
+    for (what, edit) in edits {
+        let mut v = base();
+        edit(&mut v);
+        let set = load(&v).unwrap();
+        assert!(
+            !base_slot.same_declaration(&set.slots()[0]),
+            "{what} is in the compare"
+        );
+    }
+    let optional = |default: u64| {
+        first(&|v| {
+            slot(v)["required"] = json!(false);
+            slot(v)["default"] = json!(default);
+        })
+    };
+    assert!(optional(5).same_declaration(&optional(5)));
+    assert!(
+        !optional(5).same_declaration(&optional(6)),
+        "default is in the compare"
+    );
+}

@@ -352,10 +352,14 @@ entry (only `clone`) that adds a wider set. The rule:
   environment variable, configuration, binding argument or MCP client adds a set, a part, a marker or a write kind.
 - The hook must return the dictionary's declaration (R10.16). Before any line opens, also in a dry run, the write driver
   compares what `DriverPack::radio_owned()` returns with the `radio_owned` section of the pack's `PROTOCOL`: sets, parts,
-  masks, markers (source, field, value) and write kinds, in both directions. The resolved marker position is left out.
-  A difference ends the run with a `pack` error that names `radio_owned`: nothing opens, no backup is saved and no frame
-  is sent. A restore's write step goes through the same check. A pack that declares the section and leaves the hook at its
-  empty default is refused in every write and restore. No option, binding, client or environment variable turns it off.
+  masks, markers (source, field, value) and write kinds, in both directions. The resolved marker position is left out,
+  because it follows from the field and the pack's spec. A difference ends the run with a `pack` error that names
+  `radio_owned`: nothing opens, no backup is saved and no frame is sent. A pack that declares the section and leaves the
+  hook at its empty default is refused in every write, restore and live set.
+- A marker position comes only from `RadioOwned::resolve(spec)` (R10.18). The position and the other parts of a marker are
+  private to `rigpack-proto`: code outside it reads a marker and builds one without a position. A hook must return markers
+  that it resolved against the pack's spec. The check refuses a hook that returns an unresolved marker with a `pack` error
+  that names `radio_owned`.
 - The merge only takes bytes or masked bits from the radio's backup. One pure function of `write_policy`
   (`write_policy::preserve::build`) lays the chosen set (the first whose markers all hold; a last set without markers is
   the default; none when no set holds) and, for the `clone` kind, the kind's parts into the user's image. A merge sets
@@ -376,6 +380,19 @@ entry (only `clone`) that adds a wider set. The rule:
 - Dry-run plans list the write kind and the declared sets with their markers, and the clone parts when the option is set;
   written and unchanged results (and the restore result's write step) carry `preserve`: the chosen set, the write kind
   and each applied range and merge with its changed-byte count.
+
+### Declaration hooks match the dictionary (R10.16, R10.17)
+
+A `DriverPack` hook that returns the declaration of a section of the protocol dictionary must return what the
+dictionary declares. One driver check compares the ten sections with their hooks, in both directions, for the identity
+of the run: `radio_owned`, `minimum_firmware`, `readback`, `generated`, `request_write`, `operator_values`, `live_set`,
+`variant_set`, `model_compatibility` and `restore`. The compare uses the dictionary's entries for the model of the run's
+identity, and for its firmware where the section depends on it. It covers every part of a declaration. It leaves out
+only what the pack adds from its own spec: the layout of `Readback` and the resolved marker position. A difference, or a
+dictionary that does not load, ends the run with a `pack` error that names the section: nothing opens, no backup is
+saved and no frame is sent. The check runs for a write, a restore's write step and a live set, in a dry run and in a
+live run. It runs again before the backup is saved when the radio's identity differs from the image's. No option,
+binding, client or environment variable turns it off, and no test-only switch exists.
 
 ### Secret guard (ADR 0033 WP18, P48)
 

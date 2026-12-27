@@ -300,3 +300,34 @@ fn a_field_may_be_named_with_its_layout_and_a_wrong_layout_is_refused() {
         "address field",
     );
 }
+
+#[test]
+fn every_part_of_a_request_write_is_in_the_declaration_compare() {
+    let base = rw();
+    assert!(base.same_declaration(&rw()));
+    type Edit = Box<dyn Fn(&mut crate::RequestWrite)>;
+    let edits: Vec<(&str, Edit)> = vec![
+        ("key", Box::new(|r| r.key = "x".into())),
+        ("sequence", Box::new(|r| r.sequence = "x".into())),
+        ("request step", Box::new(|r| r.request_step = "x".into())),
+        (
+            "request layout",
+            Box::new(|r| r.request.layout = "x".into()),
+        ),
+        (
+            "request address",
+            Box::new(|r| r.request.address = "x".into()),
+        ),
+        ("request count", Box::new(|r| r.request.count = "x".into())),
+        ("data layout", Box::new(|r| r.data.layout = "x".into())),
+        ("data address", Box::new(|r| r.data.address = "x".into())),
+        ("data count", Box::new(|r| r.data.count = "x".into())),
+        ("payload offset", Box::new(|r| r.payload_offset += 1)),
+        ("zero count", Box::new(|r| r.zero_count = ZeroCount::Refuse)),
+    ];
+    for (what, edit) in edits {
+        let mut other = rw();
+        edit(&mut other);
+        assert!(!base.same_declaration(&other), "{what} is in the compare");
+    }
+}

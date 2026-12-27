@@ -289,3 +289,190 @@ fn the_same_declaration_ignores_the_resolved_marker_positions_and_nothing_else()
     changed[1].id = "other".to_string();
     assert!(!d.same_declaration(&RadioOwned::new(changed, kinds)));
 }
+
+fn owned_with_everything() -> RadioOwned {
+    let marker = |source, field: &str, value: Vec<u8>| crate::Marker::new(source, field, value);
+    let set = |id: &str, markers: Vec<crate::Marker>| crate::OwnedSet {
+        id: id.to_string(),
+        markers,
+        ranges: vec![crate::OwnedRange {
+            id: format!("{id}r"),
+            start: 0,
+            length: 2,
+        }],
+        merges: vec![crate::OwnedMerge {
+            id: format!("{id}m"),
+            start: 4,
+            length: 2,
+            mask: vec![0x0f, 0xf0],
+        }],
+    };
+    RadioOwned::new(
+        vec![
+            set(
+                "a",
+                vec![marker(
+                    MarkerSource::Image,
+                    "tc.header.serial",
+                    vec![0, 0, 0, 7],
+                )],
+            ),
+            set("b", Vec::new()),
+        ],
+        vec![crate::KindParts {
+            kind: WriteKind::Clone,
+            ranges: vec![crate::OwnedRange {
+                id: "kr".to_string(),
+                start: 8,
+                length: 2,
+            }],
+            merges: vec![crate::OwnedMerge {
+                id: "km".to_string(),
+                start: 10,
+                length: 2,
+                mask: vec![0x01, 0xff],
+            }],
+        }],
+    )
+}
+
+#[test]
+fn every_part_of_the_declaration_is_in_the_compare() {
+    let base = owned_with_everything();
+    assert!(base.same_declaration(&owned_with_everything()));
+    type Edit = Box<dyn Fn(&mut Vec<crate::OwnedSet>, &mut Vec<crate::KindParts>)>;
+    let edits: Vec<(&str, Edit)> = vec![
+        ("set id", Box::new(|s, _| s[0].id = "z".into())),
+        ("set count", Box::new(|s, _| s.truncate(1))),
+        ("marker count", Box::new(|s, _| s[0].markers.clear())),
+        (
+            "marker source",
+            Box::new(|s, _| {
+                s[0].markers[0] =
+                    crate::Marker::new(MarkerSource::Radio, "tc.header.serial", vec![0, 0, 0, 7])
+            }),
+        ),
+        (
+            "marker field",
+            Box::new(|s, _| {
+                s[0].markers[0] =
+                    crate::Marker::new(MarkerSource::Image, "tc.header.other", vec![0, 0, 0, 7])
+            }),
+        ),
+        (
+            "marker value",
+            Box::new(|s, _| {
+                s[0].markers[0] =
+                    crate::Marker::new(MarkerSource::Image, "tc.header.serial", vec![0, 0, 0, 8])
+            }),
+        ),
+        ("range id", Box::new(|s, _| s[0].ranges[0].id = "z".into())),
+        ("range start", Box::new(|s, _| s[0].ranges[0].start = 1)),
+        ("range length", Box::new(|s, _| s[0].ranges[0].length = 3)),
+        ("range count", Box::new(|s, _| s[0].ranges.clear())),
+        ("merge id", Box::new(|s, _| s[0].merges[0].id = "z".into())),
+        ("merge start", Box::new(|s, _| s[0].merges[0].start = 5)),
+        ("merge length", Box::new(|s, _| s[0].merges[0].length = 3)),
+        (
+            "merge mask",
+            Box::new(|s, _| s[0].merges[0].mask = vec![0xff, 0xf0]),
+        ),
+        ("merge count", Box::new(|s, _| s[0].merges.clear())),
+        ("kind", Box::new(|_, k| k.clear())),
+        (
+            "kind range id",
+            Box::new(|_, k| k[0].ranges[0].id = "z".into()),
+        ),
+        (
+            "kind range start",
+            Box::new(|_, k| k[0].ranges[0].start = 9),
+        ),
+        (
+            "kind range length",
+            Box::new(|_, k| k[0].ranges[0].length = 1),
+        ),
+        ("kind range count", Box::new(|_, k| k[0].ranges.clear())),
+        (
+            "kind merge id",
+            Box::new(|_, k| k[0].merges[0].id = "z".into()),
+        ),
+        (
+            "kind merge start",
+            Box::new(|_, k| k[0].merges[0].start = 11),
+        ),
+        (
+            "kind merge length",
+            Box::new(|_, k| k[0].merges[0].length = 1),
+        ),
+        (
+            "kind merge mask",
+            Box::new(|_, k| k[0].merges[0].mask = vec![0, 1]),
+        ),
+        ("kind merge count", Box::new(|_, k| k[0].merges.clear())),
+    ];
+    for (what, edit) in edits {
+        let mut sets = base.sets().to_vec();
+        let mut kinds = base.kinds().to_vec();
+        edit(&mut sets, &mut kinds);
+        let other = RadioOwned::new(sets, kinds);
+        assert!(!base.same_declaration(&other), "{what} is in the compare");
+        assert!(!other.same_declaration(&base), "{what} is in the compare");
+    }
+}
+
+#[test]
+fn only_resolve_gives_a_marker_its_position() {
+    let m = crate::Marker::new(MarkerSource::Radio, "tc.header.serial", vec![0, 0]);
+    assert_eq!(m.at(), None);
+    assert_eq!(
+        (m.source(), m.field(), m.value()),
+        (MarkerSource::Radio, "tc.header.serial", &[0u8, 0][..])
+    );
+    let spec = toyclone_spec();
+    let field = spec.field("tc.header.serial").unwrap();
+    let region = spec
+        .regions
+        .iter()
+        .find(|r| r.record.as_deref() == Some(field.record.as_str()))
+        .unwrap();
+    let unresolved = RadioOwned::new(
+        vec![crate::OwnedSet {
+            id: "s".into(),
+            markers: vec![crate::Marker::new(
+                MarkerSource::Image,
+                "tc.header.serial",
+                vec![0; field.size],
+            )],
+            ..Default::default()
+        }],
+        Vec::new(),
+    );
+    assert!(!unresolved.is_resolved());
+    let resolved = unresolved.resolve(spec).unwrap();
+    assert!(resolved.is_resolved());
+    assert_eq!(
+        resolved.sets()[0].markers[0].at(),
+        Some((region.offset + field.offset, field.size))
+    );
+    assert!(RadioOwned::default().is_resolved());
+}
+
+#[test]
+fn resolve_refuses_an_unplaced_field_and_a_value_of_the_wrong_size() {
+    let owned = |field: &str, len: usize| {
+        RadioOwned::new(
+            vec![crate::OwnedSet {
+                id: "s".into(),
+                markers: vec![crate::Marker::new(MarkerSource::Image, field, vec![0; len])],
+                ..Default::default()
+            }],
+            Vec::new(),
+        )
+    };
+    let spec = toyclone_spec();
+    let e = |o: RadioOwned| o.resolve(spec).unwrap_err().to_string();
+    assert!(e(owned("tc.header.nothing", 2)).contains("does not declare"));
+    assert!(e(owned("tc.settings.squelch", 1)).contains("exactly once"));
+    assert!(e(owned("tc.channel_a.rx", 4)).contains("counted region"));
+    assert!(e(owned("tc.header.serial", 1)).contains("bytes"));
+}

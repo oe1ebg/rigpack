@@ -1025,3 +1025,8 @@ def test_driver_requirements_follow_the_adrs():
         assert word in r1013, word
     assert 'Requirement: R10.15 ' in r10 and 'Bluetooth' in req('R10.15')
     assert 'Requirement: R10.16 ' in r10 and 'radio_owned' in req('R10.16')
+    for section in ('minimum_firmware', 'readback', 'generated', 'request_write', 'operator_values', 'live_set',
+                    'variant_set', 'model_compatibility', 'restore'):
+        assert section in req('R10.16'), section
+    assert 'Requirement: R10.17 ' in r10 and 'turn the declaration check' in req('R10.17')
+    assert 'Requirement: R10.18 ' in r10 and 'resolve' in req('R10.18')

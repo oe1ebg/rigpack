@@ -11,6 +11,8 @@ pub(crate) mod bench;
 mod ble;
 mod capture;
 mod capture_import;
+mod declaration_hooks;
+mod declaration_hooks_packets;
 mod device_info;
 pub(crate) mod doubles;
 mod driver;

@@ -63,7 +63,8 @@ fn declared_pack() -> PackFns {
     pack.live_set_options = declared_options;
     pack.live_get = declared_get;
     pack.live_set = declared_set;
-    pack
+    // R10.17: a protocol text that declares the options for the TC1A images of the tests
+    super::declared_tests::matching(pack, &[super::declared_tests::tc("TC1A")])
 }
 
 fn bench(radio: impl FnOnce(FakeRadio) -> FakeRadio) -> Bench {
@@ -290,6 +291,7 @@ fn not_opted_in(_: &Identity) -> LiveSetOptions {
 fn a_link_item_without_its_opt_in_is_refused_before_anything_is_opened_also_in_a_dry_run() {
     let mut pack = declared_pack();
     pack.live_set_options = not_opted_in;
+    let pack = super::declared_tests::matching(pack, &[super::declared_tests::tc("TC1A")]);
     for live_flag in [true, false] {
         let b = plain();
         let pairs = [("volume", json!(9)), ("backlight", json!("high"))];
@@ -634,6 +636,7 @@ fn options_with_a_machine_that_is_not_tolerant_are_a_pack_error() {
     // TC1A's own machines are not tolerant: they end with values, not per-item results
     let mut pack = Driver::<TcGate>::fns();
     pack.live_set_options = declared_options;
+    let pack = super::declared_tests::matching(pack, &[super::declared_tests::tc("TC1A")]);
     let b = plain();
     let e = run_with(&pack, &b, "not-tolerant", true, &[("squelch", json!(4))]).unwrap_err();
     assert_eq!(e.code(), "pack", "{e}");
