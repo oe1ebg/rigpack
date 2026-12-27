@@ -224,12 +224,16 @@ Tests: crates/rigpack-io/src/tests/ble.rs, crates/rigpack-io/tests/integration/b
 - **AND** without an `mtu` the transport uses the declared minimum
 
 ### Requirement: R10.16 Every declaration hook must match the dictionary
-Before any line opens, also in a dry run, the driver SHALL compare each declaration hook of the pack with its section of `GatePack::PROTOCOL`, in both directions, for the identity of the run, with one check. The sections are `radio_owned`, `minimum_firmware`, `readback`, `generated`, `request_write`, `operator_values`, `live_set`, `variant_set`, `model_compatibility` and `restore`. The compare SHALL cover every part of a declaration, except what the pack adds from its own spec: the layout of `Readback` and the resolved marker position. A difference, or a dictionary that does not load, SHALL end the run with a `pack` error that names the section, with no line opened, no backup saved and no frame sent. The check SHALL run for a write, for a restore's write step and for a live set, and again before the backup is saved when the radio's identity differs from the image's. See docs/SAFETY.md.
+Before any line opens, also in a dry run, the driver SHALL compare each declaration hook of the pack with its section of `GatePack::PROTOCOL`, in both directions, for the identity of the run. A difference, or a dictionary that does not load, SHALL end the run with a `pack` error that names the section, with no line opened, no backup saved and no frame sent.
 
-Tests: crates/rigpack-io/src/tests/declaration_hooks.rs, crates/rigpack-io/src/tests/declaration_hooks_packets.rs, crates/rigpack-io/src/tests/owned_hook.rs, crates/rigpack-io/tests/integration/owned_hook.rs, crates/rigpack-io/src/driver/restore_tests.rs, crates/rigpack-cli/tests/integration/radio.rs, crates/rigpack-proto/src/tests/preserve.rs, crates/rigpack-proto/src/tests/readback.rs, crates/rigpack-proto/src/tests/operator_value.rs, crates/rigpack-proto/src/tests/request_write.rs, packs/toypacket/src/radio_tests.rs
+Tests: crates/rigpack-io/src/tests/declaration_hooks.rs, crates/rigpack-io/src/tests/declaration_hooks_packets.rs
+
+#### Scenario: Every declaration section is compared in full
+- **WHEN** the driver checks a pack
+- **THEN** it compares the sections `radio_owned`, `minimum_firmware`, `readback`, `generated`, `request_write`, `operator_values`, `live_set`, `variant_set`, `model_compatibility` and `restore`, with one check
 
 #### Scenario: A hook that the pack leaves at its default is refused
-- **WHEN** a pack whose dictionary declares a section does not implement the hook of that section and a write runs, live or as a dry run
+- **WHEN** a pack whose dictionary declares a section, for example `radio_owned`, does not implement the hook of that section and a write runs, live or as a dry run
 - **THEN** the run ends with a `pack` error that names the section, no line opens, no backup is saved and no frame is sent
 
 #### Scenario: A hook that differs from the dictionary is refused
@@ -266,7 +270,7 @@ Tests: crates/rigpack-io/src/tests/declaration_hooks.rs, crates/rigpack-io/src/t
 - **THEN** none exists, and a double whose hook differs from its protocol text is refused in a dry run and in a live run
 
 ### Requirement: R10.18 A radio-owned marker position is set only by resolve
-The resolved position of a radio-owned marker SHALL be private to rigpack-proto. Only `RadioOwned::resolve(spec)` SHALL set it, from the pack's spec. Code outside the crate SHALL be able to read a marker but not to set its position or to change a resolved marker's parts, and a marker built outside the crate SHALL have no position. The driver check SHALL refuse a `radio_owned` hook that returns a marker without a resolved position, with a `pack` error that names `radio_owned`, before any line opens, in a dry run and in a live run. See docs/SAFETY.md.
+Only `RadioOwned::resolve(spec)` SHALL set the resolved position of a radio-owned marker, from the pack's spec. The position SHALL be private to rigpack-proto: code outside the crate can read a marker but not set its position or change a resolved marker's parts, and a marker built outside the crate has no position. See docs/SAFETY.md.
 
 Tests: crates/rigpack-proto/src/tests/preserve.rs, crates/rigpack-io/src/tests/owned_hook.rs
 
@@ -274,6 +278,33 @@ Tests: crates/rigpack-proto/src/tests/preserve.rs, crates/rigpack-io/src/tests/o
 - **WHEN** `RadioOwned::resolve` runs against the pack's spec
 - **THEN** each marker's position is the region offset plus the field offset, with the field's size, and an undeclared field, a field that is not placed exactly once, a counted region or a value of the wrong size is refused
 
+#### Scenario: Code outside the crate cannot set a position
+- **WHEN** code outside rigpack-proto builds or changes a marker
+- **THEN** it can read the marker, but it cannot set its position or change a resolved marker's parts, and a marker it builds has no position
+
 #### Scenario: An unresolved marker is refused
 - **WHEN** a `radio_owned` hook returns markers that were built in code without `resolve`
-- **THEN** the run ends with a `pack` error that names `radio_owned`, with no line opened, no backup saved and no frame sent
+- **THEN** the driver check ends the run with a `pack` error that names `radio_owned`, before any line opens, in a dry run and in a live run, with no backup saved and no frame sent
+
+### Requirement: R10.19 The declaration check runs at every entry of a write
+The declaration check of R10.16 SHALL run for a write, a restore's write step and a live set, and again before the backup is saved when the radio's identity differs from the image's.
+
+Tests: crates/rigpack-io/src/tests/owned_hook.rs, crates/rigpack-io/tests/integration/owned_hook.rs, crates/rigpack-io/src/driver/restore_tests.rs, crates/rigpack-cli/tests/integration/radio.rs
+
+#### Scenario: The check runs at every entry of a write
+- **WHEN** a write, a restore's write step or a live set runs
+- **THEN** the check runs before any line opens
+- **AND** it runs again before the backup is saved when the radio's identity differs from the image's
+
+### Requirement: R10.20 The declaration check covers every part of a declaration
+The declaration check of R10.16 SHALL cover every part of every declaration section, except what the pack adds from its own spec: the layout of `Readback` and the resolved marker position.
+
+Tests: crates/rigpack-proto/src/tests/preserve.rs, crates/rigpack-proto/src/tests/readback.rs, crates/rigpack-proto/src/tests/operator_value.rs, crates/rigpack-proto/src/tests/request_write.rs, packs/toypacket/src/radio_tests.rs
+
+#### Scenario: The compare covers every part
+- **WHEN** a hook differs from its section of the dictionary in any part of a declaration, other than the layout of `Readback` or the resolved marker position
+- **THEN** the run is refused with a `pack` error that names the section
+
+#### Scenario: Parts that the pack adds from its own spec are not compared
+- **WHEN** a hook differs from the dictionary only in the layout of `Readback` or in the resolved marker position
+- **THEN** the check does not refuse the run for that difference

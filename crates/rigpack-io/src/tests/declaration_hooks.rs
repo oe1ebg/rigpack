@@ -190,7 +190,10 @@ impl<const S: u8> DriverPack for Dev<S> {
 }
 
 fn dir(name: &str) -> PathBuf {
-    super::driver::backup_dir(&format!("decl-{name}"))
+    // One folder per call: tests that run in parallel never share or remove one.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    super::driver::backup_dir(&format!("decl-{n}-{name}"))
 }
 
 fn options(dir: &std::path::Path, live: bool) -> DriverOptions {

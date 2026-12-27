@@ -517,6 +517,67 @@ fn an_unresolved_marker_is_refused_by_the_declaration_check_before_any_line() {
     }
 }
 
+#[test]
+fn a_merge_that_does_not_fit_is_preserve_refused_and_names_the_item() {
+    // the declaration check runs first in a run; the merge keeps its own refusal for what it cannot lay in
+    let tc = Driver::<TcGate>::fns();
+    let e = super::rules::preserve_image(&tc, &user(), &held()[..10], None).unwrap_err();
+    assert_eq!(e.code(), "preserve-refused");
+    assert!(e.to_string().contains("image"), "{e}");
+    let e = super::rules::preserve_image(&pack_with(owned_unplaced), &user(), &held(), None)
+        .unwrap_err();
+    assert_eq!(e.code(), "preserve-refused");
+    assert!(e.to_string().contains("set far marker 1"), "{e}");
+}
+
+/// A declaration whose range lies past the end of the image; the hook and the dictionary declare it alike.
+fn owned_past_the_end() -> RadioOwned {
+    RadioOwned::new(
+        vec![OwnedSet {
+            id: "past".into(),
+            markers: vec![],
+            ranges: vec![range("past_bytes", 1 << 20, 1)],
+            merges: vec![],
+        }],
+        vec![],
+    )
+}
+
+thread_local! {
+    static OWNED_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A hook that returns the declaration of its dictionary at the declaration check (its first call) and a range past
+/// the end of the image afterwards: the merge stays a guard of its own behind the declaration check.
+fn owned_then_past_the_end() -> RadioOwned {
+    let n = OWNED_CALLS.with(|c| c.replace(c.get() + 1));
+    match n {
+        0 => owned(),
+        _ => owned_past_the_end(),
+    }
+}
+
+#[test]
+fn a_part_that_leaves_the_image_at_the_merge_is_preserve_refused_before_the_save() {
+    // the loader refuses such a part in a dictionary, so only a hook that changes after the check reaches the merge
+    let mut pack = Driver::<TcGate>::fns();
+    pack.radio_owned = owned_then_past_the_end;
+    pack.protocol = dictionary_of(pack.protocol, &owned());
+    OWNED_CALLS.with(|c| c.set(0));
+    let r = write(
+        &pack,
+        held(),
+        user(),
+        "past-the-end",
+        options(Path::new("."), true, false),
+    );
+    assert!(OWNED_CALLS.with(|c| c.get()) >= 2);
+    assert_eq!((r.bench.write_frames(), r.saved), (0, 0));
+    let e = r.result.unwrap_err();
+    assert_eq!(e.code(), "preserve-refused");
+    assert!(e.to_string().contains("past_bytes"), "{e}");
+}
+
 // ------------------------------------------------------------------ the clone option
 
 #[test]
