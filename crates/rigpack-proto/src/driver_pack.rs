@@ -101,11 +101,21 @@ pub enum ReadMode {
     /// The total size comes from the answer to a prepare step (schema 0.3.20, P41): the pack's
     /// [`DriverPack::prepared_machine`].
     Prepared,
+    /// The prepared read with the size that the prepare answer announces (R8.11): the same machine on the read path;
+    /// the expected size is the announced size, which lies inside the declared `min_size` and `max_size`. The size of
+    /// the caller's expected identity is not used; the model still is.
+    PreparedAnnounced,
 }
 
 impl ReadMode {
     /// The names of the modes, as the shells and the bindings spell them.
-    pub const NAMES: [&'static str; 4] = ["plan", "radio-started", "grown", "prepared"];
+    pub const NAMES: [&'static str; 5] = [
+        "plan",
+        "radio-started",
+        "grown",
+        "prepared",
+        "prepared-announced",
+    ];
 
     /// The name of the mode.
     pub fn name(self) -> &'static str {
@@ -114,6 +124,7 @@ impl ReadMode {
             ReadMode::RadioStarted => "radio-started",
             ReadMode::Grown => "grown",
             ReadMode::Prepared => "prepared",
+            ReadMode::PreparedAnnounced => "prepared-announced",
         }
     }
 
@@ -124,6 +135,7 @@ impl ReadMode {
             "radio-started" => Some(ReadMode::RadioStarted),
             "grown" => Some(ReadMode::Grown),
             "prepared" => Some(ReadMode::Prepared),
+            "prepared-announced" => Some(ReadMode::PreparedAnnounced),
             _ => None,
         }
     }

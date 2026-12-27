@@ -850,7 +850,13 @@ fn the_read_tool_lists_an_optional_mode_enum_in_the_read_only_tier() {
     assert!(t.tier.starts_with("read-only"));
     assert_eq!(
         t.schema["properties"]["mode"]["enum"],
-        json!(["plan", "radio-started", "grown", "prepared"])
+        json!([
+            "plan",
+            "radio-started",
+            "grown",
+            "prepared",
+            "prepared-announced"
+        ])
     );
     let required: Vec<&str> = t.schema["required"]
         .as_array()

@@ -349,6 +349,314 @@ fn a_write_and_its_backup_read_and_read_back_never_use_the_prepared_read() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+// ------------------------------------------------------------------ prepared-announced (R8.11)
+
+/// A read in `mode` of `expected` over `line`, with the table `pack`.
+fn read_mode(
+    pack: PackFns,
+    dir: &Path,
+    line: &Line,
+    expected: Identity,
+    mode: ReadMode,
+) -> Result<crate::ReadImage, DriverError> {
+    let core = super::step::Core::new(super::flow::read(pack, options(dir), expected, None, mode));
+    let mut opener = line.clone();
+    super::session::pump(
+        core,
+        &mut super::session::StreamLines(&mut Streams(&mut opener)),
+        &mut line.clone(),
+    )
+}
+
+/// The expected identity of TC1A with a size that no image has.
+fn tc1a_sized(size: usize) -> Identity {
+    Identity { size, ..tc1a() }
+}
+
+#[test]
+fn an_announced_read_ignores_the_expected_size_and_sends_the_frames_of_a_prepared_read() {
+    let dir = folder("announced");
+    let line = Line::new(FakeRadio::new(held()).with_prepare_delay(10));
+    let r = read_mode(
+        tc_read_only(),
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap();
+    assert_eq!(r.image, held());
+    assert_eq!(r.identity, tc1a());
+    assert_eq!(fs::read(&r.backup).unwrap(), held());
+    assert!(line.sent.borrow().iter().all(|f| f.path == GatePath::Read));
+    // the same frames as the mode `prepared`
+    let same_dir = folder("announced-same");
+    let same = Line::new(FakeRadio::new(held()).with_prepare_delay(10));
+    prepared(tc_read_only(), &same_dir, &same).unwrap();
+    assert_eq!(line.entries(), same.entries());
+    // the mode `prepared` keeps its rule against the caller's size
+    let sized_dir = folder("announced-prepared-size");
+    let sized = Line::new(FakeRadio::new(held()).with_prepare_delay(10));
+    let e = read_mode(
+        tc_read_only(),
+        &sized_dir,
+        &sized,
+        tc1a_sized(0),
+        ReadMode::Prepared,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "size-mismatch", "{e}");
+    assert!(files(&sized_dir).is_empty());
+    for d in [dir, same_dir, sized_dir] {
+        fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+#[test]
+fn the_public_entry_runs_an_announced_read() {
+    let dir = folder("announced-public");
+    let line = Line::new(FakeRadio::new(held()).with_prepare_delay(10));
+    let mut opener = line.clone();
+    let r = Driver::<TcGate>::new(options(&dir))
+        .read_with(
+            &tc1a_sized(0),
+            ReadMode::PreparedAnnounced,
+            &mut opener,
+            &mut line.clone(),
+        )
+        .unwrap();
+    assert_eq!(r.image, held());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_announced_size_outside_the_declared_limits_ends_at_the_size_step_before_any_block_read() {
+    // toyclone declares min_size 256 and max_size 1734
+    for size in [255u16, 1735] {
+        let dir = folder(&format!("announced-out-{size}"));
+        let line = Line::new(FakeRadio::new(held()).with_prepare_size(size));
+        let e = read_mode(
+            tc_read_only(),
+            &dir,
+            &line,
+            tc1a_sized(0),
+            ReadMode::PreparedAnnounced,
+        )
+        .unwrap_err();
+        match &e {
+            DriverError::MachineFailed { session, failure } => {
+                assert_eq!(*session, "read", "{size}");
+                assert_eq!(
+                    failure.step,
+                    rigpack_proto::prepared_read::SIZE_SOURCE,
+                    "{size}"
+                );
+            }
+            other => panic!("{size}: {other:?}"),
+        }
+        assert_eq!(line.entries(), ["rd_prepare"], "{size}: no block read");
+        assert!(files(&dir).is_empty(), "{size}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// The identity of an image of any length: TC1A with the image's length as its size.
+fn any_length(image: &[u8]) -> Option<Identity> {
+    Some(tc1a_sized(image.len()))
+}
+
+#[test]
+fn the_announced_size_rule_holds_the_image_length_inside_the_declared_limits() {
+    let rule = super::rules::read_rule(TcGate::PROTOCOL, ReadMode::PreparedAnnounced).unwrap();
+    assert_eq!(
+        rule,
+        super::rules::ReadRule::PreparedAnnounced {
+            min_size: 256,
+            max_size: 1734
+        }
+    );
+    let mut pack = tc_read_only();
+    pack.identity = any_length;
+    // the caller's size never counts: only the model and the declared limits
+    let expected = tc1a_sized(7);
+    for (len, want) in [
+        (255, Some(256)),
+        (1735, Some(1734)),
+        (256, None),
+        (1734, None),
+        (600, None),
+    ] {
+        let image = vec![0u8; len];
+        let (radio, checked) = rule.radio(&pack, &expected, &image);
+        let r = super::rules::check_size(&checked, &radio.unwrap(), image.len());
+        match want {
+            None => assert!(r.is_ok(), "{len}: {r:?}"),
+            Some(limit) => match r.unwrap_err() {
+                DriverError::SizeMismatch { radio, image } => {
+                    assert_eq!((radio, image), (len, limit), "{len}");
+                }
+                other => panic!("{len}: {other:?}"),
+            },
+        }
+    }
+}
+
+#[test]
+fn an_announced_read_of_another_model_is_a_model_mismatch_and_saves_nothing() {
+    let dir = folder("announced-model");
+    let line = Line::new(FakeRadio::new(held()));
+    let expected = Identity {
+        model: "TC1B".to_string(),
+        ..tc1a_sized(0)
+    };
+    let e = read_mode(
+        tc_read_only(),
+        &dir,
+        &line,
+        expected,
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "model-mismatch", "{e}");
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_announced_image_the_pack_cannot_tell_is_backup_unknown_and_saves_nothing() {
+    fn unknown(_: &[u8]) -> Option<Identity> {
+        None
+    }
+    let dir = folder("announced-unknown");
+    let line = Line::new(FakeRadio::new(held()));
+    let mut pack = tc_read_only();
+    pack.identity = unknown;
+    let e = read_mode(
+        pack,
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "backup-unknown", "{e}");
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_announced_read_of_a_pack_without_a_prepared_read_ends_with_a_pack_error_before_any_frame() {
+    let dir = folder("announced-no-prepared");
+    let b = PacketBench::holding(tp_image());
+    let mut opener = b.clone();
+    let e = Driver::<TpGate>::new(options(&dir))
+        .read_packets_with(
+            &tp_id(),
+            ReadMode::PreparedAnnounced,
+            &mut opener,
+            &mut b.clock(),
+        )
+        .unwrap_err();
+    assert_eq!(e.code(), "pack", "{e}");
+    assert!(b.frames().is_empty());
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_announced_read_without_a_backup_folder_that_accepts_files_opens_nothing() {
+    let dir = absent("announced");
+    let line = Line::new(FakeRadio::new(held()));
+    let e = read_mode(
+        tc_read_only(),
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "backup-dir-missing", "{e}");
+    assert_eq!(line.opens.get(), 0);
+    assert!(line.entries().is_empty());
+    assert!(!dir.exists());
+}
+
+#[test]
+fn an_announced_read_of_a_model_whose_read_is_not_allowed_is_refused_before_any_frame() {
+    fn read_forbidden(_: &str) -> rigpack_proto::ModelAccess {
+        rigpack_proto::ModelAccess {
+            status: rigpack_spec::ModelStatus::Unverified,
+            read: false,
+            write: false,
+        }
+    }
+    let dir = folder("announced-access");
+    let line = Line::new(FakeRadio::new(held()));
+    let mut pack = tc_read_only();
+    pack.model_access = read_forbidden;
+    let e = read_mode(
+        pack,
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "model-read-not-allowed", "{e}");
+    assert_eq!(line.opens.get(), 0);
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The toyclone prepared hooks whose block read is a toyclone write frame (an entry of the write set only).
+struct WritingTc;
+
+impl PreparedHooks for WritingTc {
+    fn prepare_frame(&self) -> Vec<u8> {
+        TcPrepared.prepare_frame()
+    }
+    fn prepare_answer(&self, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        TcPrepared.prepare_answer(frame)
+    }
+    fn block_frame(&self, address: u32, length: usize) -> Vec<u8> {
+        use rigpack_proto::BlockHooks;
+        let block = rigpack_proto::Block { address, length };
+        rigpack_pack_toyclone::proto::TcHooks.write_frame(&block, &vec![0; length])
+    }
+    fn block_answer(&self, a: u32, l: usize, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        TcPrepared.block_answer(a, l, frame)
+    }
+}
+
+fn writing_prepared(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    PreparedRead::read(rigpack_pack_toyclone::proto::protocol(), WritingTc)
+        .map(|m| Box::new(m) as _)
+}
+
+#[test]
+fn an_announced_read_whose_machine_sends_a_write_frame_is_refused_by_the_read_path_gate() {
+    let dir = folder("announced-gate");
+    let line = Line::new(FakeRadio::new(held()));
+    let mut pack = tc_read_only();
+    pack.prepared = writing_prepared;
+    let e = read_mode(
+        pack,
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "gate-refused", "{e}");
+    assert_eq!(
+        line.entries(),
+        ["rd_prepare"],
+        "the write frame never reaches the line"
+    );
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 // ------------------------------------------------------------------ toypacket
 
 /// A made-up TP-1 image of the plan's size.

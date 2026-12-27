@@ -216,7 +216,7 @@ def read(
     out: Optional[PathLike] = None,
     backup_dir: Optional[PathLike] = None,
     force: bool = False,
-    # `mode` is "plan" (the default), "radio-started", "grown" or "prepared"; another text is a RequestError.
+    # `mode` is "plan" (the default), "radio-started", "grown", "prepared" or "prepared-announced"; another text is a RequestError.
     mode: Optional[str] = None,
     # the secret of this run only, or the name of the variable that holds it (not both; a str, else RequestError). It is
     # never put into the command line and never into a result, an error or an event.

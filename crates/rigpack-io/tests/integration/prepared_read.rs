@@ -186,3 +186,104 @@ fn a_pack_without_a_prepared_read_is_a_pack_error_before_any_frame() {
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
     fs::remove_dir_all(&dir).unwrap();
 }
+
+// ---- the mode `prepared-announced` (R8.11): the expected size is the size that the prepare answer announces ----
+
+fn read_announced(
+    s: &Scenario,
+    expected: &Identity,
+    dir: &Path,
+) -> (Result<ReadImage, DriverError>, FakeOpener) {
+    let mut opener = FakeOpener::new(vec![s.transcript.clone()]);
+    let result = Driver::<TcGate>::new(options(dir)).read_with(
+        expected,
+        ReadMode::PreparedAnnounced,
+        &mut opener,
+        &mut Counted(0),
+    );
+    (result, opener)
+}
+
+#[test]
+fn an_announced_read_ignores_the_expected_size_and_saves_the_backup() {
+    let s = scenario("success");
+    let expected = Identity {
+        size: 0,
+        ..s.identity.clone()
+    };
+    let dir = folder("announced-ok");
+    let (result, opener) = read_announced(&s, &expected, &dir);
+    let r = result.unwrap();
+    assert_eq!(r.image, s.image);
+    assert_eq!(fs::read(&r.backup).unwrap(), s.image);
+    // the same frames as the mode `prepared`, all on the read path
+    let (_, same) = read(&s, &folder("announced-same"));
+    assert_eq!(entries(&opener), entries(&same));
+    assert!(opener.links()[0]
+        .borrow()
+        .sent()
+        .iter()
+        .all(|f| f.path == GatePath::Read));
+    fs::remove_dir_all(&dir).unwrap();
+    fs::remove_dir_all(folder("announced-same")).unwrap();
+}
+
+#[test]
+fn the_prepared_mode_still_checks_the_expected_size() {
+    let s = scenario("success");
+    let expected = Identity {
+        size: 0,
+        ..s.identity.clone()
+    };
+    let dir = folder("prepared-size");
+    let mut opener = FakeOpener::new(vec![s.transcript.clone()]);
+    let e = Driver::<TcGate>::new(options(&dir))
+        .read_with(
+            &expected,
+            ReadMode::Prepared,
+            &mut opener,
+            &mut Counted(0),
+        )
+        .unwrap_err();
+    assert_eq!(e.code(), "size-mismatch", "{e}");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_announced_read_of_another_model_is_a_model_mismatch_and_saves_nothing() {
+    let s = scenario("success");
+    let expected = Identity {
+        model: "TC1B".to_string(),
+        size: 0,
+        ..s.identity.clone()
+    };
+    let dir = folder("announced-model");
+    let (result, _) = read_announced(&s, &expected, &dir);
+    assert_eq!(result.unwrap_err().code(), "model-mismatch");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_announced_read_of_a_pack_without_a_prepared_read_is_a_pack_error_before_any_frame() {
+    let image = fs::read(root().join("toypacket/proto/radio_normal.tpimg")).unwrap();
+    let identity = TpGate::identity(&image).unwrap();
+    let dir = folder("announced-no-prepared");
+    let recorded =
+        fs::read_to_string(root().join("toypacket/driver/success/01-backup.json")).unwrap();
+    let transcript = Transcript::from_json_str(&recorded).unwrap();
+    let mut opener = FakePacketOpener::new(vec![transcript]);
+    let e = Driver::<TpGate>::new(options(&dir))
+        .read_packets_with(
+            &identity,
+            ReadMode::PreparedAnnounced,
+            &mut opener,
+            &mut Counted(0),
+        )
+        .unwrap_err();
+    assert_eq!(e.code(), "pack", "{e}");
+    assert!(opener.links().iter().all(|l| l.borrow().sent().is_empty()));
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    fs::remove_dir_all(&dir).unwrap();
+}
