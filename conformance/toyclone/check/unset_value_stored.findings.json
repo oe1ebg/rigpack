@@ -1,0 +1,9 @@
+{
+ "base": "image_a_basic",
+ "case": "unset_value_stored",
+ "findings": [],
+ "format": "tc_image",
+ "input": "file",
+ "mutation": "the offset of channel 2 is stored as 0, the value that means not set",
+ "schema_version": "1.0.0"
+}

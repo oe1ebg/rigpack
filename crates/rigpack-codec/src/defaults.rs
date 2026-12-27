@@ -113,7 +113,7 @@ impl Gather<'_> {
 }
 
 /// The first key of every field (and sub-record) of `record`, as a document entry of the record has it.
-fn record_keys(spec: &Spec, record: &str, out: &mut Vec<String>) {
+pub(crate) fn record_keys(spec: &Spec, record: &str, out: &mut Vec<String>) {
     for f in spec.record_fields(record) {
         match (&f.element, &f.doc_key) {
             (Some(el), None) if f.ty == "record" => record_keys(spec, el, out),
@@ -230,7 +230,7 @@ fn write_constants(
 }
 
 /// The regions that make up the file: `(format, base)` of the format itself and of the format it embeds.
-fn parts<'a>(
+pub(crate) fn parts<'a>(
     spec: &'a Spec,
     format: &'a str,
     layout: &'a str,

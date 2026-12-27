@@ -2,7 +2,7 @@
 //! field. The semantic checks live here, once; the codec only applies the declarations.
 
 use crate::error::{Error, Result};
-use crate::spec::{Field, Scale, Spec};
+use crate::spec::{mask_of, Field, Scale, Spec};
 
 /// The width in bytes of an integer type name (`u8`, `s8`, `u16le`, `s32be` ...), `None` for any other type.
 pub fn int_type_width(ty: &str) -> Option<(usize, bool)> {
@@ -192,6 +192,51 @@ impl Spec {
             if f.bias.is_some() || f.enum_key.is_some() {
                 return bad("zero_value together with bias or enum");
             }
+        }
+        self.check_unset(f)
+    }
+
+    /// The `unset_value` form (schema 1.4.0, ADR 0052): one integer document value outside the range.
+    fn check_unset(&self, f: &Field) -> Result<()> {
+        let Some(u) = f.unset_value else {
+            return Ok(());
+        };
+        let bad = |m: &str| Err(Error::Spec(format!("field {}: unset_value {m}", f.key)));
+        if f.range.is_none() {
+            return bad("needs a range");
+        }
+        if f.inside_range(u as f64) {
+            return bad("lies inside the range of the field");
+        }
+        let Some((width, signed)) = int_type_width(&f.ty) else {
+            return bad("needs an integer type");
+        };
+        if f.enum_key.is_some() || f.zero_value.is_some() || f.value_select.is_some() {
+            return bad("together with enum, zero_value or value_select");
+        }
+        // the stored value that stands for the document value
+        let shifted = i128::from(u) - i128::from(f.bias.unwrap_or(0));
+        let raw = match f.scale {
+            Some(Scale::Int(n)) if n != 0 => {
+                let n = i128::from(n);
+                (shifted % n == 0).then(|| shifted / n)
+            }
+            Some(Scale::Int(_)) => None,
+            Some(Scale::Half) => Some(shifted * 2),
+            None => Some(shifted),
+        };
+        let mask = mask_of(f)?;
+        let fits = raw.is_some_and(|r| match mask {
+            // a masked value is stored unsigned, shifted into the mask
+            Some(m) => r >= 0 && ((r as u128) << m.trailing_zeros()) & !u128::from(m) == 0,
+            None => {
+                let max = max_stored(width, signed) as i128;
+                let min = if signed { -max - 1 } else { 0 };
+                (min..=max).contains(&r)
+            }
+        });
+        if !fits {
+            return bad("does not fit the type and size of the field");
         }
         Ok(())
     }

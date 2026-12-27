@@ -1,5 +1,5 @@
 {
- "schema_version": "1.1.0",
+ "schema_version": "1.4.0",
  "spec_version": "1.0.0",
  "formats": [
   {
@@ -1518,6 +1518,11 @@
    "kind": "decoded",
    "doc_key": "step_hz",
    "scale": 125,
+   "range": {
+    "min": 0,
+    "max": 25000
+   },
+   "unset_value": 31875,
    "unit": "Hz",
    "doc": "The tuning step. The made-up vendor program cannot represent every value (normalisation.json).",
    "evidence": "E",
@@ -1564,6 +1569,11 @@
    "kind": "decoded",
    "doc_key": "timeout_s",
    "scale": 5,
+   "range": {
+    "min": 5,
+    "max": 3600
+   },
+   "unset_value": 0,
    "unit": "s",
    "evidence": "E",
    "source": [
@@ -1626,6 +1636,11 @@
    "kind": "decoded",
    "doc_key": "offset_khz",
    "scale": 5,
+   "range": {
+    "min": 5,
+    "max": 50000
+   },
+   "unset_value": 0,
    "unit": "kHz",
    "evidence": "E",
    "source": [
@@ -1771,6 +1786,7 @@
     "min": 0,
     "max": 15
    },
+   "unset_value": 255,
    "evidence": "E",
    "source": [
     "capture"

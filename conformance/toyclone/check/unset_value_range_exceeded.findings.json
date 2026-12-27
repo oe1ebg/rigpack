@@ -1,0 +1,19 @@
+{
+ "base": "image_a_basic",
+ "case": "unset_value_range_exceeded",
+ "findings": [
+  {
+   "code": "value",
+   "message": "offset 50005",
+   "offset": 134,
+   "path": "channels.2.offset_khz",
+   "region": "tc_image.channels",
+   "rule": "field_range",
+   "severity": "error"
+  }
+ ],
+ "format": "tc_image",
+ "input": "file",
+ "mutation": "the offset of channel 2 is 50005, above its range and not the value that means not set",
+ "schema_version": "1.0.0"
+}

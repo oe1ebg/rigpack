@@ -258,12 +258,8 @@ impl Kit {
             if matches!(f.ty.as_str(), "record" | "union") {
                 return bad(format!("is not supported for a field of type {}", f.ty));
             }
-            if let (Some(r), Some(n)) = (&f.range, v.as_f64()) {
-                let lo = r.get("min").and_then(Value::as_f64);
-                let hi = r.get("max").and_then(Value::as_f64);
-                if lo.is_some_and(|m| n < m) || hi.is_some_and(|m| n > m) {
-                    return bad(format!("{v} is outside the range of the field"));
-                }
+            if v.as_f64().is_some_and(|n| !f.in_range_or_unset(n, false)) {
+                return bad(format!("{v} is outside the range of the field"));
             }
             let mut buf = vec![0u8; f.offset + f.size + 64];
             if let Err(e) = codec.encode_field(f, v, &mut buf, 0) {
