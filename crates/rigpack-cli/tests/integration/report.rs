@@ -243,6 +243,7 @@ fn a_report_never_overwrites_the_file_it_reports_on() {
     let f = d.path("mine.tcimg");
     fs::write(&f, &image).unwrap();
     fs::create_dir(d.0.join("sub")).unwrap();
+    #[cfg_attr(not(unix), allow(unused_mut))] // only the unix block below extends it
     let mut others = vec![f.clone(), d.path("sub/../mine.tcimg")];
     #[cfg(unix)]
     {
