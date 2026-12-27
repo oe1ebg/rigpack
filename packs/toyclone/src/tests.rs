@@ -3543,7 +3543,7 @@ mod preserve {
         assert_eq!(s.id, "marked");
         let m = &s.markers[0];
         assert_eq!(
-            (m.source, m.field.as_str(), m.value.as_slice(), m.at),
+            (m.source(), m.field(), m.value(), m.at()),
             (
                 MarkerSource::Radio,
                 "tc.header.build",

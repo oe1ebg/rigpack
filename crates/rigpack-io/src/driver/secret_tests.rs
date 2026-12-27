@@ -106,11 +106,16 @@ fn refusing_policy(_: &[u8], _: Vec<u8>) -> Result<ApprovedImage, DriverError> {
 }
 
 /// The toyclone table with the test's declarations.
-fn pack() -> PackFns {
+fn hooks() -> PackFns {
     let mut pack = Driver::<TcGate>::fns();
     pack.readback = decls_of;
     pack.privileged_read = privileged;
     pack
+}
+
+/// [`hooks`] with a protocol text that declares what its hooks return (R10.17).
+fn pack() -> PackFns {
+    super::declared_tests::matching(hooks(), &[super::declared_tests::tc("TC1A")])
 }
 
 fn folder(name: &str) -> PathBuf {
@@ -418,6 +423,7 @@ fn restore_run(name: &str, live: bool) -> Result<RestoreReport, crate::error::Re
     p.live_set_options = declared_options;
     p.live_get = declared_get;
     p.live_set = declared_set;
+    let p = super::declared_tests::matching(p, &[super::declared_tests::tc("TC1A")]);
     let d = folder(name);
     let b = Bench::new(FakeRadio::new(changed()));
     let mut flag = b.radio.borrow().interrupt_flag();

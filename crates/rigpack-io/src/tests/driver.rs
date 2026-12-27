@@ -984,6 +984,8 @@ mod packets {
             TpGate::identity(image)
         }
 
+        crate::tests::doubles::tp_hooks!();
+
         fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
             made(&READS, TpGate::read_machine(identity))
         }
@@ -2401,6 +2403,8 @@ mod session_api {
                 fn radio_owned() -> rigpack_proto::RadioOwned {
                     TcGate::radio_owned()
                 }
+                crate::tests::doubles::tc_hooks!();
+                crate::tests::doubles::tc_compat!();
                 fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
                     TcGate::read_machine(identity)
                 }
@@ -2640,6 +2644,8 @@ mod session_api {
         fn radio_owned() -> rigpack_proto::RadioOwned {
             TcGate::radio_owned()
         }
+        crate::tests::doubles::tc_hooks!();
+        crate::tests::doubles::tc_compat!();
         fn read_machine(_identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
             Ok(Box::new(Batches::new(
                 vec![vec![

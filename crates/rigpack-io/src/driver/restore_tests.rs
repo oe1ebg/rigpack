@@ -59,7 +59,8 @@ pub(super) fn declared_pack() -> PackFns {
     pack.live_set_options = declared_options;
     pack.live_get = declared_get;
     pack.live_set = declared_set;
-    pack
+    // R10.17: a protocol text that declares the options for the TC1A images of the tests
+    super::declared_tests::matching(pack, &[super::declared_tests::tc("TC1A")])
 }
 
 /// What the radio holds before the restore.
@@ -497,6 +498,7 @@ fn the_live_set_pre_checks_hold_before_any_line() {
     // a link item without its opt-in
     let mut pack = declared_pack();
     pack.live_set_options = no_opt_in;
+    let pack = super::declared_tests::matching(pack, &[super::declared_tests::tc("TC1A")]);
     let b = bench(|r| r.restarts_after(0));
     let e = run_with(&pack, &b, "opt-in", false, &backup_c(), &items()).unwrap_err();
     assert_eq!(e.code(), "live-link-not-opted-in", "{e}");

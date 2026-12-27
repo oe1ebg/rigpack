@@ -153,6 +153,24 @@ pub struct OperatorSlot {
 }
 
 impl OperatorSlot {
+    /// Whether `other` declares the same slot as `self`: key, step, rule, layout, field, bounds, requirement, default,
+    /// text, models and firmware. The layouts that the slot resolves its field against are left out. The driver
+    /// compares a pack's hook with its dictionary with this (R10.16).
+    pub fn same_declaration(&self, other: &OperatorSlot) -> bool {
+        self.key == other.key
+            && self.step == other.step
+            && self.rule == other.rule
+            && self.layout == other.layout
+            && self.field == other.field
+            && self.min == other.min
+            && self.max == other.max
+            && self.required == other.required
+            && self.default == other.default
+            && self.doc == other.doc
+            && self.models == other.models
+            && self.firmware == other.firmware
+    }
+
     /// The type name in the results.
     pub fn type_name(&self) -> &'static str {
         "uint"

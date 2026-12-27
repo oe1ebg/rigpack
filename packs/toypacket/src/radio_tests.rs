@@ -1249,6 +1249,21 @@ impl DriverPack for Narrow10 {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TpGate::model_access(model)
     }
+    fn readback(identity: &Identity) -> rigpack_proto::Readback {
+        TpGate::readback(identity)
+    }
+    fn generated(identity: &Identity) -> rigpack_proto::GeneratedValues {
+        TpGate::generated(identity)
+    }
+    fn request_write(identity: &Identity) -> Option<rigpack_proto::RequestWrite> {
+        TpGate::request_write(identity)
+    }
+    fn operator_slots(identity: &Identity) -> Vec<rigpack_proto::OperatorSlot> {
+        TpGate::operator_slots(identity)
+    }
+    fn restore(identity: &Identity) -> Option<rigpack_proto::Restore> {
+        TpGate::restore(identity)
+    }
     fn identity(image: &[u8]) -> Option<Identity> {
         TpGate::identity(image)
     }
@@ -1791,6 +1806,21 @@ mod through_the_driver {
     impl DriverPack for Overrun {
         fn model_access(model: &str) -> rigpack_proto::ModelAccess {
             TpGate::model_access(model)
+        }
+        fn readback(identity: &Identity) -> rigpack_proto::Readback {
+            TpGate::readback(identity)
+        }
+        fn generated(identity: &Identity) -> rigpack_proto::GeneratedValues {
+            TpGate::generated(identity)
+        }
+        fn request_write(identity: &Identity) -> Option<rigpack_proto::RequestWrite> {
+            TpGate::request_write(identity)
+        }
+        fn operator_slots(identity: &Identity) -> Vec<rigpack_proto::OperatorSlot> {
+            TpGate::operator_slots(identity)
+        }
+        fn restore(identity: &Identity) -> Option<rigpack_proto::Restore> {
+            TpGate::restore(identity)
         }
         fn identity(image: &[u8]) -> Option<Identity> {
             TpGate::identity(image)

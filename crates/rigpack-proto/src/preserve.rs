@@ -74,16 +74,52 @@ impl MarkerSource {
 }
 
 /// A condition of a set: the raw bytes of a declared field equal `value`.
+///
+/// The parts are private to this crate. Code outside it reads a marker through the accessors and builds a new one with
+/// [`Marker::new`], which has no position. Only [`RadioOwned::resolve`] sets the position, from the spec it is given
+/// (R10.18). Nothing checks that this is the spec of the pack's image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Marker {
     /// Whose bytes the marker reads.
-    pub source: MarkerSource,
+    pub(crate) source: MarkerSource,
     /// The key of the spec field.
-    pub field: String,
+    pub(crate) field: String,
     /// The raw value the field's bytes must equal.
-    pub value: Vec<u8>,
+    pub(crate) value: Vec<u8>,
     /// The image offset and size of the field, resolved against the pack's spec (`None` before that).
-    pub at: Option<(usize, usize)>,
+    pub(crate) at: Option<(usize, usize)>,
+}
+
+impl Marker {
+    /// A marker without a resolved position. [`RadioOwned::resolve`] gives it one.
+    pub fn new(source: MarkerSource, field: impl Into<String>, value: Vec<u8>) -> Marker {
+        Marker {
+            source,
+            field: field.into(),
+            value,
+            at: None,
+        }
+    }
+
+    /// Whose bytes the marker reads.
+    pub fn source(&self) -> MarkerSource {
+        self.source
+    }
+
+    /// The key of the spec field.
+    pub fn field(&self) -> &str {
+        &self.field
+    }
+
+    /// The raw value the field's bytes must equal.
+    pub fn value(&self) -> &[u8] {
+        &self.value
+    }
+
+    /// The image offset and size of the field, or `None` while the marker is not resolved.
+    pub fn at(&self) -> Option<(usize, usize)> {
+        self.at
+    }
 }
 
 /// A whole range taken from the radio's backup.
@@ -379,9 +415,17 @@ impl RadioOwned {
         self.sets.is_empty() && self.kinds.is_empty()
     }
 
+    /// Whether every marker has a resolved position ([`Marker::at`]). Only [`RadioOwned::resolve`] resolves one. The
+    /// driver refuses a hook that returns an unresolved marker (R10.18).
+    pub fn is_resolved(&self) -> bool {
+        self.sets
+            .iter()
+            .all(|s| s.markers.iter().all(|m| m.at.is_some()))
+    }
+
     /// Whether `other` declares the same sets, parts, masks, markers and write kinds as `self`, in the same order. The
-    /// resolved marker position ([`Marker::at`]) is left out: a hook builds its declaration in code and does not
-    /// resolve it. The driver compares a pack's hook with its dictionary with this (R10.16).
+    /// resolved marker position ([`Marker::at`]) is left out: it is not in the dictionary. The driver
+    /// compares a pack's hook with its dictionary with this (R10.16).
     pub fn same_declaration(&self, other: &RadioOwned) -> bool {
         fn markers_eq(a: &[Marker], b: &[Marker]) -> bool {
             a.len() == b.len()

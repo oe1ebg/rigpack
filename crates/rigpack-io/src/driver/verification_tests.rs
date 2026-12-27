@@ -165,12 +165,17 @@ fn no_verification(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
 }
 
 /// The toyclone table with the test's declarations and machines.
-fn pack() -> PackFns {
+fn hooks() -> PackFns {
     let mut pack = Driver::<TcGate>::fns();
     pack.readback = decls_of;
     pack.read = plan_read;
     pack.verification = verification_read;
     pack
+}
+
+/// [`hooks`] with a protocol text that declares what its hooks return (R10.17).
+fn pack() -> PackFns {
+    super::declared_tests::matching(hooks(), &[super::declared_tests::tc("TC1A")])
 }
 
 /// A verification read of `AT..AT+SIZE` with `opt_in`, and a mask and a rewritten range that cover the same bytes.
@@ -450,12 +455,14 @@ fn a_pack_without_a_verification_machine_or_with_an_undeclared_opt_in_fails_the_
     let e = failed_read_back(write_on(p, &bench(), "no-machine"));
     assert_eq!(e.code(), "pack", "{e:?}");
 
+    // an undeclared opt-in cannot be in a dictionary that loads: the declaration check refuses the hook before any
+    // line opens (R10.16)
     declare(verifying("tc_undeclared"), Mode::Clean);
     let b = bench();
-    let e = failed_read_back(write_on(pack(), &b, "opt-in"));
+    let e = write_on(hooks(), &b, "opt-in").unwrap_err();
     assert_eq!(e.code(), "pack", "{e:?}");
-    // the gate is refused before the verification line sends anything
-    assert!(on_line(&b, 4).is_empty());
+    assert!(e.to_string().contains("readback"), "{e}");
+    assert!(b.opens().is_empty());
 }
 
 // ------------------------------------------------------------------ nothing switches it off
