@@ -39,8 +39,13 @@
 //!   the link fails the send). It is answered when the bytes that arrive by the leave step's declared timeout hold an
 //!   answer the machine accepts ([`Machine::accepts_leave_answer`]), and unanswered otherwise. It is never repeated
 //!   and never retried, and its outcome never changes the code of the error: a machine failure keeps its outcome, and
-//!   an error is wrapped in [`DriverError::Left`]. A machine with no mode, one that never entered it, one that left it
-//!   or is leaving it by its own frame, sends nothing more. An event that does not answer the pending step ends the
+//!   an error is wrapped in [`DriverError::Left`]. A machine with no mode, or one that never entered it, sends nothing
+//!   more. A machine that is leaving or has left its mode counts as left only once the core handed its own leave
+//!   frame to the link (R10.19): then nothing more is sent, also when the link failed that send or its answer is
+//!   missing. When the session ends while that frame is still unsent (gated and waiting behind a progress, say, or in
+//!   a batch held back for a re-lock or for cancel frames), the core sends the declared leave frame once by the leave
+//!   above, after the re-lock that is still due (none after a disconnect); no subscribe, cancel or re-lock frame is
+//!   sent a second time. An event that does not answer the pending step ends the
 //!   session with `io` and no leave (the pump broke the core's contract).
 //! * The interrupt of an interruptible run ends the session at a progress point, with the leave above. On the write
 //!   path the last progress of the write (after the machine's `SaveBackup`, its `done` at its `total`) follows the last
@@ -325,8 +330,15 @@ pub(crate) struct Exchange<'a> {
     line: Vec<u8>,
     /// The link's clock at the last confirmed send of a machine's frame.
     sent_at: Millis,
-    /// The machine's mode was entered when the session's leave began: its leave frame follows the re-lock.
+    /// The machine's leave frame is due when the session's leave began: its mode was entered, or it was leaving or
+    /// had left while its own leave frame was still unsent. The leave frame follows the re-lock.
     leave_entered: bool,
+    /// The machine's own leave frame is in its latest batch and not yet handed to the link (gated and waiting, or
+    /// the batch is held back for a re-lock or for cancel frames): a leaving or left mode does not count yet (R10.19).
+    own_leave_unsent: bool,
+    /// The machine's own leave frame was handed to the link once. It stays set: a machine that repeats the frame gets
+    /// none from the core.
+    own_leave_sent: bool,
 }
 
 impl<'a> Exchange<'a> {
@@ -370,6 +382,8 @@ impl<'a> Exchange<'a> {
             line: Vec::new(),
             sent_at: 0,
             leave_entered: false,
+            own_leave_unsent: false,
+            own_leave_sent: false,
         }
     }
 
@@ -400,12 +414,29 @@ impl<'a> Exchange<'a> {
     /// Whether `actions` of the session's machine end its data work: its own leave frame or its end. A failure is
     /// not taken here: it reaches [`Exchange::leave`], which sends the cancel frames before the re-lock.
     fn ends_data_work(&mut self, actions: &[Action]) -> bool {
-        let leave = self.setup.machine.get().leave_frame().map(|l| l.frame);
-        actions.iter().any(|a| match a {
-            Action::Done(_) => true,
-            Action::Send(frame) => leave.as_ref() == Some(frame),
-            _ => false,
-        })
+        actions.iter().any(|a| matches!(a, Action::Done(_))) || self.holds_own_leave(actions)
+    }
+
+    /// Whether `actions` hold the session machine's own declared leave frame.
+    fn holds_own_leave(&mut self, actions: &[Action]) -> bool {
+        let Some(leave) = self.setup.machine.get().leave_frame().map(|l| l.frame) else {
+            return false;
+        };
+        actions
+            .iter()
+            .any(|a| matches!(a, Action::Send(frame) if *frame == leave))
+    }
+
+    /// Whether `frame`, about to be handed to the link, is the session machine's own leave frame of its latest batch.
+    fn is_own_leave(&mut self, frame: &[u8]) -> bool {
+        self.own_leave_unsent
+            && matches!(self.cred, Cred::Off | Cred::Open)
+            && self
+                .setup
+                .machine
+                .get()
+                .leave_frame()
+                .is_some_and(|l| l.frame == frame)
     }
 
     /// Start the re-lock exchange at `now`; `after` goes on once it has ended.
@@ -544,6 +575,11 @@ impl<'a> Exchange<'a> {
     /// A new batch of the machine, produced at `now`: the probe rule, then the gate of the whole batch, then its
     /// steps. A batch with a frame takes the machine's declared pause and repeat along (schema 0.3.9).
     fn batch(&mut self, actions: Vec<Action>, now: Millis) -> Poll<SessionEnd> {
+        // a batch of the session's machine comes only once the earlier one was handed over in full; while a re-lock
+        // runs, the held batch keeps its mark
+        if matches!(self.cred, Cred::Off | Cred::Open) {
+            self.own_leave_unsent = !self.own_leave_sent && self.holds_own_leave(&actions);
+        }
         if let Some(sides) = self.sides_before(&actions) {
             self.sides = sides;
             self.side_clock = now;
@@ -740,6 +776,11 @@ impl<'a> Exchange<'a> {
                         ]);
                         self.after = After::Perform;
                         return self.chore();
+                    }
+                    if self.is_own_leave(frame.bytes()) {
+                        // handed to the link: from here a leaving or left mode counts, also when the send fails
+                        self.own_leave_unsent = false;
+                        self.own_leave_sent = true;
                     }
                     self.state = State::Sending;
                     return Poll::Emit(Step::Send {
@@ -1016,14 +1057,20 @@ impl<'a> Exchange<'a> {
         }
     }
 
-    /// The session ends by `ending`. Nothing else of the batch is emitted. When the machine's mode is entered, a
-    /// subscribing session first sends its cancel frames ([`Exchange::side_next`]); then a due re-lock runs
+    /// The session ends by `ending`. Nothing else of the batch is emitted. When the machine's mode is entered, or it
+    /// is leaving or has left while its own leave frame is still unsent (R10.19), a subscribing session first sends
+    /// the cancel frames still due ([`Exchange::side_next`]); then a due re-lock runs
     /// ([`Exchange::relock_then_leave`]); then the machine's leave frame goes through the gate of the session's path and
-    /// is sent once. When the mode is not entered, only a due re-lock runs and the session ends.
+    /// is sent once. Otherwise only a due re-lock runs and the session ends.
     fn leave(&mut self, ending: Ending) -> Poll<SessionEnd> {
         let machine = self.setup.machine.get();
         let mode = self.mode_before.take().unwrap_or_else(|| machine.mode());
-        self.leave_entered = mode == Mode::Entered;
+        let unsent = std::mem::take(&mut self.own_leave_unsent);
+        self.leave_entered = match mode {
+            Mode::Entered => true,
+            Mode::Leaving | Mode::Left => unsent,
+            Mode::None | Mode::NotEntered => false,
+        };
         self.queue.clear();
         self.ready.clear();
         self.vendor.clear();
