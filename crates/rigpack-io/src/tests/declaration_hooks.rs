@@ -358,6 +358,8 @@ fn a_live_set_is_refused_for_a_hook_that_differs_from_the_dictionary() {
 #[test]
 fn a_restore_is_refused_at_its_write_step_for_a_hook_that_differs_from_the_dictionary() {
     restore_refused::<Dev<RESTORE_EXTRA>>("restore");
+    // a hook that omits the restore declaration is a `pack` error that names the section, not restore-not-declared
+    restore_refused::<Dev<RESTORE_OMIT>>("restore");
     restore_refused::<Dev<LIVE_OMIT>>("live_set");
     restore_refused::<Dev<MIN_OMIT>>("minimum_firmware");
     restore_refused::<Dev<VARIANT_EXTRA>>("variant_set");
