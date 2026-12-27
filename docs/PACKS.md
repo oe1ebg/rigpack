@@ -1935,6 +1935,12 @@ clear its bytes.
 not set, and a note is given when its value differs. A secret that is redacted or absent keeps the base secret. A secret
 in clear is set, with a note. No note holds a secret value. An unknown key is an error.
 
+**Declared effects are not run.** The set edit shares the value validation with `channels_set` and `settings_set`, not
+their side effects. An absent key keeps the base value. When a value that apply sets would fire a declared effect of a
+dependency, the configuration does not name the effect's target, and the effect would change the target's value, apply
+gives a note with the code `effect-not-run` and the path of the target, never a value, a secret target included. There is
+no note when the configuration names the target or when nothing would change.
+
 **One transaction.** The edit core checks references, delete policies, capacity and `min_live` against the result of the
 whole batch. A value equal to the base is no change, so a configuration that changes nothing returns the base bytes.
 

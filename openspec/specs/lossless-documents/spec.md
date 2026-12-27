@@ -112,7 +112,7 @@ Tests: packs/toyclone/tests/integration/main.rs, packs/toypacket/tests/integrati
 - **THEN** the built file differs from the original only in that value
 
 ### Requirement: R5.10 Apply a configuration over a base image
-`Kit::apply(base, config, options)` SHALL return the built bytes with notes, or a refusal with no bytes, changing the base only through the edit kinds add, delete and set in one transaction (ADR 0053). See [PACKS](../../../docs/PACKS.md).
+`Kit::apply(base, config, options)` SHALL return the built bytes with notes, or a refusal with no bytes, changing the base only through the edit kinds add, delete and set in one transaction (ADR 0053). Apply SHALL NOT run declared effects. See [PACKS](../../../docs/PACKS.md).
 
 Tests: crates/rigpack-codec/src/apply_tests.rs, crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-conformance/src/apply.rs, packs/toyclone/tests/integration/main.rs, packs/toypacket/tests/integration/main.rs
 
@@ -163,6 +163,14 @@ Tests: crates/rigpack-codec/src/apply_tests.rs, crates/rigpack-codec/src/edit_te
 #### Scenario: A secret
 - **WHEN** a settable secret is redacted or absent, and when it is in clear
 - **THEN** the first keeps the base secret, the second is set with a note, and no note or error holds a secret value
+
+#### Scenario: A declared effect is not run
+- **WHEN** a set value would fire a declared effect on a target that the configuration does not name, and the effect would change the target
+- **THEN** the target keeps the base value and apply gives a note with a code and the path of the target, never a value; the set edit shares the value validation with `channels_set` and `settings_set`, not their side effects
+
+#### Scenario: No note for a named target or an effect that changes nothing
+- **WHEN** the configuration names the target of the effect, or the effect would leave the target as it is
+- **THEN** apply gives no note for that effect
 
 #### Scenario: A value that means not set
 - **WHEN** an unset_value field is absent, and when it holds the not-set value

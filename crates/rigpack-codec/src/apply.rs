@@ -34,6 +34,9 @@ pub mod code {
     pub const FIRMWARE: &str = "firmware-differs";
     /// A secret in clear was set.
     pub const SECRET_SET: &str = "secret-set";
+    /// A value that apply sets would fire a declared effect on a target that the configuration does not name, and
+    /// the effect would change the target. Apply does not run the effect: the target keeps the value of the base.
+    pub const EFFECT_NOT_RUN: &str = "effect-not-run";
 }
 
 /// What [`Kit::apply`] gives.
@@ -155,6 +158,19 @@ struct Ctx<'a> {
     deletes: Vec<Edit>,
     entry_sets: Vec<Edit>,
     record_sets: BTreeMap<String, Map<String, Value>>,
+    /// The record of each section that a value is set in, and the keys that the configuration names there.
+    record_of: BTreeMap<String, String>,
+    named: BTreeMap<String, BTreeSet<String>>,
+    /// The sets of table entries: where, the record, the values set, the keys named, the entry of the base.
+    entry_effects: Vec<EntrySet>,
+}
+
+struct EntrySet {
+    path: String,
+    record: String,
+    set: Map<String, Value>,
+    named: Map<String, Value>,
+    current: Map<String, Value>,
 }
 
 fn matches(pattern: &str, path: &[String]) -> bool {
@@ -239,6 +255,12 @@ impl<'a> Ctx<'a> {
     fn leaf(&mut self, path: &[String], cfg: &Value, base: Option<&Value>) -> Result<()> {
         let key = leaf_name(path).to_owned();
         let section = path.first().cloned().unwrap_or_default();
+        if let Some((_, parent)) = path.split_last() {
+            self.named
+                .entry(dotted(parent))
+                .or_default()
+                .insert(key.clone());
+        }
         if is_tail(&key) {
             self.note(code::IGNORED, path, "a tail key is ignored");
             return Ok(());
@@ -294,6 +316,11 @@ impl<'a> Ctx<'a> {
         let Some((parent, name)) = path.split_last().map(|(l, p)| (dotted(p), l.clone())) else {
             return Ok(());
         };
+        if let Some(f) = fields.first() {
+            self.record_of
+                .entry(parent.clone())
+                .or_insert_with(|| f.record.clone());
+        }
         self.record_sets
             .entry(parent)
             .or_default()
@@ -351,6 +378,53 @@ impl<'a> Ctx<'a> {
                 Ok(())
             }
             _ => self.leaf(path, cfg, base),
+        }
+    }
+
+    /// A note for each declared effect that a set value would fire on a target that the configuration does not name,
+    /// when the effect would change the target. The effect is found, never applied. A note names the path of the
+    /// target and no value (ADR 0050).
+    fn effect_notes(&mut self) {
+        let mut found: Vec<String> = Vec::new();
+        let mut check = |spec: &Spec,
+                         prefix: &str,
+                         record: &str,
+                         set: &Map<String, Value>,
+                         named: &Map<String, Value>,
+                         current: &Map<String, Value>| {
+            let pairs: Vec<(String, Value)> =
+                set.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            for a in crate::dependencies::side_effects(spec, record, &pairs, named, current) {
+                found.push(format!("{prefix}.{}", a.target));
+            }
+        };
+        for e in &self.entry_effects {
+            check(self.spec, &e.path, &e.record, &e.set, &e.named, &e.current);
+        }
+        for (parent, set) in &self.record_sets {
+            let Some(record) = self.record_of.get(parent) else {
+                continue;
+            };
+            let named: Map<String, Value> = self
+                .named
+                .get(parent)
+                .into_iter()
+                .flatten()
+                .map(|k| (k.clone(), Value::Null))
+                .collect();
+            let current = get(self.base, &split(parent))
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            check(self.spec, parent, record, set, &named, &current);
+        }
+        for path in found {
+            self.notes.push(Note::secret(
+                code::EFFECT_NOT_RUN,
+                path,
+                "a declared effect of a set value is not run and the target keeps its value"
+                    .to_owned(),
+            ));
         }
     }
 
@@ -457,6 +531,13 @@ impl<'a> Ctx<'a> {
                     let set =
                         self.entry_values(t, &id_key, m, Some(&base_list[bpos]), &shape, pos)?;
                     if !set.is_empty() {
+                        self.entry_effects.push(EntrySet {
+                            path: format!("{}.{pos}", t.path),
+                            record: t.record.clone(),
+                            set: set.clone(),
+                            named: m.clone(),
+                            current: base_list[bpos].as_object().cloned().unwrap_or_default(),
+                        });
                         self.entry_sets.push(Edit::Set {
                             target: SetTarget::Entry {
                                 table: t.key.clone(),
@@ -679,6 +760,9 @@ impl Kit {
             deletes: Vec::new(),
             entry_sets: Vec::new(),
             record_sets: BTreeMap::new(),
+            record_of: BTreeMap::new(),
+            named: BTreeMap::new(),
+            entry_effects: Vec::new(),
         };
         let Value::Object(top) = &cfg else {
             return Err(refuse("the configuration is not an object"));
@@ -715,6 +799,7 @@ impl Kit {
                 }
             }
         }
+        cx.effect_notes();
         let mut edits = std::mem::take(&mut cx.deletes);
         edits.append(&mut cx.adds);
         edits.append(&mut cx.entry_sets);
