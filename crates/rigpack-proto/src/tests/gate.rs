@@ -829,6 +829,39 @@ fn checksum_and_payload_spans_that_leave_the_frame_do_not_match() {
     assert_eq!(admits(&g, &rd(0, 4)), "r_block");
 }
 
+/// Schema 1.2.0 admits two checksum kinds that the kit does not compute yet (issue 473): the rules and the protocol
+/// refuse them at load, whatever version the dictionary declares, also in a layout that no entry names.
+#[test]
+fn the_loader_refuses_the_checksum_kinds_that_the_kit_does_not_check() {
+    for version in ["1.1.0", "1.2.0"] {
+        for ck in [
+            json!({"kind": "ones16", "start": 0, "end": -2, "at": -2, "byte_order": "be"}),
+            json!({"kind": "inv_sum8_plus", "start": 0, "end": -1, "at": -1, "constant": 1}),
+        ] {
+            let mut v = demo_json();
+            v["schema_version"] = json!(version);
+            let mut unused = layout_mut(&mut v, "blk_req").clone();
+            unused["key"] = json!("unused");
+            unused["checksum"] = ck.clone();
+            v["frame_layouts"].as_array_mut().unwrap().push(unused);
+            for e in [
+                Rules::load(&v).unwrap_err(),
+                crate::Protocol::from_value(&v).unwrap_err(),
+            ] {
+                let ProtoError::Rules { id, message } = e else {
+                    panic!("not refused by the rules check: {e:?}")
+                };
+                let kind = ck["kind"].as_str().unwrap();
+                assert_eq!(id, "unused");
+                assert!(
+                    message.starts_with(&format!("the checksum kind {kind} is not supported yet")),
+                    "{version}: {message}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_nested_payload_that_does_not_parse_does_not_match() {
     let g = variant(Read, |v| {

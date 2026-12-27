@@ -794,8 +794,10 @@ answer the first frame late (`FakeRadio::with_first_answer_delay`), lose the ans
 A machine that enters a mode of the radio reports it through `Machine::mode` (`Mode::NotEntered`, `Entered`, `Leaving`,
 `Left`; the default `Mode::None` means no mode), builds its leave frame in `Machine::leave_frame` and checks the answer
 to it in `Machine::accepts_leave_answer` (ADR 0033, WP14). After a session that entered the mode ends in an error, an
-interrupt or a disconnect, the session core sends that frame once through the gate of the session's path. A machine
-that never reports a mode is unchanged. The toypacket machines report their mode; a made-up password request at the
+interrupt or a disconnect, the session core sends that frame once through the gate of the session's path. The leave
+frame must be the same bytes each time in a session, in `Machine::leave_frame` and in the machine's own leave step: the
+core finds the machine's unsent leave frame by its bytes (R10.19). A machine that never reports a mode is unchanged.
+The toypacket machines report their mode; a made-up password request at the
 enter step (`FakeRadio::asking_for_password`) ends the machine at that step with a refusal and then the leave.
 
 ### Radio-started read (schema 0.3.10, ADR 0032)
@@ -937,7 +939,9 @@ mark. `docs/SAFETY.md` has the invariants.
 - **`frame_layouts`**: named layouts for structured matchers. `binary`: fields (`name`, `offset`, `width` 1, 2 or 4,
   `byte_order`), an optional `length` field with an `adjust` (frame length = value + adjust), an optional `checksum`
   (`sum8`: the byte at `at` is the sum of `start`..`end`, modulo 256) and an optional `payload` span with a nested
-  `layout`. Negative offsets of the checksum and payload count from the end. `text`: `terminator`, `separator` and
+  `layout`. Schema 1.2.0 also admits the checksum kinds `ones16` (with `byte_order`) and `inv_sum8_plus` (with
+  `constant`); the schema states their arithmetic. The loader refuses both, because the kit does not check them yet (issue
+  473). Negative offsets of the checksum and payload count from the end. `text`: `terminator`, `separator` and
   `value_type` (`text` or `decimal`); the fields are `key` and `value`.
 - **`read_allowlist`, `write_set`, `deny`**: entries with a unique `id` (unique across the four lists) and a `match`:
   `literal` (`bytes`, hex, whole frame), `regex` (`pattern`, the portable subset: printable ASCII, `.`, groups, `|`,
