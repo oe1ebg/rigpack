@@ -56,7 +56,11 @@ pub enum SetTarget {
     /// The entry at `index` of a table: its position, its slot or its place in the list of an id table.
     Entry { table: String, index: usize },
     /// The record at the document path `path` (dotted, a list element by its number).
-    Record { path: String },
+    /// `record` names the spec record of the fields, when it is known; the values are then checked against it.
+    Record {
+        path: String,
+        record: Option<String>,
+    },
 }
 
 impl Edit {
@@ -95,7 +99,7 @@ impl Edit {
             }
             Edit::Set { target, .. } => match target {
                 SetTarget::Entry { table, .. } => table,
-                SetTarget::Record { path } => path,
+                SetTarget::Record { path, .. } => path,
             },
         }
     }
@@ -885,7 +889,7 @@ impl<'a> Engine<'a> {
                 p.push(at.to_string());
                 (p, Some(t.record.as_str()), Some(t.key.clone()))
             }
-            SetTarget::Record { path } => (split(path), None, None),
+            SetTarget::Record { path, record } => (split(path), record.as_deref(), None),
         };
         if let Some(tk) = &table {
             if let Some(b) = self.batch.as_mut() {

@@ -314,7 +314,10 @@ fn set_entry(index: usize, values: Value) -> Edit {
 
 fn set_record(path: &str, values: Value) -> Edit {
     Edit::Set {
-        target: crate::edit::SetTarget::Record { path: path.into() },
+        target: crate::edit::SetTarget::Record {
+            path: path.into(),
+            record: None,
+        },
         values: values.as_object().unwrap().clone(),
     }
 }

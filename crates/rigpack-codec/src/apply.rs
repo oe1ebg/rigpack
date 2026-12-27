@@ -806,8 +806,9 @@ impl Kit {
         edits.append(&mut cx.adds);
         edits.append(&mut cx.entry_sets);
         for (path, values) in std::mem::take(&mut cx.record_sets) {
+            let record = cx.record_of.get(&path).cloned();
             edits.push(Edit::Set {
-                target: SetTarget::Record { path },
+                target: SetTarget::Record { path, record },
                 values,
             });
         }
