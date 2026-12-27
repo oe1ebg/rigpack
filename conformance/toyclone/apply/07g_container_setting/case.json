@@ -1,0 +1,6 @@
+{
+ "base": "base.tcx",
+ "config": "config.json",
+ "expect": "expected.bin",
+ "notes": "expected.notes.json"
+}

@@ -9,7 +9,7 @@ Secret fields keep secret values out of every export, log, error and finding. A 
 ### Requirement: R20.1 Secrets are redacted in every export
 A field or region that the dictionary marks secret SHALL be redacted in every export.
 
-Tests: crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-codec/src/dump_tests.rs, crates/rigpack-codec/src/doc_schema_tests.rs, packs/toyclone/tests/integration/main.rs
+Tests: crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-codec/src/dump_tests.rs, crates/rigpack-codec/src/doc_schema_tests.rs, packs/toyclone/tests/integration/main.rs, crates/rigpack-codec/src/apply_tests.rs
 
 #### Scenario: A plain export
 - **WHEN** a `toyclone` file with a lock code is exported plain
@@ -71,7 +71,7 @@ Tests: crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-codec/src/secrets.
 ### Requirement: R20.6 Secrets never appear in logs, errors or findings
 A secret value SHALL NOT appear in a log, an error or a finding.
 
-Tests: packs/toyclone/tests/integration/main.rs, crates/rigpack-codec/src/format/walker_tests.rs, crates/rigpack-codec/src/mask_tests.rs, crates/rigpack-codec/src/check/accounting_tests.rs, crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-cli/tests/integration/docs.rs, crates/rigpack-cli/tests/integration/secret_outputs.rs
+Tests: packs/toyclone/tests/integration/main.rs, crates/rigpack-codec/src/format/walker_tests.rs, crates/rigpack-codec/src/mask_tests.rs, crates/rigpack-codec/src/check/accounting_tests.rs, crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/pack_tests.rs, crates/rigpack-cli/tests/integration/docs.rs, crates/rigpack-cli/tests/integration/secret_outputs.rs, crates/rigpack-codec/src/apply_tests.rs
 
 #### Scenario: No output holds the lock code
 - **WHEN** every export, error, finding and debug text of the `toyclone` secret fixtures is searched for the lock code
@@ -88,7 +88,7 @@ Tests: packs/toyclone/tests/integration/main.rs, crates/rigpack-codec/src/format
 ### Requirement: R20.7 Import accepts a secret in clear
 Import SHALL accept a document that holds a secret as a plain value, with no redacted marker, without a secrets document and without an original file. The built file SHALL hold the given value.
 
-Tests: crates/rigpack-codec/src/pack_tests.rs, packs/toyclone/tests/integration/main.rs
+Tests: crates/rigpack-codec/src/pack_tests.rs, packs/toyclone/tests/integration/main.rs, crates/rigpack-codec/src/apply_tests.rs
 
 #### Scenario: A lock code in clear
 - **WHEN** a `toyclone` document with its lock code set to a plain value is imported without a secrets source

@@ -53,10 +53,6 @@
   "volume": 3
  },
  "source": {
-  "file": {
-   "sha256": "0a75f660e8eda6bcda0a01e8d00c368fd1e6ba2fab9588428231ecc77810da75",
-   "size": 154
-  },
   "format": "tp_container"
  },
  "zones": [

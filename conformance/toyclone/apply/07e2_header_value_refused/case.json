@@ -1,0 +1,7 @@
+{
+ "base": "base.tcimg",
+ "config": "config.json",
+ "refused": [
+  "header.serial"
+ ]
+}

@@ -1,0 +1,58 @@
+{
+ "block": {
+  "note": "Linked one"
+ },
+ "header": {
+  "magic": "TCLK",
+  "model": "TC1B"
+ },
+ "layout": "main",
+ "pack": "toyclone",
+ "radio": "TC-1",
+ "slots": [
+  {
+   "in_use": 1,
+   "index": 0,
+   "label": "Alfa",
+   "next": 9,
+   "prev": 4,
+   "slot": 1
+  },
+  {
+   "in_use": 0,
+   "index": 1,
+   "label": "Brav",
+   "next": 0,
+   "prev": 0,
+   "slot": 2
+  },
+  {
+   "in_use": 1,
+   "index": 2,
+   "label": "Mike",
+   "next": 4,
+   "prev": 1,
+   "slot": 3
+  },
+  {
+   "in_use": 1,
+   "index": 3,
+   "label": "Zulu",
+   "next": 1,
+   "prev": 3,
+   "slot": 4
+  }
+ ],
+ "source": {
+  "format": "tc_linked"
+ },
+ "trailer": {
+  "pin": {
+   "redacted": true
+  }
+ },
+ "words": {
+  "gain": 100000,
+  "step": 250
+ }
+}

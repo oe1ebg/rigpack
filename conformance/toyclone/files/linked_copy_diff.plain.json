@@ -32,10 +32,6 @@
   }
  ],
  "source": {
-  "file": {
-   "sha256": "2b2625f91d0e49451efc53af787ffccaaaf0f0037079894965ffb3249cf6b52b",
-   "size": 82
-  },
   "format": "tc_linked"
  },
  "trailer": {

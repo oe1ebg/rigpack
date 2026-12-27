@@ -162,12 +162,14 @@ fn export_then_build_over_the_file_is_byte_identical() {
     ready();
     let a = blank();
     let tpl = Source::Bytes(a.clone());
-    for lossless in [true, false] {
-        let doc = export(&a, lossless, &Default::default()).unwrap();
-        let built = build(&doc, Some(&tpl), None, false, &Default::default()).unwrap();
-        assert_eq!(built.data, a, "lossless {lossless}");
-        assert_eq!(built.facts["errors"], 0);
-    }
+    let doc = export(&a, true, &Default::default()).unwrap();
+    let built = build(&doc, Some(&tpl), None, false, &Default::default()).unwrap();
+    assert_eq!(built.data, a);
+    assert_eq!(built.facts["errors"], 0);
+    // the plain export lists only the live slots: a template does not take it (R5.11); apply does
+    let plain = export(&a, false, &Default::default()).unwrap();
+    let e = build(&plain, Some(&tpl), None, false, &Default::default()).unwrap_err();
+    assert!(e.message.contains("apply"), "{}", e.message);
 }
 
 #[test]
@@ -403,7 +405,11 @@ fn a_document_with_redacted_secrets_needs_its_file_and_must_be_lossless() {
     let plain = export(&bytes, false, &Default::default()).unwrap();
     let e = channels_get(&plain, Some(&bytes), "tc.channels").unwrap_err();
     assert_eq!(e.kind, "document");
-    assert!(e.message.contains("lossless"), "{}", e.message);
+    assert!(
+        e.message.contains("lossless") || e.message.contains("apply"),
+        "{}",
+        e.message
+    );
     assert_eq!(
         channels_get(&json!(1), None, "tc.channels")
             .unwrap_err()

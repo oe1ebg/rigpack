@@ -1902,6 +1902,63 @@ document value, a built byte, a check result or an edit result. File-only column
 one of them declares `schema_version` 1.1.0 or higher; the loader refuses an older file and names the field, the
 property and the needed version. toyclone and toypacket carry made-up sample values.
 
+## 19. Apply a configuration over a base image (ADR 0053)
+
+`Kit::apply(base, config, options)` applies a plain document over a parsed base image. It is a different job from import.
+Import builds a file from a document. Apply changes the base and keeps everything else of the base. A pack declares
+nothing new for it: apply reads the `tables`, the `settings` section, the regions and the secret declarations that the
+pack has. Apply never calls the template merge. It changes the base only through the edit kinds add, delete and set, in
+one transaction, so a refusal gives no bytes.
+
+**The envelope.** The document must name the pack, the model and the layout, and each must equal the base. A different
+firmware gives a note. Apply never sets the model or the firmware.
+
+**Which fields are set (decision 6).** Apply sets a field only where the pack declares data: a declared table, the
+`settings` section, or a record of a region of kind `decoded`. It does not set a field of a record in a `structure`
+region, whatever section its key is in. It does not set a record that lies in regions of both kinds, a record with no
+region, or a field that a region names in `links`. The region of a record comes from the dictionary first. Without one,
+the region found at run time decides. `structure` wins when the sources differ. For a field that is not set, an equal
+value or an absent key has no effect. A different value is refused, and the error names the key.
+
+**The cost of decision 6.** Apply does not set a user value that the pack keeps in a header region. In the synthetic
+packs and the worked example these are the header user values: beep, backlight, region code and PIN. A product that wants
+them settable declares them in a `decoded` region (the device-owned keyword is a follow-up, issue 479).
+
+**Tables are complete.** A table in the configuration lists every entry the result must hold. An absent table stays
+byte-identical. Entries match by the declared identity: position, slot (`index`) or id. An entry that the base has is
+set in place: absent keys keep the base values and undecoded bits do not change. An entry that the base lacks is added,
+and a missing field key is an error. A base entry that the configuration does not name is deleted, and references to it
+follow their delete policy. In a slot table, a listed entry is live. A deleted slot becomes a stale slot: apply does not
+clear its bytes.
+
+**Other values.** An absent key keeps the base value. A list outside a table is replaced as a whole. A derived field is
+not set, and a note is given when its value differs. A secret that is redacted or absent keeps the base secret. A secret
+in clear is set, with a note. No note holds a secret value. An unknown key is an error.
+
+**Declared effects are not run.** The set edit shares the value validation with `channels_set` and `settings_set`, not
+their side effects. An absent key keeps the base value. When a value that apply sets would fire a declared effect of a
+dependency, the configuration does not name the effect's target, and the effect would change the target's value, apply
+gives a note with the code `effect-not-run` and the path of the target, never a value, a secret target included. There is
+no note when the configuration names the target or when nothing would change.
+
+**One transaction.** The edit core checks references, delete policies, capacity and `min_live` against the result of the
+whole batch. A value equal to the base is no change, so a configuration that changes nothing returns the base bytes.
+
+**Two plain forms.** The configuration form is the plain document that `Kit::export` writes (and so the CLI, Python and
+wasm export). It has no tail keys (`*_tail_hex`) and no `source.file`. A slot table lists only its live entries, each with
+`index`, and has no liveness list. The full plain form is the document that `Parsed::export` writes. Diff, convert, the
+template merge, defaults and the edit API read the full form. One kit function trims the full form, driven by the `tables`
+of the pack. Pack code holds no filter of its own.
+
+**Import refuses a short slot table.** A plain document that lists fewer entries of a slot table than the table holds
+would land its entries on the wrong slots. Import refuses it, with a message that names apply. Without a template,
+`Kit::import` refuses every short slot table. Over a template, the merge refuses it before the merge runs, only when an
+entry of the table carries `index`. A short slot table with no `index` in any entry keeps the positional merge. A
+document that lists every slot builds as before.
+
+**Use the base from the unit.** Apply keeps what it does not set from the base. For a real unit, use a base from that
+unit's own read. A base from another unit carries that unit's header values, stale slots and secrets.
+
 ## The reference packs
 
 `toyclone` is the synthetic pack for file formats and the block-clone protocol. K1 delivers its formats and check rules;

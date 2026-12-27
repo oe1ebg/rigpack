@@ -23,5 +23,5 @@ fn the_kit_with_both_synthetic_packs_is_valid() {
 fn every_template_and_convert_case_passes_through_the_shared_harness() {
     let s = rigpack_conformance::convert::run(&KIT, &root());
     assert!(s.merges >= 5 && s.defaults >= 4 && s.converts >= 3, "{s:?}");
-    assert!(s.refused >= 3, "{s:?}");
+    assert!(s.refused >= 5, "{s:?}");
 }

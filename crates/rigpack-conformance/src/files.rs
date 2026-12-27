@@ -109,6 +109,19 @@ pub fn export(parsed: &Parsed, mode: ExportMode) -> Value {
     parsed.export(ExportOptions { mode }).unwrap()
 }
 
+/// The plain document of a parsed file as the kit exports it: the configuration form (R5.3). [`export`] gives the full
+/// plain form that the kit reads inside.
+pub fn kit_export(kit: &Kit, parsed: &Parsed) -> Value {
+    kit.export(
+        parsed,
+        ExportOptions {
+            mode: ExportMode::Plain,
+        },
+        &Default::default(),
+    )
+    .unwrap()
+}
+
 /// An import of `doc` through `kit` with the secrets from `secrets` and default options otherwise.
 pub fn import_with(
     kit: &Kit,
@@ -296,7 +309,7 @@ impl Runner<'_> {
     fn documents(&self, name: &str, path: &Path, bytes: &[u8]) {
         let parsed = self.kit.parse(bytes).unwrap();
         assert_same(
-            &b64z_normalised(&export(&parsed, ExportMode::Plain)),
+            &b64z_normalised(&kit_export(self.kit, &parsed)),
             &b64z_normalised(&sidecar(path, "plain.json")),
             &format!("{name}: plain document"),
         );
@@ -315,7 +328,31 @@ impl Runner<'_> {
             sidecar(path, "secrets.json"),
             "{name}: secrets document"
         );
-        // a plain export imports to a file with the same plain document
+        // a plain export of a slot table applies over its own file to the same bytes (R5.10); another format keeps the
+        // round trip: a plain export imports to a file with the same plain document
+        let spec = self.kit.pack(&parsed.detected().pack).unwrap().spec();
+        let plain = kit_export(self.kit, &parsed);
+        let slots = spec
+            .tables
+            .iter()
+            .any(|t| t.identity == rigpack_spec::Identity::Slot && plain.get(&t.path).is_some());
+        if slots {
+            match self.kit.apply(&parsed, &plain, &Default::default()) {
+                Ok(rigpack_codec::ApplyOutcome::Applied { bytes: built, .. }) => {
+                    assert_eq!(
+                        built, bytes,
+                        "{name}: apply of the plain export over its file"
+                    );
+                    return;
+                }
+                Ok(rigpack_codec::ApplyOutcome::Refused(f)) => {
+                    panic!("{name}: apply refused: {f:?}")
+                }
+                // a format with a form that apply has no rule for keeps the round trip
+                Err(e) if e.to_string().contains("attribute table") => {}
+                Err(e) => panic!("{name}: apply: {e}"),
+            }
+        }
         let plain = export(&parsed, ExportMode::Plain);
         let rebuilt = self
             .import(&plain, SecretsSource::Original(parsed.secrets()))

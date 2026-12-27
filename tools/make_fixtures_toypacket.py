@@ -1253,6 +1253,159 @@ def edit(data, at, value):
     return bytes(b)
 
 
+def config_form(doc, slot_tables=()):
+    """The configuration form of a plain document (R5.3): no tail keys, no source.file, and a table with slot identity
+    lists only its live entries, each with its index, without its liveness list. `slot_tables` is a list of
+    (table path, liveness path)."""
+    def strip(v):
+        if isinstance(v, dict):
+            return {k: strip(x) for k, x in v.items() if not k.endswith('_tail_hex')}
+        if isinstance(v, list):
+            return [strip(x) for x in v]
+        return v
+    out = strip(doc)
+    out.get('source', {}).pop('file', None)
+    for path, live in slot_tables:
+        section, key = live.split('.')
+        used = doc[section][key]
+        out[path] = [dict(e, index=i) for i, e in enumerate(doc[path]) if i in used]
+        out[section].pop(key)
+    return out
+
+
+# ---------------------------------------------------------------------------------------------- apply cases (ADR 0053)
+
+def apply_fixtures(images):
+    """The cases of conformance/toypacket/apply/: a configuration over a base file with the expected bytes and notes, or
+    the words that a refusal names. The expected bytes come from the builders of this file."""
+    files = {}
+
+    def put(path, obj):
+        if not isinstance(obj, bytes):
+            obj = (json.dumps(obj, indent=1, sort_keys=True, ensure_ascii=False) + '\n').encode('utf-8')
+        files['toypacket/apply/' + path] = obj
+
+    def case(name, base_name, base, config, expect=None, notes=(), refused=None):
+        spec = {'base': base_name, 'config': 'config.json'}
+        put(name + '/' + base_name, base)
+        put(name + '/config.json', config)
+        if refused is not None:
+            spec['refused'] = refused
+        else:
+            spec.update(expect='expected.bin', notes='expected.notes.json')
+            put(name + '/expected.bin', expect)
+            put(name + '/expected.notes.json', list(notes))
+        put(name + '/case.json', spec)
+
+    def note(code, path, text):
+        return {'code': code, 'path': path, 'from': None, 'to': None, 'text': text}
+
+    def plain(im, data, fmt='tp_image', head=None):
+        return config_form(image_doc(im, data, fmt, head)[0])
+
+    def with_items(im, name, items):
+        out = clone(im)
+        out['tables'] = [(n, sz, items if n == name else its) for n, sz, its in out['tables']]
+        return out
+
+    def items_of(im, name):
+        return next(its for n, _, its in im['tables'] if n == name)
+
+    a = images['image_a_basic']
+    ab = image_bytes(a)
+    chans = items_of(a, 'channels')
+    zones = items_of(a, 'zones')
+    new = chan(433900, 'Newc', 1, 1, 20)
+    # t01 a channel is set in place
+    cfg = plain(a, ab)
+    cfg['channels'][1]['name'] = 'Rela'
+    case('t01_set_in_place', 'base.tpimg', ab, cfg,
+         image_bytes(with_items(a, 'channels', [chans[0], dict(chans[1], name='Rela')] + chans[2:])))
+    # t02 7a a field names an entry that the same configuration adds
+    cfg = plain(a, ab)
+    cfg['channels'].append(doc_item('channels', 4, new, 16))
+    cfg['zones'][1]['first_channel'] = 4
+    im2 = with_items(a, 'channels', chans + [new])
+    im2 = with_items(im2, 'zones', [zones[0], dict(zones[1], first=4)])
+    case('t02_7a_reference_to_new_entry', 'base.tpimg', ab, cfg, image_bytes(im2))
+    # t03 7b a delete whose only referrer the configuration points elsewhere is accepted
+    cfg = plain(a, ab)
+    cfg['channels'] = cfg['channels'][:3]
+    cfg['zones'][1]['first_channel'] = 0
+    im2 = with_items(a, 'channels', chans[:3])
+    im2 = with_items(im2, 'zones', [zones[0], dict(zones[1], first=0)])
+    case('t03_7b_delete_with_referrer_changed', 'base.tpimg', ab, cfg, image_bytes(im2))
+    # t04 7b the delete policy refuses a delete whose referrer the configuration leaves alone
+    cfg = plain(a, ab)
+    cfg['channels'] = cfg['channels'][:3]
+    case('t04_7b_delete_policy_refuses', 'base.tpimg', ab, cfg, refused=['first_channel'])
+    # t05 a table below min_live is refused
+    cfg = plain(a, ab)
+    cfg['channels'] = []
+    cfg['zones'][1]['first_channel'] = 0
+    cfg['zones'][0]['first_channel'] = 0
+    case('t05_min_live', 'base.tpimg', ab, cfg, refused=['must keep'])
+    # t06 7c a derived field is not set, and a note says so
+    d = images['image_d_lists']
+    db = image_bytes(d)
+    cfg = plain(d, db)
+    cfg['lists'][0]['size'] = 99
+    cfg['channels'][1]['name'] = 'Rela'
+    d2 = clone(d)
+    items_of(d2, 'channels')[1]['name'] = 'Rela'
+    case('t06_7c_derived_field', 'base.tpimg', db, cfg, image_bytes(py_derive(d2)),
+         [note('derived-not-set', 'lists.0.size', 'a derived value is not set')])
+    # t07 an entry of an id table is deleted, another is added; the delete policy follows the references
+    cfg = plain(d, db)
+    cfg['lists'] = [e for e in cfg['lists'] if e['id'] != 2]
+    cfg['lists'].append({'id': 9, 'name': 'Zeta', 'members': [2], 'priority': 0})
+    d2 = clone(d)
+    lists = [it for it in items_of(d2, 'lists') if it['id'] != 2] + [py_item(id=9, name='Zeta', members=[2])]
+    lists.sort(key=lambda it: it['name'])
+    d2 = with_items(d2, 'lists', lists)
+    items_of(d2, 'index')[0]['home_list'] = 0
+    case('t07_id_table_delete_and_add', 'base.tpimg', db, cfg, image_bytes(py_derive(d2)))
+    # t08 7d a field of a record that the format finds at run time: a zone value; a list of another length is refused
+    cfg = plain(a, ab)
+    cfg['zones'][0]['name'] = 'Near'
+    case('t08_7d_zone_value', 'base.tpimg', ab, cfg,
+         image_bytes(with_items(a, 'zones', [dict(zones[0], name='Near'), zones[1]])))
+    cfg = plain(a, ab)
+    cfg['zones'] = cfg['zones'][:1]
+    case('t08b_7d_zone_list_other_length', 'base.tpimg', ab, cfg, refused=['zones'])
+    # t09 7e a header value and a directory value are not set
+    cfg = plain(a, ab)
+    cfg['header']['magic'] = 'XXXX'
+    case('t09a_7e_header_magic', 'base.tpimg', ab, cfg, refused=['header.magic'])
+    cfg = plain(a, ab)
+    cfg['directory'][0]['record_size'] = 17
+    case('t09b_7e_directory_record_size', 'base.tpimg', ab, cfg, refused=['directory.0.record_size'])
+    nb = named_bytes(*NAMED_FIXTURES['named_a'])
+    cfg = config_form(named_docs(nb, *NAMED_FIXTURES['named_a'])[0])
+    cfg['header']['pin'] = 1111
+    case('t09c_7e_secret_in_structure_header', 'base.tpn', nb, cfg, refused=['header.pin'])
+    # t10 an equal value of a field that is not set has no effect; a firmware that differs is a note (7h)
+    cfg = plain(a, ab)
+    cfg['header']['firmware'] = '1.99'
+    case('t10_7h_firmware_differs', 'base.tpimg', ab, cfg, ab,
+         [note('firmware-differs', 'header.firmware', 'the firmware differs from the base')])
+    case('t11_nothing_changes', 'base.tpimg', ab, plain(a, ab), ab)
+    # t12 7g a sealed file and a container file: a zone value and a setting are set
+    a2 = with_items(a, 'zones', [dict(zones[0], name='Near'), zones[1]])
+    a2['tables'] = [(n, sz, [dict(its[0], volume=3)] if n == 'settings' else its) for n, sz, its in a2['tables']]
+    sealed = sealed_bytes(ab, 0x1234, 1)
+    cfg = plain(a, sealed, 'tp_sealed', {'magic': 'TPKS', 'unit': 0x1234, 'mode': 1})
+    cfg['zones'][0]['name'] = 'Near'
+    cfg['settings']['volume'] = 3
+    case('t12a_7g_sealed_file', 'base.tps', sealed, cfg, sealed_bytes(image_bytes(a2), 0x1234, 1))
+    cont = container_bytes(ab, 1, compress(ab))
+    cfg = plain(a, cont, 'tp_container', {'magic': 'TPKC', 'version': 1})
+    cfg['zones'][0]['name'] = 'Near'
+    cfg['settings']['volume'] = 3
+    case('t12b_7g_container_file', 'base.tpc', cont, cfg, container_bytes(image_bytes(a2), 1, compress(image_bytes(a2))))
+    return files
+
+
 def build_fixtures():
     """-> {path relative to conformance/: bytes}"""
     files = {}
@@ -1264,7 +1417,7 @@ def build_fixtures():
         base = 'toypacket/files/' + name
         plain, lossless, secrets = docs
         files[base + ext] = data
-        put_json(base + '.plain.json', plain)
+        put_json(base + '.plain.json', config_form(plain))
         put_json(base + '.lossless.json', lossless)
         put_json(base + '.secrets.json', secrets)
         put_json(base + '.detect.json', detect)
@@ -1380,6 +1533,7 @@ def build_fixtures():
            'the stored 8-bit sum is one too high',
            [finding('structure', 'tp_sealed', 7, 'tp_sealed.header', 'sum differs')])
     files.update(edit_cases(images))
+    files.update(apply_fixtures(images))
     files.update(api_edit_cases(images))
     for name, state in TAGGED_FIXTURES.items():
         im = tagged_image(*state)

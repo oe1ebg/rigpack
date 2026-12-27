@@ -446,8 +446,25 @@ fn named_reference(ctx: &SchemaCtx, f: &Field, base: Value) -> Value {
 
 /// The keys of the fields that a plain export may leave out: ring and self-index links of a model that regenerates
 /// them, and first-characters fields.
-fn optional_keys(spec: &Spec) -> BTreeSet<&str> {
+fn optional_keys(spec: &Spec, lossless: bool) -> BTreeSet<&str> {
     let mut s = BTreeSet::new();
+    // the plain export lists only the live entries of a slot table and leaves out its liveness list (R5.3)
+    if !lossless {
+        for t in spec
+            .tables
+            .iter()
+            .filter(|t| t.identity == rigpack_spec::Identity::Slot)
+        {
+            let name = t.live.as_deref().and_then(|l| l.rsplit('.').next());
+            for f in spec
+                .fields
+                .iter()
+                .filter(|f| f.ty == "bitmap" && f.doc_key.as_deref() == name)
+            {
+                s.insert(f.key.as_str());
+            }
+        }
+    }
     for r in &spec.regions {
         if let Some(l) = &r.links {
             if let Some(ring) = &l.ring {
@@ -475,7 +492,7 @@ fn is_seed(spec: &Spec, f: &Field) -> bool {
 /// left out; a lossless document carries it as hex. In a lossless document every record may hold `unknown_hex`.
 pub fn record_obj(ctx: &SchemaCtx, record: &str) -> Result<Obj> {
     let mut obj = Obj::new();
-    let optional = optional_keys(ctx.spec);
+    let optional = optional_keys(ctx.spec, ctx.lossless);
     // keys that are the parts of one string
     let mut parts: BTreeSet<String> = BTreeSet::new();
     for f in ctx.spec.record_fields(record) {

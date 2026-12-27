@@ -155,6 +155,10 @@ impl Kit {
             options: options::resolve(p.id(), p.options(), given)?,
             ..ImportOptions::default()
         };
+        // a short slot table whose entries carry their slot cannot be laid over a template by position (R5.11)
+        if let Some((table, true)) = crate::apply::short_slot_table(p.spec(), doc) {
+            return Err(crate::apply::short_table_error(&table));
+        }
         let merged = merged_document(p.spec(), template, doc)?;
         let (bytes, notes) = f.import_with_notes(&merged, &import, None)?;
         Ok((bytes, notes))

@@ -1,0 +1,37 @@
+{
+ "header": {
+  "backlight": "low",
+  "beep": true,
+  "build": 4242,
+  "firmware": "1.01",
+  "magic": "TCIM",
+  "model_code": "TC1A",
+  "serial": 20260307
+ },
+ "layout": "a",
+ "pack": "toyclone",
+ "radio": "TC-1",
+ "settings": {
+  "lock_code": {
+   "redacted": true
+  },
+  "scan_list": [
+   0,
+   1,
+   40
+  ],
+  "squelch": 3,
+  "step_hz": 7500,
+  "timeout_s": 600,
+  "title": "Home base"
+ },
+ "slots": {
+  "skip": [
+   3,
+   9
+  ]
+ },
+ "source": {
+  "format": "tc_image"
+ }
+}

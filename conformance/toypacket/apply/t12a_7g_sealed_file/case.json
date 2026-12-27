@@ -1,0 +1,6 @@
+{
+ "base": "base.tps",
+ "config": "config.json",
+ "expect": "expected.bin",
+ "notes": "expected.notes.json"
+}

@@ -1,0 +1,107 @@
+{
+ "channels": [
+  {
+   "busy_lock": false,
+   "dtmf": "*123#",
+   "group": 3,
+   "high_power": false,
+   "index": 0,
+   "label": "Tür1",
+   "mode": "NFM",
+   "name": "Bask",
+   "offset_khz": 0,
+   "priority": 5,
+   "rx_hz": 446006250,
+   "scramble": false,
+   "talkback": true,
+   "tone": "71.9",
+   "tone_mode": "tone"
+  },
+  {
+   "busy_lock": false,
+   "dtmf": "0123456789#*",
+   "group": 15,
+   "high_power": true,
+   "index": 1,
+   "label": "R1",
+   "mode": "FM",
+   "name": "Relay 1",
+   "offset_khz": 600,
+   "priority": 0,
+   "rx_hz": 145600000,
+   "scramble": false,
+   "talkback": false,
+   "tone": "none",
+   "tone_mode": "off"
+  },
+  {
+   "busy_lock": false,
+   "dtmf": "",
+   "group": 0,
+   "high_power": false,
+   "index": 2,
+   "label": "Gipf",
+   "mode": "FM",
+   "name": "Peak 3°C",
+   "offset_khz": 0,
+   "priority": 0,
+   "rx_hz": 433000000,
+   "scramble": false,
+   "talkback": false,
+   "tone": "none",
+   "tone_mode": "off"
+  },
+  {
+   "busy_lock": false,
+   "dtmf": "",
+   "group": 0,
+   "high_power": false,
+   "index": 5,
+   "label": "",
+   "mode": "USB",
+   "name": "SSB",
+   "offset_khz": 0,
+   "priority": 7,
+   "rx_hz": 144300000,
+   "scramble": false,
+   "talkback": false,
+   "tone": "none",
+   "tone_mode": "off"
+  }
+ ],
+ "header": {
+  "backlight": "high",
+  "beep": true,
+  "build": 7,
+  "firmware": "1.10",
+  "magic": "TCIM",
+  "model_code": "TC1B",
+  "serial": 99887766
+ },
+ "layout": "b",
+ "pack": "toyclone",
+ "radio": "TC-1",
+ "settings": {
+  "lock_code": {
+   "redacted": true
+  },
+  "scan_list": [
+   0,
+   1,
+   2,
+   5
+  ],
+  "squelch": 9,
+  "step_hz": 25000,
+  "timeout_s": 30,
+  "title": "Mobile 2"
+ },
+ "slots": {
+  "skip": [
+   1
+  ]
+ },
+ "source": {
+  "format": "tc_image"
+ }
+}

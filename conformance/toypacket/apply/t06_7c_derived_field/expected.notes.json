@@ -1,0 +1,9 @@
+[
+ {
+  "code": "derived-not-set",
+  "from": null,
+  "path": "lists.0.size",
+  "text": "a derived value is not set",
+  "to": null
+ }
+]

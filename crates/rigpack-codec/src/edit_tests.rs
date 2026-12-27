@@ -289,3 +289,123 @@ fn the_locator_points_at_the_stored_record_that_holds_the_logical_entry() {
     let plain = Locator::new(spec, &[view(&region)]);
     assert_eq!(plain.field("demo.rec", 0, 1).unwrap().0, 111);
 }
+
+// ------------------------------------------------------------------------------------------------ batch and set
+
+fn batch(doc: Value, edits: &[Edit]) -> (Value, Vec<crate::Finding>) {
+    let spec = crate::testkit::demo_spec();
+    let loc = Locator::new(spec, &[]);
+    let before = doc.clone();
+    let mut e = Engine::new(spec, doc, &loc);
+    e.capacity.insert("demo.channels".into(), 4);
+    e.apply_batch(edits, &before).unwrap();
+    (e.doc, e.findings)
+}
+
+fn set_entry(index: usize, values: Value) -> Edit {
+    Edit::Set {
+        target: crate::edit::SetTarget::Entry {
+            table: "demo.channels".into(),
+            index,
+        },
+        values: values.as_object().unwrap().clone(),
+    }
+}
+
+fn set_record(path: &str, values: Value) -> Edit {
+    Edit::Set {
+        target: crate::edit::SetTarget::Record {
+            path: path.into(),
+            record: None,
+        },
+        values: values.as_object().unwrap().clone(),
+    }
+}
+
+#[test]
+fn a_set_changes_fields_in_place_and_leaves_the_rest_of_the_entry() {
+    let doc = run(
+        engine_doc(1),
+        &[
+            set_entry(1, json!({"name": "Bee"})),
+            set_record("settings", json!({"limit": 9})),
+        ],
+    );
+    assert_eq!(doc["channels"][1]["name"], "Bee");
+    assert_eq!(doc["channels"][1]["index"], 1);
+    assert_eq!(doc["channels"][0]["name"], "A");
+}
+
+#[test]
+fn a_set_on_a_place_that_does_not_exist_is_an_error_that_names_it() {
+    let spec = crate::testkit::demo_spec();
+    let loc = Locator::new(spec, &[]);
+    let mut e = Engine::new(spec, engine_doc(1), &loc);
+    let err = e.apply(&set_entry(7, json!({"name": "x"}))).unwrap_err();
+    assert!(err.to_string().contains("demo.channels"), "{err}");
+    let err = e
+        .apply(&set_record("settings", json!({"nokey": 1})))
+        .unwrap_err();
+    assert!(err.to_string().contains("settings.nokey"), "{err}");
+}
+
+#[test]
+fn a_batch_checks_a_reference_against_its_result_not_after_each_edit() {
+    // the reference names a channel that a later add of the same batch creates
+    let (doc, findings) = batch(
+        engine_doc(1),
+        &[
+            add("demo.channels", None, json!({"name": "D"})),
+            set_record("settings", json!({"level": 3})),
+        ],
+    );
+    assert!(findings.is_empty(), "{findings:?}");
+    assert_eq!(doc["settings"]["level"], 3);
+    // the same reference without the add has no target
+    let (_, findings) = batch(
+        engine_doc(1),
+        &[set_record("settings", json!({"level": 3}))],
+    );
+    assert!(
+        findings.iter().any(|f| f.code == codes::DANGLING_REFERENCE),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_batch_that_leaves_a_reference_without_a_target_is_refused_with_the_finding() {
+    let (_, findings) = batch(
+        engine_doc(1),
+        &[set_record("settings", json!({"level": 9}))],
+    );
+    assert!(
+        findings.iter().any(|f| f.code == codes::DANGLING_REFERENCE),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_batch_checks_the_limits_of_a_table_against_its_result() {
+    // an add over the capacity followed by a delete is within the capacity at the end
+    let full = json!({
+        "channels": (0..4).map(|i| json!({"index": i, "name": "X"})).collect::<Vec<_>>(),
+        "settings": {"level": 255, "limit": 4},
+    });
+    let (doc, findings) = batch(
+        full.clone(),
+        &[add("demo.channels", None, json!({"name": "N"})), delete(0)],
+    );
+    assert!(findings.is_empty(), "{findings:?}");
+    assert_eq!(doc["channels"].as_array().unwrap().len(), 4);
+    let (_, findings) = batch(full, &[add("demo.channels", None, json!({"name": "N"}))]);
+    assert!(
+        findings.iter().any(|f| f.code == codes::TABLE_FULL),
+        "{findings:?}"
+    );
+    // a delete below min_live is refused when the batch ends
+    let (_, findings) = batch(engine_doc(255), &[delete(0), delete(0)]);
+    assert!(
+        findings.iter().any(|f| f.code == codes::MIN_LIVE),
+        "{findings:?}"
+    );
+}

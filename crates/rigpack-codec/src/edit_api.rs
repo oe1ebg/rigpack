@@ -546,7 +546,7 @@ pub(crate) fn setting_field<'a>(spec: &'a Spec, key: &str) -> Option<&'a Field> 
 }
 
 /// One value (or each element of a list) against the choices and the range of its field.
-fn check_value(spec: &Spec, f: &Field, key: &str, v: &Value) -> Result<()> {
+pub(crate) fn check_value(spec: &Spec, f: &Field, key: &str, v: &Value) -> Result<()> {
     let elements: Vec<&Value> = match v {
         Value::Array(a) => a.iter().collect(),
         other => vec![other],
