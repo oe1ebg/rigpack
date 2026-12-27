@@ -338,6 +338,84 @@ fn an_interrupted_read_relocks_before_its_leave() {
     assert_eq!(b.radio.borrow().relocks(), 1);
 }
 
+/// The read of `b` interrupted at the `n`-th progress, its error, or none when the read ran to its end.
+fn read_interrupted_at(b: &PacketBench, n: usize, secret: Option<&str>) -> Option<DriverError> {
+    let identity = TpGate::identity(b.radio.borrow().image()).unwrap();
+    let d = dir(&format!("progress-{n}"));
+    let r = driver(&d, false, secret).read_packets_interruptible(
+        &identity,
+        &mut b.clone(),
+        &mut b.clock(),
+        &mut After(n),
+    );
+    fs::remove_dir_all(&d).unwrap();
+    r.err()
+}
+
+#[test]
+fn an_interrupt_at_every_progress_of_a_read_sends_exactly_one_leave_frame() {
+    // R10.19: the last progress included, where the machine's own leave frame waits behind the progress
+    for locked in [false, true] {
+        let mut points = 0;
+        for n in 1.. {
+            let b = match locked {
+                true => locked_radio(),
+                false => PacketBench::holding(image("1.01", "Home")),
+            };
+            let Some(e) = read_interrupted_at(&b, n, locked.then_some(GOOD)) else {
+                break;
+            };
+            points += 1;
+            assert_eq!(e.code(), "interrupted", "{locked} {n}: {e:?}");
+            assert_eq!(
+                e.leave(),
+                Some(crate::error::LeaveOutcome::Answered),
+                "{locked} {n}"
+            );
+            assert_eq!(count(&b, "rd_leave"), 1, "{locked} {n}");
+            let sent = line(&b, 1);
+            assert_eq!(sent.last().map(String::as_str), Some("rd_leave"));
+            if locked {
+                // the re-lock once, before the leave frame
+                assert_eq!(count(&b, "cr_relock"), 1, "{n}");
+                let k = sent.len();
+                assert_eq!(sent[k - 2..], ["cr_relock", "rd_leave"], "{n}");
+                assert_eq!(b.radio.borrow().relocks(), 1);
+            }
+        }
+        assert!(points >= 3, "{locked}: {points} progress points");
+    }
+}
+
+#[test]
+fn an_interrupt_at_every_progress_of_the_backup_read_of_a_live_write_sends_one_leave_and_no_write()
+{
+    let edited = image("1.01", "Away");
+    let mut points = 0;
+    for n in 1.. {
+        let b = PacketBench::holding(image("1.01", "Home"));
+        let d = dir(&format!("backup-progress-{n}"));
+        let r = driver(&d, true, None).write_packets_interruptible(
+            edited.clone(),
+            &mut b.clone(),
+            &mut b.clock(),
+            &mut After(n),
+        );
+        fs::remove_dir_all(&d).unwrap();
+        if b.opens.get() > 1 {
+            // the interrupt fell after the backup read
+            break;
+        }
+        points += 1;
+        let e = r.map(drop).unwrap_err();
+        assert_eq!(e.code(), "interrupted", "{n}: {e:?}");
+        assert_eq!(e.leave(), Some(crate::error::LeaveOutcome::Answered), "{n}");
+        assert_eq!(count(&b, "rd_leave"), 1, "{n}");
+        assert_eq!(b.write_frames(), 0, "{n}");
+    }
+    assert!(points >= 3, "{points} progress points");
+}
+
 #[test]
 fn the_debug_output_of_a_driver_and_of_its_errors_never_holds_the_secret() {
     let d = dir("debug");
@@ -412,7 +490,10 @@ fn a_disconnect_during_the_relock_sends_it_once_and_no_leave_follows() {
     let e = read(&b, "relock-gone", Some(GOOD)).unwrap_err();
     assert!(e.code() != "unlock-refused", "{e:?}");
     assert_eq!(count(&b, "cr_relock"), 1);
+    // the held batch's leave frame is handed once to the same link (R10.19), which fails it: it never reaches the
+    // radio, and no re-lock follows it
     assert_eq!(count(&b, "rd_leave"), 0);
+    assert_eq!(e.leave(), Some(crate::error::LeaveOutcome::Unsent), "{e:?}");
 }
 
 #[test]

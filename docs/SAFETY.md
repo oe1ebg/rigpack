@@ -111,6 +111,12 @@ mode) and builds the leave frame; the pack's protocol declares it, so the protoc
   the gate refuses is not sent, and the refusal is recorded.
 - It is sent at most once per session and is never retried. The driver never reopens or reconnects to send it. A
   machine that is already leaving or has left (its own leave frame was sent) gets no second one.
+- Leaving or left counts only once the core handed the machine's own leave frame to the link (R10.19). A machine can
+  report a progress and its own leave frame in one batch with its mode already leaving. When the session ends at that
+  progress, the rest of the batch (gated and waiting, or held back for a re-lock) is dropped and the machine's frame is
+  never sent. The core then sends the declared leave frame once, by the same path: the same gate, the same timeout, the
+  outcome in the error. The re-lock frame goes first, once. No cancel or re-lock frame is sent twice. A frame that was
+  sent, also one whose answer is missing, gets no second one. The error code does not change.
 - No leave is sent when the mode was never entered: a failure before the enter frame, an enter that was refused, or a
   machine without a mode.
 - After a disconnect the driver hands the same link only the cancel frames of a subscribing read session (section

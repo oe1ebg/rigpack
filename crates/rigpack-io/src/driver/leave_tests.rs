@@ -50,6 +50,8 @@ struct Script {
     started: Mode,
     /// The answer to the first bytes.
     fed: Vec<Action>,
+    /// The mode after the first bytes (unchanged when none).
+    fed_mode: Option<Mode>,
     /// The answer to a disconnect, and the mode after it.
     gone: Vec<Action>,
     gone_mode: Mode,
@@ -62,6 +64,7 @@ impl Script {
             mode: Mode::None,
             started,
             fed,
+            fed_mode: None,
             gone: vec![Action::Failed(failure(Reason::Disconnected))],
             gone_mode: started,
             leave: Some(LeaveFrame {
@@ -80,6 +83,10 @@ impl Machine for Script {
     }
 
     fn feed(&mut self, _bytes: &[u8], _now: Millis) -> Vec<Action> {
+        if let Some(mode) = self.fed_mode.take() {
+            self.mode = mode;
+            self.gone_mode = mode;
+        }
         std::mem::take(&mut self.fed)
     }
 
@@ -508,6 +515,136 @@ fn a_run_that_is_not_interruptible_reads_an_interrupt_as_progress() {
     assert_eq!(end.outcome, Err(failure(Reason::Timeout)));
     assert_eq!(end.leave, Some(LeaveOutcome::Unanswered));
     assert_eq!(frames(&link), [ident(), ident(), leave_frame()]);
+}
+
+// ------------------------------------------------------------------ the machine's own leave frame (R10.19)
+
+/// A machine that answers the first bytes with `done` of `total` and then its own leave frame in one batch, its mode
+/// leaving from then on.
+fn progress_then_own_leave(done: usize, total: usize) -> Script {
+    let mut machine = Script::new(
+        Mode::Entered,
+        vec![
+            Action::Progress {
+                step: "read_block".to_string(),
+                done,
+                total,
+            },
+            Action::Send(leave_frame()),
+            Action::Wait(500),
+        ],
+    );
+    machine.fed_mode = Some(Mode::Leaving);
+    machine
+}
+
+#[test]
+fn an_interrupt_at_the_progress_before_the_machines_own_leave_frame_sends_it_once() {
+    for (done, total) in [(1, 3), (2, 3), (3, 3)] {
+        let mut link = Link::replying(vec![got(b"x", 5), got(b"ok", 7)]);
+        link.interrupt = true;
+        let e = session(
+            pack(true),
+            GatePath::Read,
+            progress_then_own_leave(done, total),
+            &mut link,
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "interrupted", "{done}");
+        let (inner, leave) = left(&e);
+        assert!(matches!(inner, DriverError::Interrupted), "{inner:?}");
+        assert_eq!(leave, LeaveOutcome::Answered, "{done}");
+        assert_eq!(link.asks, 1);
+        assert_eq!(frames(&link), [ident(), leave_frame()], "{done}");
+        assert!(link.sent.iter().all(|(p, _)| *p == GatePath::Read));
+    }
+}
+
+#[test]
+fn a_disconnect_or_a_failure_that_drops_the_machines_unsent_leave_frame_still_leaves_once() {
+    // a failure ahead of the machine's own leave frame in its batch
+    let mut machine = Script::new(
+        Mode::Entered,
+        vec![
+            Action::Failed(failure(Reason::Nak)),
+            Action::Send(leave_frame()),
+        ],
+    );
+    machine.fed_mode = Some(Mode::Leaving);
+    let mut link = Link::replying(vec![got(b"x", 5), got(b"ok", 7)]);
+    let end = read(machine, &mut link).unwrap();
+    assert_eq!(end.outcome, Err(failure(Reason::Nak)));
+    assert_eq!(end.leave, Some(LeaveOutcome::Answered));
+    assert_eq!(frames(&link), [ident(), leave_frame()]);
+    // a mode left by an answer the core never saw sent counts the same way
+    let mut machine = progress_then_own_leave(3, 3);
+    machine.fed_mode = Some(Mode::Left);
+    let mut link = Link::replying(vec![got(b"x", 5), got(b"ok", 7)]);
+    link.interrupt = true;
+    let e = session(pack(true), GatePath::Read, machine, &mut link).unwrap_err();
+    assert_eq!(left(&e).1, LeaveOutcome::Answered);
+    assert_eq!(frames(&link), [ident(), leave_frame()]);
+}
+
+#[test]
+fn a_machines_own_leave_frame_that_was_sent_gets_no_second_one() {
+    let own_leave = || {
+        let mut machine = Script::new(
+            Mode::Entered,
+            vec![Action::Send(leave_frame()), Action::Wait(500)],
+        );
+        machine.fed_mode = Some(Mode::Leaving);
+        machine
+    };
+    // its answer never comes: the machine fails by its timeout
+    let mut link = Link::replying(vec![got(b"x", 5)]);
+    let end = read(own_leave(), &mut link).unwrap();
+    assert_eq!(end.outcome, Err(failure(Reason::Timeout)));
+    assert_eq!(end.leave, None);
+    assert_eq!(frames(&link), [ident(), leave_frame()]);
+    // the link fails while its answer is awaited
+    let mut link = Link::replying(vec![
+        got(b"x", 5),
+        Event::Failed(IoError::Unsupported("fault".into())),
+    ]);
+    let e = read(own_leave(), &mut link).unwrap_err();
+    assert_eq!(e.code(), "io");
+    assert_eq!(e.leave(), None);
+    assert_eq!(frames(&link), [ident(), leave_frame()]);
+    // the link fails its send: handed to the link counts as sent
+    let gate = (pack(false).gate)(GatePath::Read, &tp_id(), &[]).unwrap();
+    let mut core = Core::new(flow::exchange(
+        pack(false),
+        "read",
+        GatePath::Read,
+        String::new(),
+        tp_id(),
+        Held::Owned(Box::new(own_leave())),
+        gate,
+        false,
+        None,
+    ));
+    let mut link = Link::replying(vec![got(b"x", 5)]);
+    let mut handed = 0;
+    let mut output = core.start();
+    let result = loop {
+        match output {
+            Output::Step(Step::Send { frame, .. }) if frame.bytes() == leave_frame() => {
+                handed += 1;
+                output = core.step(Event::Failed(IoError::Unsupported("fault".into())));
+            }
+            Output::Step(step) => output = core.step(link.answer(step)),
+            Output::End(result) => break result,
+        }
+    };
+    assert_eq!(result.unwrap_err().leave(), None);
+    assert_eq!(handed, 1);
+    // a disconnect after it was sent
+    let mut link = Link::replying(vec![got(b"x", 5), Event::Failed(IoError::Disconnected)]);
+    let e = read(own_leave(), &mut link).unwrap_err();
+    assert_eq!(e.leave(), None, "{e:?}");
+    assert_eq!(link.refused, 0);
+    assert_eq!(frames(&link), [ident(), leave_frame()]);
 }
 
 /// A write-path session of `machine` whose saved backup is `b"bk"`, with the test's link.

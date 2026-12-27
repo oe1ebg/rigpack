@@ -106,9 +106,11 @@ pub enum Mode {
     NotEntered,
     /// The mode was entered and the machine has not sent its own leave frame.
     Entered,
-    /// The machine sent its own leave frame and has no accepted answer yet: the driver sends no second one.
+    /// The machine is leaving by its own leave frame and has no accepted answer yet. Once the core handed that frame to
+    /// the link, the driver sends no second one. While the frame is still unsent (a session that ends drops the rest of
+    /// a batch), the core sends the declared leave frame once (R10.19).
     Leaving,
-    /// The machine's own leave frame was answered.
+    /// The machine's own leave frame was answered. The same rule as for `Leaving` holds for an unsent frame.
     Left,
 }
 
