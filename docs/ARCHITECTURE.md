@@ -106,7 +106,7 @@ fails when the default dependency tree contains it). With it, `usb/` holds:
   admits them like any other read frame. A diagnostic blob is saved in the backup folder apart from image backups; a
   record read saves nothing; the read mode `prepared` takes the image size from the prepare answer, and with schema 1.1.0 it can enter and leave a declared mode and repeat a failed block read. The CLI has
   `read-diagnostic` and `read-record`, the MCP read-only tier `radio_read_diagnostic` and `radio_read_record`, Python
-  `read_diagnostic` and `read_record`; wasm and JS only know the mode name `prepared`.
+  `read_diagnostic` and `read_record`; wasm and JS know the mode names `prepared` and `prepared-announced` (the same read, with the size that the prepare answer announces as the expected size, R8.11).
 - The read-only file session (P42): `file_session` (schema 0.3.23) declares open, count, entry, optional select, chunk and
   close steps; `FileSession` in `rigpack-proto` lists the entries or exports one in chunks, with pack hooks. The driver
   (`Driver::files`, `driver/files.rs`) runs it as a side read on the one session core behind the read-path gate and

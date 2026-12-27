@@ -261,6 +261,20 @@ fn the_read_mode_names_round_trip() {
     for n in ReadMode::NAMES {
         assert_eq!(ReadMode::parse(n).unwrap().name(), n);
     }
+    assert_eq!(
+        ReadMode::NAMES,
+        [
+            "plan",
+            "radio-started",
+            "grown",
+            "prepared",
+            "prepared-announced"
+        ]
+    );
+    assert_eq!(
+        ReadMode::parse("prepared-announced"),
+        Some(ReadMode::PreparedAnnounced)
+    );
     assert_eq!(ReadMode::default(), ReadMode::Plan);
     assert!(ReadMode::parse("other").is_none());
 }

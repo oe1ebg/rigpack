@@ -650,7 +650,7 @@ With schema 1.1.0 it also takes `enter_step` and `leave_step` (declared together
 The machine (`PreparedRead`) sends the prepare frame and no block read before the answer; a missing answer, or one after
 the wait, is a `timeout` at the prepare step, a size outside the limits is an `unexpected-answer` at the step
 `prepared_read.size`. The size is never taken from a data block. The read mode `prepared` (`ReadMode::Prepared`) runs the
-pack's `DriverPack::prepared_machine`; its default is a pack error.
+pack's `DriverPack::prepared_machine`; its default is a pack error. The read mode `prepared-announced` (`ReadMode::PreparedAnnounced`, R8.11) runs the same machine; the expected size is the size that the prepare answer announces (inside `min_size` and `max_size`), not the size of the caller's identity. The driver compares the image length with the announced size itself; the model is still compared.
 
 `record_read` (P46) declares one `step` and the `records`, each with an `id`, its allowed `sub_selectors` (at least one) and
 a `max_length`. The loader refuses a record id declared twice. The machine (`RecordRead`) reads one record by id and
@@ -824,8 +824,8 @@ sequence without `radio_started`; `first_frame_ms` of 0 or above 600000; `radio_
 `data_step` that the protocol does not declare.
 
 **Read modes.** A read has a `ReadMode` (`rigpack_proto::ReadMode`): `plan` (the default: the pack's `read_machine`, the
-host asks for every block), `radio-started` (the machine above) and `grown` (the total size comes from the first block
-within the limits of `read_growth`). The caller chooses; the plan read is never replaced on its own. The CLI takes
+host asks for every block), `radio-started` (the machine above) `grown` (the total size comes from the first block
+within the limits of `read_growth`), `prepared` and `prepared-announced` (the prepared read, see above). The caller chooses; the plan read is never replaced on its own. The CLI takes
 `--mode`, the MCP read tool and the Python and wasm/JS `read` take `mode`. A write run, its backup read and its
 read-back always use the plan read.
 

@@ -349,6 +349,424 @@ fn a_write_and_its_backup_read_and_read_back_never_use_the_prepared_read() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+// ------------------------------------------------------------------ prepared-announced (R8.11)
+
+/// A read in `mode` of `expected` over `line`, with the table `pack`.
+fn read_mode(
+    pack: PackFns,
+    dir: &Path,
+    line: &Line,
+    expected: Identity,
+    mode: ReadMode,
+) -> Result<crate::ReadImage, DriverError> {
+    let core = super::step::Core::new(super::flow::read(pack, options(dir), expected, None, mode));
+    let mut opener = line.clone();
+    super::session::pump(
+        core,
+        &mut super::session::StreamLines(&mut Streams(&mut opener)),
+        &mut line.clone(),
+    )
+}
+
+/// The expected identity of TC1A with a size that no image has.
+fn tc1a_sized(size: usize) -> Identity {
+    Identity { size, ..tc1a() }
+}
+
+#[test]
+fn an_announced_read_ignores_the_expected_size_and_sends_the_frames_of_a_prepared_read() {
+    let dir = folder("announced");
+    let line = Line::new(FakeRadio::new(held()).with_prepare_delay(10));
+    let r = read_mode(
+        tc_read_only(),
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap();
+    assert_eq!(r.image, held());
+    assert_eq!(r.identity, tc1a());
+    assert_eq!(fs::read(&r.backup).unwrap(), held());
+    assert!(line.sent.borrow().iter().all(|f| f.path == GatePath::Read));
+    // the same frames as the mode `prepared`
+    let same_dir = folder("announced-same");
+    let same = Line::new(FakeRadio::new(held()).with_prepare_delay(10));
+    prepared(tc_read_only(), &same_dir, &same).unwrap();
+    assert_eq!(line.entries(), same.entries());
+    // the mode `prepared` keeps its rule against the caller's size
+    let sized_dir = folder("announced-prepared-size");
+    let sized = Line::new(FakeRadio::new(held()).with_prepare_delay(10));
+    let e = read_mode(
+        tc_read_only(),
+        &sized_dir,
+        &sized,
+        tc1a_sized(0),
+        ReadMode::Prepared,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "size-mismatch", "{e}");
+    assert!(files(&sized_dir).is_empty());
+    for d in [dir, same_dir, sized_dir] {
+        fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+#[test]
+fn the_public_entry_runs_an_announced_read() {
+    let dir = folder("announced-public");
+    let line = Line::new(FakeRadio::new(held()).with_prepare_delay(10));
+    let mut opener = line.clone();
+    let r = Driver::<TcGate>::new(options(&dir))
+        .read_with(
+            &tc1a_sized(0),
+            ReadMode::PreparedAnnounced,
+            &mut opener,
+            &mut line.clone(),
+        )
+        .unwrap();
+    assert_eq!(r.image, held());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_announced_size_outside_the_declared_limits_ends_at_the_size_step_before_any_block_read() {
+    // toyclone declares min_size 256 and max_size 1734
+    for size in [255u16, 1735] {
+        let dir = folder(&format!("announced-out-{size}"));
+        let line = Line::new(FakeRadio::new(held()).with_prepare_size(size));
+        let e = read_mode(
+            tc_read_only(),
+            &dir,
+            &line,
+            tc1a_sized(0),
+            ReadMode::PreparedAnnounced,
+        )
+        .unwrap_err();
+        match &e {
+            DriverError::MachineFailed { session, failure } => {
+                assert_eq!(*session, "read", "{size}");
+                assert_eq!(
+                    failure.step,
+                    rigpack_proto::prepared_read::SIZE_SOURCE,
+                    "{size}"
+                );
+            }
+            other => panic!("{size}: {other:?}"),
+        }
+        assert_eq!(line.entries(), ["rd_prepare"], "{size}: no block read");
+        assert!(files(&dir).is_empty(), "{size}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// The identity of an image of any length: TC1A with the image's length as its size.
+fn any_length(image: &[u8]) -> Option<Identity> {
+    Some(tc1a_sized(image.len()))
+}
+
+#[test]
+fn the_announced_size_rule_holds_the_image_length_inside_the_declared_limits() {
+    let rule = super::rules::read_rule(TcGate::PROTOCOL, ReadMode::PreparedAnnounced).unwrap();
+    assert_eq!(
+        rule,
+        super::rules::ReadRule::PreparedAnnounced {
+            min_size: 256,
+            max_size: 1734
+        }
+    );
+    let mut pack = tc_read_only();
+    pack.identity = any_length;
+    // the caller's size never counts: only the model, the announced size and the declared limits
+    let expected = tc1a_sized(7);
+    for (len, announced, want) in [
+        (255, 255, Some(256)),
+        (1735, 1735, Some(1734)),
+        (256, 256, None),
+        (1734, 1734, None),
+        (600, 600, None),
+        // a length inside the limits that differs from the announced size, even with an identity of that length
+        (600, 512, Some(512)),
+        (512, 600, Some(600)),
+    ] {
+        let image = vec![0u8; len];
+        let (radio, checked) = rule
+            .radio(&pack, &expected, &image, Some(announced))
+            .unwrap();
+        let r = super::rules::check_size(&checked, &radio.unwrap(), image.len());
+        match want {
+            None => assert!(r.is_ok(), "{len}: {r:?}"),
+            Some(limit) => match r.unwrap_err() {
+                DriverError::SizeMismatch { radio, image } => {
+                    assert_eq!((radio, image), (len, limit), "{len}");
+                }
+                other => panic!("{len}: {other:?}"),
+            },
+        }
+    }
+    // no announced size: fails closed
+    let e = rule.radio(&pack, &expected, &[0u8; 600], None).unwrap_err();
+    assert_eq!(e.code(), "pack", "{e}");
+}
+
+/// The toyclone prepared machine with its announced size replaced by `claim`; every other call is handed on.
+struct Claims(Box<dyn Machine>, Option<usize>);
+
+impl Machine for Claims {
+    fn start(&mut self, now: Millis) -> Vec<rigpack_proto::Action> {
+        self.0.start(now)
+    }
+    fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<rigpack_proto::Action> {
+        self.0.feed(bytes, now)
+    }
+    fn tick(&mut self, now: Millis) -> Vec<rigpack_proto::Action> {
+        self.0.tick(now)
+    }
+    fn disconnected(&mut self) -> Vec<rigpack_proto::Action> {
+        self.0.disconnected()
+    }
+    fn purge(&self) -> Option<rigpack_proto::PurgeDecl> {
+        self.0.purge()
+    }
+    fn pause_before_send(&mut self) -> Millis {
+        self.0.pause_before_send()
+    }
+    fn take_repeat(&mut self) -> Option<rigpack_proto::Repeat> {
+        self.0.take_repeat()
+    }
+    fn mode(&self) -> rigpack_proto::Mode {
+        self.0.mode()
+    }
+    fn leave_frame(&self) -> Option<rigpack_proto::LeaveFrame> {
+        self.0.leave_frame()
+    }
+    fn accepts_leave_answer(&self, bytes: &[u8]) -> bool {
+        self.0.accepts_leave_answer(bytes)
+    }
+    fn announced_size(&self) -> Option<usize> {
+        self.1
+    }
+}
+
+/// The toyclone prepared machine of `identity`, claiming `claim` as its announced size.
+fn claiming(identity: &Identity, claim: Option<usize>) -> Result<Box<dyn Machine>, ProtoError> {
+    (Driver::<TcGate>::fns().prepared)(identity).map(|m| Box::new(Claims(m, claim)) as _)
+}
+
+fn claims_nothing(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    claiming(identity, None)
+}
+
+/// A size inside the toyclone limits that differs from the length of the held image.
+const OTHER_SIZE: usize = 300;
+
+fn claims_other(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    claiming(identity, Some(OTHER_SIZE))
+}
+
+#[test]
+fn an_announced_read_whose_machine_announces_no_size_fails_closed_and_saves_nothing() {
+    let dir = folder("announced-none");
+    let line = Line::new(FakeRadio::new(held()).with_prepare_delay(10));
+    let mut pack = tc_read_only();
+    pack.prepared = claims_nothing;
+    let e = read_mode(
+        pack,
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "pack", "{e}");
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_announced_read_whose_image_length_differs_from_the_announced_size_is_a_size_mismatch() {
+    assert_ne!(held().len(), OTHER_SIZE);
+    assert!((256..=1734).contains(&held().len()));
+    let dir = folder("announced-differs");
+    let line = Line::new(FakeRadio::new(held()).with_prepare_delay(10));
+    let mut pack = tc_read_only();
+    pack.prepared = claims_other;
+    // the pack reports the image's length as the identity's size: the driver still compares
+    pack.identity = any_length;
+    let e = read_mode(
+        pack,
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    match e {
+        DriverError::SizeMismatch { radio, image } => {
+            assert_eq!((radio, image), (held().len(), OTHER_SIZE));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_announced_read_of_another_model_is_a_model_mismatch_and_saves_nothing() {
+    let dir = folder("announced-model");
+    let line = Line::new(FakeRadio::new(held()));
+    let expected = Identity {
+        model: "TC1B".to_string(),
+        ..tc1a_sized(0)
+    };
+    let e = read_mode(
+        tc_read_only(),
+        &dir,
+        &line,
+        expected,
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "model-mismatch", "{e}");
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_announced_image_the_pack_cannot_tell_is_backup_unknown_and_saves_nothing() {
+    fn unknown(_: &[u8]) -> Option<Identity> {
+        None
+    }
+    let dir = folder("announced-unknown");
+    let line = Line::new(FakeRadio::new(held()));
+    let mut pack = tc_read_only();
+    pack.identity = unknown;
+    let e = read_mode(
+        pack,
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "backup-unknown", "{e}");
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_announced_read_of_a_pack_without_a_prepared_read_ends_with_a_pack_error_before_any_frame() {
+    let dir = folder("announced-no-prepared");
+    let b = PacketBench::holding(tp_image());
+    let mut opener = b.clone();
+    let e = Driver::<TpGate>::new(options(&dir))
+        .read_packets_with(
+            &tp_id(),
+            ReadMode::PreparedAnnounced,
+            &mut opener,
+            &mut b.clock(),
+        )
+        .unwrap_err();
+    assert_eq!(e.code(), "pack", "{e}");
+    assert!(b.frames().is_empty());
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_announced_read_without_a_backup_folder_that_accepts_files_opens_nothing() {
+    let dir = absent("announced");
+    let line = Line::new(FakeRadio::new(held()));
+    let e = read_mode(
+        tc_read_only(),
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "backup-dir-missing", "{e}");
+    assert_eq!(line.opens.get(), 0);
+    assert!(line.entries().is_empty());
+    assert!(!dir.exists());
+}
+
+#[test]
+fn an_announced_read_of_a_model_whose_read_is_not_allowed_is_refused_before_any_frame() {
+    fn read_forbidden(_: &str) -> rigpack_proto::ModelAccess {
+        rigpack_proto::ModelAccess {
+            status: rigpack_spec::ModelStatus::Unverified,
+            read: false,
+            write: false,
+        }
+    }
+    let dir = folder("announced-access");
+    let line = Line::new(FakeRadio::new(held()));
+    let mut pack = tc_read_only();
+    pack.model_access = read_forbidden;
+    let e = read_mode(
+        pack,
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "model-read-not-allowed", "{e}");
+    assert_eq!(line.opens.get(), 0);
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The toyclone prepared hooks whose block read is a toyclone write frame (an entry of the write set only).
+struct WritingTc;
+
+impl PreparedHooks for WritingTc {
+    fn prepare_frame(&self) -> Vec<u8> {
+        TcPrepared.prepare_frame()
+    }
+    fn prepare_answer(&self, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        TcPrepared.prepare_answer(frame)
+    }
+    fn block_frame(&self, address: u32, length: usize) -> Vec<u8> {
+        use rigpack_proto::BlockHooks;
+        let block = rigpack_proto::Block { address, length };
+        rigpack_pack_toyclone::proto::TcHooks.write_frame(&block, &vec![0; length])
+    }
+    fn block_answer(&self, a: u32, l: usize, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        TcPrepared.block_answer(a, l, frame)
+    }
+}
+
+fn writing_prepared(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    PreparedRead::read(rigpack_pack_toyclone::proto::protocol(), WritingTc)
+        .map(|m| Box::new(m) as _)
+}
+
+#[test]
+fn an_announced_read_whose_machine_sends_a_write_frame_is_refused_by_the_read_path_gate() {
+    let dir = folder("announced-gate");
+    let line = Line::new(FakeRadio::new(held()));
+    let mut pack = tc_read_only();
+    pack.prepared = writing_prepared;
+    let e = read_mode(
+        pack,
+        &dir,
+        &line,
+        tc1a_sized(0),
+        ReadMode::PreparedAnnounced,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "gate-refused", "{e}");
+    assert_eq!(
+        line.entries(),
+        ["rd_prepare"],
+        "the write frame never reaches the line"
+    );
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 // ------------------------------------------------------------------ toypacket
 
 /// A made-up TP-1 image of the plan's size.
@@ -862,31 +1280,65 @@ impl StreamTransport for ModeLink {
     }
 }
 
-/// One prepared read of `pack` on `line`; with `interrupt`, the caller's handle is raised from the start.
-fn moded_read(
+type ReadEnd = Result<crate::ReadImage, DriverError>;
+
+/// One prepared read of `pack` on `line`, driven by `run`. The same read runs in the mode `prepared-announced` on a
+/// fresh line with the same faults and must end the same way, hand over the same frames, take the same time and save
+/// as many files. So what a test asserts on `line` holds for both modes.
+fn in_both_modes<'a>(
     pack: PackFns,
     dir: &Path,
     line: &ModeLine,
-    interrupt: bool,
-) -> Result<crate::ReadImage, DriverError> {
-    let core = super::step::Core::new(super::flow::read(
-        pack,
-        options(dir),
-        tc1a(),
-        None,
-        ReadMode::Prepared,
-    ));
-    let mut opener = line.clone();
-    let mut lines = super::session::StreamLines(&mut Streams(&mut opener));
-    match interrupt {
-        true => super::session::pump_interruptible(
-            core,
-            &mut lines,
-            &mut line.clone(),
-            &mut Arc::new(AtomicBool::new(true)),
-        ),
-        false => super::session::pump(core, &mut lines, &mut line.clone()),
-    }
+    run: impl Fn(super::step::Core<'a, crate::ReadImage>, &ModeLine) -> (ReadEnd, usize),
+) -> (ReadEnd, usize) {
+    let read = |mode, dir: &Path, line: &ModeLine| {
+        let core = super::flow::read(pack, options(dir), tc1a(), None, mode);
+        run(super::step::Core::new(core), line)
+    };
+    let twin_dir = dir.with_extension("announced");
+    fs::create_dir_all(&twin_dir).unwrap();
+    let twin = ModeLine {
+        enter_answer: line.enter_answer,
+        silent_block: line.silent_block,
+        drop_after: line.drop_after,
+        stays_gone: line.stays_gone,
+        ..ModeLine::new()
+    };
+    let (r, seen) = read(ReadMode::Prepared, dir, line);
+    let (twin_r, twin_seen) = read(ReadMode::PreparedAnnounced, &twin_dir, &twin);
+    let end = |r: &ReadEnd| match r {
+        Ok(read) => Ok(read.image.clone()),
+        Err(e) => Err(format!("{e:?}")),
+    };
+    assert_eq!(end(&twin_r), end(&r), "prepared-announced");
+    assert_eq!(twin_seen, seen, "prepared-announced");
+    assert_eq!(twin.entries(), line.entries(), "prepared-announced");
+    assert_eq!(twin.handed, line.handed, "prepared-announced");
+    assert_eq!(twin.now, line.now, "prepared-announced");
+    assert!(twin.all_read_path(), "prepared-announced");
+    assert_eq!(files(&twin_dir).len(), files(dir).len());
+    fs::remove_dir_all(&twin_dir).unwrap();
+    (r, seen)
+}
+
+/// One prepared read of `pack` on `line`, in both modes ([`in_both_modes`]); with `interrupt`, the caller's handle is
+/// raised from the start.
+fn moded_read(pack: PackFns, dir: &Path, line: &ModeLine, interrupt: bool) -> ReadEnd {
+    let run = |core, line: &ModeLine| {
+        let mut opener = line.clone();
+        let mut lines = super::session::StreamLines(&mut Streams(&mut opener));
+        let r = match interrupt {
+            true => super::session::pump_interruptible(
+                core,
+                &mut lines,
+                &mut line.clone(),
+                &mut Arc::new(AtomicBool::new(true)),
+            ),
+            false => super::session::pump(core, &mut lines, &mut line.clone()),
+        };
+        (r, 0)
+    };
+    in_both_modes(pack, dir, line, run).0
 }
 
 /// The block reads of the held image.
@@ -1002,32 +1454,27 @@ impl crate::Interrupt for RaisedAt {
     }
 }
 
-/// One interruptible prepared read of `machine` on `line` whose handle is raised at the progress point `at`; also how
-/// many progress points the run had.
+/// One interruptible prepared read of `machine` on `line`, in both modes ([`in_both_modes`]), whose handle is raised at
+/// the progress point `at`; also how many progress points the run had.
 fn moded_read_raised_at(
     machine: fn(&Identity) -> Result<Box<dyn Machine>, ProtoError>,
     dir: &Path,
     line: &ModeLine,
     at: usize,
-) -> (Result<crate::ReadImage, DriverError>, usize) {
+) -> (ReadEnd, usize) {
     let mut pack = moded_pack(machine);
     pack.interruptible = true;
-    let core = super::step::Core::new(super::flow::read(
-        pack,
-        options(dir),
-        tc1a(),
-        None,
-        ReadMode::Prepared,
-    ));
-    let mut opener = line.clone();
-    let mut handle = RaisedAt { at, seen: 0 };
-    let r = super::session::pump_interruptible(
-        core,
-        &mut super::session::StreamLines(&mut Streams(&mut opener)),
-        &mut line.clone(),
-        &mut handle,
-    );
-    (r, handle.seen)
+    in_both_modes(pack, dir, line, |core, line| {
+        let mut opener = line.clone();
+        let mut handle = RaisedAt { at, seen: 0 };
+        let r = super::session::pump_interruptible(
+            core,
+            &mut super::session::StreamLines(&mut Streams(&mut opener)),
+            &mut line.clone(),
+            &mut handle,
+        );
+        (r, handle.seen)
+    })
 }
 
 /// Raise the handle at every progress point of a run whose block read `silent_block` gets no answer: each run sends the
@@ -1133,4 +1580,125 @@ fn a_refused_enter_answer_sends_no_leave() {
     assert_eq!(line.leaves(), 0);
     assert!(files(&dir).is_empty());
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A machine whose answer to every call differs from the default of [`Machine`]. The repeat and the events are there to
+/// be taken once.
+struct Telling {
+    repeat: Option<rigpack_proto::Repeat>,
+    events: Vec<rigpack_proto::events::Event>,
+}
+
+impl Machine for Telling {
+    fn start(&mut self, now: Millis) -> Vec<rigpack_proto::Action> {
+        vec![rigpack_proto::Action::Wait(now + 1)]
+    }
+    fn feed(&mut self, bytes: &[u8], now: Millis) -> Vec<rigpack_proto::Action> {
+        vec![
+            rigpack_proto::Action::Send(bytes.to_vec()),
+            rigpack_proto::Action::Wait(now + 2),
+        ]
+    }
+    fn tick(&mut self, now: Millis) -> Vec<rigpack_proto::Action> {
+        vec![rigpack_proto::Action::Wait(now + 3)]
+    }
+    fn disconnected(&mut self) -> Vec<rigpack_proto::Action> {
+        vec![rigpack_proto::Action::Wait(4)]
+    }
+    fn purge(&self) -> Option<rigpack_proto::PurgeDecl> {
+        Some(rigpack_proto::PurgeDecl {
+            after_open: true,
+            after_rate_change: false,
+            before_send: true,
+            window_ms: 5,
+            reset: None,
+        })
+    }
+    fn pause_before_send(&mut self) -> Millis {
+        6
+    }
+    fn take_repeat(&mut self) -> Option<rigpack_proto::Repeat> {
+        self.repeat.take()
+    }
+    fn take_events(&mut self) -> Vec<rigpack_proto::events::Event> {
+        std::mem::take(&mut self.events)
+    }
+    fn mode(&self) -> rigpack_proto::Mode {
+        rigpack_proto::Mode::Entered
+    }
+    fn leave_frame(&self) -> Option<rigpack_proto::LeaveFrame> {
+        Some(rigpack_proto::LeaveFrame {
+            frame: LEAVE.to_vec(),
+            step: "variant".to_string(),
+            timeout_ms: 7,
+        })
+    }
+    fn accepts_leave_answer(&self, bytes: &[u8]) -> bool {
+        bytes == LEFT
+    }
+    fn subscriptions(&self) -> Vec<rigpack_proto::SubscriptionFrames> {
+        let frame = |step: &str| rigpack_proto::StepFrame {
+            frame: step.as_bytes().to_vec(),
+            step: step.to_string(),
+            timeout_ms: 8,
+        };
+        vec![rigpack_proto::SubscriptionFrames {
+            event: "e".to_string(),
+            subscribe: frame("on"),
+            cancel: frame("off"),
+        }]
+    }
+    fn accepts_subscription_answer(&self, step: &str, bytes: &[u8]) -> bool {
+        (step, bytes) == ("s", b"x")
+    }
+    fn announced_size(&self) -> Option<usize> {
+        Some(OTHER_SIZE)
+    }
+}
+
+#[test]
+fn the_announcing_wrapper_hands_every_call_on_unchanged() {
+    let build = || {
+        Box::new(Telling {
+            repeat: Some(rigpack_proto::Repeat {
+                window_ms: 20,
+                pause_ms: 30,
+            }),
+            events: vec![rigpack_proto::events::Event {
+                id: "e".to_string(),
+                frame: b"event".to_vec(),
+                at: 9,
+            }],
+        })
+    };
+    let cell = super::flow::AnnouncedCell::default();
+    let mut wrapped = super::flow::Announcing {
+        inner: build(),
+        announced: cell.clone(),
+    };
+    let mut plain = build();
+    let same = |a: &dyn std::fmt::Debug, b: &dyn std::fmt::Debug| {
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+    };
+    same(&wrapped.purge(), &plain.purge());
+    same(&wrapped.start(0), &plain.start(0));
+    same(&wrapped.pause_before_send(), &plain.pause_before_send());
+    // the repeat with its window and pause, once; then none
+    same(&wrapped.take_repeat(), &plain.take_repeat());
+    assert_eq!(wrapped.take_repeat(), None);
+    same(&wrapped.take_events(), &plain.take_events());
+    assert!(wrapped.take_events().is_empty());
+    same(&wrapped.mode(), &plain.mode());
+    same(&wrapped.leave_frame(), &plain.leave_frame());
+    assert!(wrapped.accepts_leave_answer(LEFT));
+    assert!(!wrapped.accepts_leave_answer(b"x"));
+    same(&wrapped.subscriptions(), &plain.subscriptions());
+    assert!(wrapped.accepts_subscription_answer("s", b"x"));
+    assert!(!wrapped.accepts_subscription_answer("s", b"y"));
+    assert!(!wrapped.accepts_subscription_answer("t", b"x"));
+    same(&wrapped.feed(b"\x00", 1), &plain.feed(b"\x00", 1));
+    same(&wrapped.tick(60_000), &plain.tick(60_000));
+    same(&wrapped.disconnected(), &plain.disconnected());
+    assert_eq!(wrapped.announced_size(), plain.announced_size());
+    assert_eq!(cell.get(), plain.announced_size());
 }
