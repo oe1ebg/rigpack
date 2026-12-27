@@ -161,6 +161,41 @@ fn a_lossless_only_key_and_the_source_file_are_ignored_with_a_note() {
 }
 
 #[test]
+fn a_section_value_outside_its_range_or_choices_is_refused() {
+    use crate::testkit::mini;
+    // the header region is decoded here, so apply may set its values
+    let mut files = mini::files();
+    files[0].1["regions"][0]["kind"] = json!("decoded");
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let base = kit
+        .parse(&mini::image("M1", [(1000, 0, b'.'); 4], [0x5A; 4]))
+        .unwrap();
+    let cfg = kit
+        .export(
+            &base,
+            ExportOptions {
+                mode: ExportMode::Plain,
+            },
+            &Default::default(),
+        )
+        .unwrap();
+    // a value outside the range of the field is refused
+    let mut bad = cfg.clone();
+    bad["header"]["level"] = json!(200);
+    let e = kit
+        .apply(&base, &bad, &ApplyOptions::default())
+        .expect_err("a value outside the range is refused");
+    assert!(e.to_string().contains("range"), "{e}");
+    // a value that is not one of the choices is refused
+    let mut bad = cfg;
+    bad["header"]["mode"] = json!("zz");
+    let e = kit
+        .apply(&base, &bad, &ApplyOptions::default())
+        .expect_err("a value outside the choices is refused");
+    assert!(e.to_string().contains("choices"), "{e}");
+}
+
+#[test]
 fn a_short_slot_table_is_found_by_its_region_count() {
     // the demo pack has no slot table
     let doc = config(&base());
