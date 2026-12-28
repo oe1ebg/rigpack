@@ -263,3 +263,101 @@ fn the_demo_protocol_has_no_slots() {
     assert!(crate::testkit::demo_protocol().operator_values().is_empty());
     assert!(load(&crate::testkit::demo_json()).unwrap().is_empty());
 }
+
+#[test]
+fn every_part_of_a_slot_is_in_the_declaration_compare() {
+    let first = |edit: &dyn Fn(&mut Value)| {
+        let mut v = base();
+        edit(&mut v);
+        load(&v).unwrap().slots()[0].clone()
+    };
+    let base_slot = first(&|_| {});
+    assert!(base_slot.same_declaration(&first(&|_| {})));
+    type Edit = Box<dyn Fn(&mut Value)>;
+    let edits: Vec<(&str, Edit)> = vec![
+        ("key", Box::new(|v| slot(v)["key"] = json!("other"))),
+        (
+            "models",
+            Box::new(|v| {
+                slot(v)["models"] = json!(["M1", "M2"]);
+                v["write_set"][0]["targets"] = json!(["M1", "M2"]);
+            }),
+        ),
+        (
+            "firmware",
+            Box::new(|v| slot(v)["firmware"] = json!(["F2"])),
+        ),
+        ("min", Box::new(|v| slot(v)["min"] = json!(2))),
+        ("max", Box::new(|v| slot(v)["max"] = json!(9000))),
+        (
+            "required",
+            Box::new(|v| {
+                slot(v)["required"] = json!(false);
+                slot(v)["default"] = json!(5);
+            }),
+        ),
+        ("doc", Box::new(|v| slot(v)["doc"] = json!("Another text."))),
+        (
+            "step",
+            Box::new(|v| {
+                v["steps"] = json!([{"key": "stamp"}, {"key": "stamp2"}]);
+                slot(v)["step"] = json!("stamp2");
+            }),
+        ),
+        (
+            "rule",
+            Box::new(|v| {
+                v["write_set"][0]["id"] = json!("wr_other");
+                slot(v)["rule"] = json!("wr_other");
+            }),
+        ),
+        (
+            "layout",
+            Box::new(|v| {
+                v["frame_layouts"][0]["key"] = json!("outer2");
+                v["write_set"][0]["match"]["layout"] = json!("outer2");
+                slot(v)["layout"] = json!("outer2");
+            }),
+        ),
+        // the same field without its layout name
+        ("field", Box::new(|v| slot(v)["field"] = json!("unit"))),
+    ];
+    for (what, edit) in edits {
+        let mut v = base();
+        edit(&mut v);
+        let set = load(&v).unwrap();
+        assert!(
+            !base_slot.same_declaration(&set.slots()[0]),
+            "{what} is in the compare"
+        );
+    }
+    let optional = |default: u64| {
+        first(&|v| {
+            slot(v)["required"] = json!(false);
+            slot(v)["default"] = json!(default);
+        })
+    };
+    assert!(optional(5).same_declaration(&optional(5)));
+    assert!(
+        !optional(5).same_declaration(&optional(6)),
+        "default is in the compare"
+    );
+    // the parts are public, so a hook can change one alone
+    let mut other = base_slot.clone();
+    other.required = false;
+    assert!(
+        !base_slot.same_declaration(&other),
+        "required is in the compare"
+    );
+}
+
+#[test]
+fn the_frame_layouts_are_left_out_of_the_declaration_compare() {
+    // the target field one byte further: the declaration is the same, the filled bytes are not
+    let mut v = base();
+    v["frame_layouts"][1]["fields"][1]["offset"] = json!(2);
+    let (a, b) = (load(&base()).unwrap(), load(&v).unwrap());
+    assert!(a.slots()[0].same_declaration(&b.slots()[0]));
+    let frame = [0x55, 7, 0, 0, 0, 0];
+    assert_ne!(a.slots()[0].fill(&frame, 5), b.slots()[0].fill(&frame, 5));
+}

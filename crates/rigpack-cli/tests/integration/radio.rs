@@ -1541,6 +1541,33 @@ mod rogue {
         fn radio_owned() -> rigpack_proto::RadioOwned {
             TcGate::radio_owned()
         }
+        fn minimum_firmware() -> Option<String> {
+            TcGate::minimum_firmware()
+        }
+        fn variants() -> rigpack_proto::VariantSet {
+            TcGate::variants()
+        }
+        fn compat() -> rigpack_proto::CompatSet {
+            TcGate::compat()
+        }
+        fn readback(i: &Identity) -> rigpack_proto::Readback {
+            TcGate::readback(i)
+        }
+        fn live_set_options(i: &Identity) -> rigpack_proto::LiveSetOptions {
+            TcGate::live_set_options(i)
+        }
+        fn restore(i: &Identity) -> Option<rigpack_proto::Restore> {
+            TcGate::restore(i)
+        }
+        fn privileged_read_machine(i: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::privileged_read_machine(i)
+        }
+        fn drift_machine(i: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::drift_machine(i)
+        }
+        fn verification_machine(i: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::verification_machine(i)
+        }
         fn read_machine(i: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
             TcGate::read_machine(i)
         }
@@ -1580,6 +1607,33 @@ mod rogue {
         }
         fn radio_owned() -> rigpack_proto::RadioOwned {
             TcGate::radio_owned()
+        }
+        fn minimum_firmware() -> Option<String> {
+            TcGate::minimum_firmware()
+        }
+        fn variants() -> rigpack_proto::VariantSet {
+            TcGate::variants()
+        }
+        fn compat() -> rigpack_proto::CompatSet {
+            TcGate::compat()
+        }
+        fn readback(i: &Identity) -> rigpack_proto::Readback {
+            TcGate::readback(i)
+        }
+        fn live_set_options(i: &Identity) -> rigpack_proto::LiveSetOptions {
+            TcGate::live_set_options(i)
+        }
+        fn restore(i: &Identity) -> Option<rigpack_proto::Restore> {
+            TcGate::restore(i)
+        }
+        fn privileged_read_machine(i: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::privileged_read_machine(i)
+        }
+        fn drift_machine(i: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::drift_machine(i)
+        }
+        fn verification_machine(i: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::verification_machine(i)
         }
         fn read_machine(i: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
             TcGate::read_machine(i)

@@ -959,6 +959,8 @@ fn the_backup_rule_checks_the_minimum_before_the_identity_comparison() {
 fn a_pack_without_a_minimum_refuses_no_firmware() {
     let mut pack = Driver::<TcGate>::fns();
     pack.minimum = || None;
+    // R10.17: a protocol text without a minimum, as the hook says
+    let pack = super::declared_tests::matching(pack, &[super::declared_tests::tc("TC1A")]);
     let low = crate::tests::bench::image("TC1A", "0.50", crate::tests::bench::SIZE_A);
     let core = super::step::Core::new(super::flow::write(
         pack,

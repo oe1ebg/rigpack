@@ -64,14 +64,8 @@ fn a_hook_that_differs_from_the_dictionary_in_any_part_is_refused() {
 }
 
 #[test]
-fn a_hook_equal_to_the_dictionary_except_for_marker_positions_is_accepted() {
-    let (r, _, _) = write::<TcOwnedUnresolved>("unresolved-dry", false);
-    assert!(matches!(r, Ok(Report::DryRun(_))), "{r:?}");
-    // The check accepts it. A live merge may still refuse the unplaced marker, but not as a declaration mismatch.
-    let (r, _, _) = write::<TcOwnedUnresolved>("unresolved-live", true);
-    if let Err(e) = r {
-        assert!(!e.to_string().contains("radio_owned"), "{e}");
-    }
+fn a_hook_that_returns_an_unresolved_marker_is_refused_in_both_modes() {
+    refused_before_any_line::<TcOwnedUnresolved>("unresolved");
 }
 
 #[test]

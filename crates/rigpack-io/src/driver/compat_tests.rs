@@ -14,6 +14,7 @@ use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_proto::{ApprovedImage, CompatKind, CompatResult, DriverPack, PlannedCompat};
 use serde_json::json;
 
+use super::declared_tests::{matching, tc};
 use super::live::{self, LiveReport};
 use super::{run_variant, PackFns, Report};
 use crate::tests::bench::{held, image, Bench, SIZE_A, SIZE_B};
@@ -22,6 +23,12 @@ use crate::tests::doubles::{
     TcPairToUnverified, TcPairWrongText,
 };
 use crate::{Driver, DriverError, DriverOptions};
+
+/// The double's hooks with a protocol text that declares the same (R10.17): the compat doubles keep the kit's default
+/// hooks and their own pairs, so their dictionary is toyclone's with the sections their hooks return.
+fn fns_of(pack: PackFns) -> PackFns {
+    matching(pack, &[tc("TC1A"), tc("TC1B"), tc("TC1E"), tc("TC1F")])
+}
 
 fn dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!(
@@ -132,7 +139,7 @@ fn an_undeclared_pair_and_the_reverse_of_a_declared_one_are_model_mismatch_namin
 fn a_text_at_a_declared_position_that_is_not_the_model_is_refused_first() {
     // the double's position holds the firmware: the image's text disagrees with its model before any pair is looked up
     let r = write(
-        &Driver::<TcPairWrongText>::fns(),
+        &fns_of(Driver::<TcPairWrongText>::fns()),
         held(),
         edit("TC1E"),
         "text",
@@ -154,7 +161,7 @@ fn a_text_at_a_declared_position_that_is_not_the_model_is_refused_first() {
 #[test]
 fn a_declared_pair_keeps_the_firmware_and_size_checks_and_their_codes() {
     let fw = write(
-        &Driver::<TcPairAsIs>::fns(),
+        &fns_of(Driver::<TcPairAsIs>::fns()),
         image("TC1A", "1.02", SIZE_A),
         edit("TC1E"),
         "firmware",
@@ -163,7 +170,7 @@ fn a_declared_pair_keeps_the_firmware_and_size_checks_and_their_codes() {
     );
     assert_eq!(refused_early(fw).code(), "firmware-mismatch");
     let size = write(
-        &Driver::<TcPairAcrossSize>::fns(),
+        &fns_of(Driver::<TcPairAcrossSize>::fns()),
         image("TC1B", "1.01", SIZE_B),
         edit("TC1A"),
         "size",
@@ -175,7 +182,7 @@ fn a_declared_pair_keeps_the_firmware_and_size_checks_and_their_codes() {
 
 #[test]
 fn a_declared_pair_to_an_unverified_radio_model_needs_the_flag() {
-    let pack = Driver::<TcPairToUnverified>::fns();
+    let pack = fns_of(Driver::<TcPairToUnverified>::fns());
     let radio = image("TC1F", "1.01", SIZE_A);
     let r = write(
         &pack,
@@ -196,7 +203,7 @@ fn a_declared_pair_to_an_unverified_radio_model_needs_the_flag() {
 
 #[test]
 fn a_write_as_is_pair_writes_the_users_image_with_the_radios_model_string() {
-    let mut pack = Driver::<TcPairAsIs>::fns();
+    let mut pack = fns_of(Driver::<TcPairAsIs>::fns());
     pack.approve = recording_approve;
     let user = edit("TC1E");
     recorded();
@@ -231,7 +238,7 @@ fn a_write_as_is_image_that_changes_a_preserved_byte_outside_the_positions_is_st
     let mut user = edit("TC1E");
     user[20] = 0x33; // the header, outside the model-string position
     let r = write(
-        &Driver::<TcPairAsIs>::fns(),
+        &fns_of(Driver::<TcPairAsIs>::fns()),
         held(),
         user,
         "as-is-policy",
@@ -255,7 +262,7 @@ fn a_write_as_is_image_equal_to_the_backup_is_unchanged_and_reports_the_pair() {
     let d = dir("as-is-unchanged");
     let bench = Bench::new(FakeRadio::new(held()));
     let r = run_variant(
-        &Driver::<TcPairAsIs>::fns(),
+        &fns_of(Driver::<TcPairAsIs>::fns()),
         &DriverOptions {
             all_blocks: false,
             ..options(&d, true, false)
@@ -306,9 +313,12 @@ fn a_convert_pair_writes_the_result_of_the_named_rule_over_the_backup() {
 #[test]
 fn a_conversion_that_fails_or_yields_another_identity_is_model_conversion_failed() {
     for (pack, name) in [
-        (Driver::<TcConvertFails>::fns(), "convert-fails"),
-        (Driver::<TcConvertKeepsImage>::fns(), "convert-keeps"),
-        (Driver::<TcConvertWrongSize>::fns(), "convert-size"),
+        (fns_of(Driver::<TcConvertFails>::fns()), "convert-fails"),
+        (
+            fns_of(Driver::<TcConvertKeepsImage>::fns()),
+            "convert-keeps",
+        ),
+        (fns_of(Driver::<TcConvertWrongSize>::fns()), "convert-size"),
     ] {
         let r = write(&pack, held(), edit("TC1F"), name, true, true);
         let e = refused_early(r);
@@ -363,6 +373,7 @@ fn a_live_set_ignores_the_pairs_and_keeps_strict_model_equality() {
     let id = TcGate::identity(&held()).unwrap();
     let mut pack = Driver::<TcGate>::fns();
     pack.compat = TcPairToUnverified::compat;
+    let pack = fns_of(pack);
     let r = live::set(
         &pack,
         &options(&d, true, true),

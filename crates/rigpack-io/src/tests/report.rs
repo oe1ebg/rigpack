@@ -86,12 +86,7 @@ fn planned_preserve() -> PlannedPreserve {
         kind: Some(WriteKind::Clone),
         sets: vec![OwnedSet {
             id: "marked".into(),
-            markers: vec![Marker {
-                source: MarkerSource::Radio,
-                field: "f".into(),
-                value: vec![0x39, 0x05],
-                at: Some((22, 2)),
-            }],
+            markers: vec![Marker::new(MarkerSource::Radio, "f", vec![0x39, 0x05])],
             ranges: vec![range.clone()],
             merges: vec![merge.clone()],
         }],
