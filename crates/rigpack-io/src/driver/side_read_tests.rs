@@ -4,7 +4,9 @@
 //! calls the write factory or the image policy. Data-free: the images are built by the test bench. A prepared read
 //! with declared enter and leave steps (schema 1.1.0, R8.10) leaves once after a block failure, an interrupt or a
 //! disconnect after the enter answer, once after a lost or unusable enter answer (R10.23), once on success by its own
-//! frame, and never after a refused enter.
+//! frame, and never after a refused enter. A declared connect step (schema 1.3.0, R8.12) sends its frame first and once,
+//! and a failed connect step sends no further frame and no leave; hooks and declaration that disagree are a pack error
+//! before any line opens.
 
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -1852,4 +1854,239 @@ fn the_announcing_wrapper_hands_every_call_on_unchanged() {
     same(&wrapped.disconnected(), &plain.disconnected());
     assert_eq!(wrapped.announced_size(), plain.announced_size());
     assert_eq!(cell.get(), plain.announced_size());
+}
+
+// ------------------------------------------------------------------ a declared connect step (R8.10, R8.12; schema 1.3.0)
+
+/// The toyclone prepared hooks with the connect frame `CONNECT` (when set) and no enter or leave frame. The connect
+/// answer is accepted when it is the accepting answer of the moded line.
+struct ConnectingTc<const CONNECT: u8>;
+
+/// No connect frame.
+const NO_CONNECT: u8 = 0;
+/// The toyclone ident request, which the read path admits (`rd_ident`).
+const IDENT_CONNECT: u8 = 1;
+/// A toyclone write frame, an entry of the write set only.
+const WRITE_CONNECT: u8 = 2;
+
+impl<const CONNECT: u8> PreparedHooks for ConnectingTc<CONNECT> {
+    fn prepare_frame(&self) -> Vec<u8> {
+        TcPrepared.prepare_frame()
+    }
+    fn prepare_answer(&self, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        TcPrepared.prepare_answer(frame)
+    }
+    fn block_frame(&self, address: u32, length: usize) -> Vec<u8> {
+        TcPrepared.block_frame(address, length)
+    }
+    fn block_answer(&self, a: u32, l: usize, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        TcPrepared.block_answer(a, l, frame)
+    }
+    fn connect_frame(&self) -> Option<Vec<u8>> {
+        match CONNECT {
+            IDENT_CONNECT => Some(ENTER.to_vec()),
+            WRITE_CONNECT => {
+                use rigpack_proto::BlockHooks;
+                let block = rigpack_proto::Block {
+                    address: 0,
+                    length: 16,
+                };
+                Some(rigpack_pack_toyclone::proto::TcHooks.write_frame(&block, &[0; 16]))
+            }
+            _ => None,
+        }
+    }
+    fn connect_answer(&self, frame: &[u8]) -> Result<(), AnswerError> {
+        (frame == ENTERED).then_some(()).ok_or(AnswerError::Nak)
+    }
+}
+
+/// The toyclone protocol at schema 1.3.0 with `members` merged into its prepared read.
+fn connect_protocol(members: Value) -> Protocol {
+    let mut v: Value = serde_json::from_str(TcGate::PROTOCOL).unwrap();
+    v["schema_version"] = Value::from("1.3.0");
+    v["prepared_read"]
+        .as_object_mut()
+        .unwrap()
+        .extend(members.as_object().unwrap().clone());
+    Protocol::from_value(&v).unwrap()
+}
+
+/// The declaration with the connect step `ident`.
+fn with_connect() -> &'static Protocol {
+    static P: OnceLock<Protocol> = OnceLock::new();
+    P.get_or_init(|| connect_protocol(serde_json::json!({"connect_step": "ident"})))
+}
+
+/// The declaration without a connect step.
+fn without_connect() -> &'static Protocol {
+    static P: OnceLock<Protocol> = OnceLock::new();
+    P.get_or_init(|| connect_protocol(serde_json::json!({})))
+}
+
+fn connecting(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    PreparedRead::read(with_connect(), ConnectingTc::<IDENT_CONNECT>).map(|m| Box::new(m) as _)
+}
+
+fn connecting_with_a_write_frame(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    PreparedRead::read(with_connect(), ConnectingTc::<WRITE_CONNECT>).map(|m| Box::new(m) as _)
+}
+
+/// A declared connect step whose hooks supply no connect frame.
+fn declared_without_hook(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    PreparedRead::read(with_connect(), ConnectingTc::<NO_CONNECT>).map(|m| Box::new(m) as _)
+}
+
+/// A connect frame of the hooks whose declaration has no connect step.
+fn hook_without_declaration(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    PreparedRead::read(without_connect(), ConnectingTc::<IDENT_CONNECT>).map(|m| Box::new(m) as _)
+}
+
+/// The machine failure of `e` at the connect step, with no leave outcome.
+fn connect_failure(e: &DriverError) -> Reason {
+    assert_eq!(e.code(), "machine-failed", "{e:?}");
+    assert_eq!(e.leave(), None, "{e:?}");
+    match e {
+        DriverError::MachineFailed { session, failure } => {
+            assert_eq!(*session, "read");
+            assert_eq!(failure.step, "ident");
+            failure.reason
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_hooks_and_declaration_mismatch_is_a_pack_error_before_any_line_opens() {
+    for (name, machine) in [
+        (
+            "declared",
+            declared_without_hook as fn(&Identity) -> Result<Box<dyn Machine>, ProtoError>,
+        ),
+        ("hooked", hook_without_declaration),
+    ] {
+        let e = match machine(&tc1a()) {
+            Err(e) => e,
+            Ok(_) => panic!("{name}: the machine is built"),
+        };
+        assert!(e.to_string().contains("connect_step"), "{name}: {e}");
+        for live in [false, true] {
+            let dir = folder(&format!("connect-mismatch-{name}-{live}"));
+            let line = Line::new(FakeRadio::new(held()));
+            let mut pack = tc_read_only();
+            pack.prepared = machine;
+            for mode in [ReadMode::Prepared, ReadMode::PreparedAnnounced] {
+                let options = DriverOptions {
+                    live,
+                    ..options(&dir)
+                };
+                let core =
+                    super::step::Core::new(super::flow::read(pack, options, tc1a(), None, mode));
+                let mut opener = line.clone();
+                let e = super::session::pump(
+                    core,
+                    &mut super::session::StreamLines(&mut Streams(&mut opener)),
+                    &mut line.clone(),
+                )
+                .unwrap_err();
+                assert_eq!(e.code(), "pack", "{name} {live} {mode:?}: {e:?}");
+                assert_eq!(e.leave(), None, "{name} {live} {mode:?}");
+            }
+            assert_eq!(line.opens.get(), 0, "{name} {live}: no line opens");
+            assert!(line.entries().is_empty(), "{name} {live}: no frame");
+            assert!(files(&dir).is_empty(), "{name} {live}: no backup");
+            fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn an_accepted_connect_answer_comes_first_and_the_read_saves_the_image() {
+    let dir = folder("connect-ok");
+    let line = ModeLine::new();
+    let r = moded_read(moded_pack(connecting), &dir, &line, false).unwrap();
+    assert_eq!(r.image, held());
+    let entries = line.entries();
+    assert_eq!(&entries[..2], ["rd_ident", "rd_prepare"]);
+    assert_eq!(entries.len(), 2 + block_count());
+    assert_eq!(entries.iter().filter(|e| *e == "rd_ident").count(), 1);
+    assert_eq!(line.leaves(), 0);
+    assert!(line.all_read_path());
+    assert_eq!(files(&dir).len(), 2, "the image and its sidecar");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_refused_or_lost_connect_answer_sends_one_frame_and_no_leave() {
+    let dir = folder("connect-failed");
+    for (line, reason) in [
+        (
+            ModeLine {
+                enter_answer: b"TCNO\r\n",
+                ..ModeLine::new()
+            },
+            Reason::Nak,
+        ),
+        (
+            ModeLine {
+                silent_enter: true,
+                ..ModeLine::new()
+            },
+            Reason::Timeout,
+        ),
+    ] {
+        let e = moded_read(moded_pack(connecting), &dir, &line, false).unwrap_err();
+        assert_eq!(connect_failure(&e), reason);
+        assert_eq!(line.entries(), ["rd_ident"], "{reason:?}");
+        assert_eq!(*line.handed.borrow(), [ENTER.to_vec()], "{reason:?}");
+        assert_eq!(line.leaves(), 0);
+        assert!(line.all_read_path());
+        assert!(files(&dir).is_empty(), "{reason:?}: no backup");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_disconnect_or_an_interrupt_while_the_connect_answer_is_awaited_sends_no_further_frame() {
+    let dir = folder("connect-gone");
+    for stays_gone in [true, false] {
+        let line = ModeLine {
+            drop_after: Some(1),
+            stays_gone,
+            ..ModeLine::new()
+        };
+        let e = moded_read(moded_pack(connecting), &dir, &line, false).unwrap_err();
+        assert_eq!(e.leave(), None, "{stays_gone}: {e:?}");
+        assert_eq!(*line.handed.borrow(), [ENTER.to_vec()], "{stays_gone}");
+        assert!(files(&dir).is_empty());
+    }
+    let line = ModeLine {
+        silent_enter: true,
+        ..ModeLine::new()
+    };
+    let mut pack = moded_pack(connecting);
+    pack.interruptible = true;
+    let e = moded_read(pack, &dir, &line, true).unwrap_err();
+    assert_eq!(e.leave(), None, "{e:?}");
+    assert_eq!(*line.handed.borrow(), [ENTER.to_vec()]);
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_connect_frame_outside_the_read_allowlist_is_refused_by_the_gate_and_never_sent() {
+    let dir = folder("connect-gate");
+    let line = ModeLine::new();
+    let e = moded_read(
+        moded_pack(connecting_with_a_write_frame),
+        &dir,
+        &line,
+        false,
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "gate-refused", "{e:?}");
+    assert_eq!(e.leave(), None, "{e:?}");
+    assert!(line.handed.borrow().is_empty(), "no bytes reach the line");
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
 }

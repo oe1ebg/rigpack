@@ -101,6 +101,8 @@ and the number of frames, none of them sent). The reconnect before the read-back
 
 ### Leave the mode after a failure (ADR 0033, WP14; P39)
 
+A prepared read can declare a connect step (R8.12) that runs before the enter frame. The connect frame is a gated read-path frame like any other. A failed connect step (a refused, lost, short or unexpected answer, a disconnect, an interrupt or a gate refusal) sends no enter frame and no leave frame: the mode was never entering, so there is nothing to leave. The declared discard window drains and drops received bytes only before the first frame of the run, with receives only and no purge control. No option, binding or client turns the connect step or the window on, off or wider.
+
 Once a session has entered the radio's mode, the session core sends the pack's declared leave frame once after any
 error, interrupt or disconnect. This holds for the read, verify (read-back) and write sessions and for every other
 session that runs on the core. The machine reports its mode (not entered, entering, entered, leaving or left; the

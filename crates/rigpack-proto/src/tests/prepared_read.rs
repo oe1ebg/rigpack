@@ -298,43 +298,59 @@ fn the_loader_refuses_each_member_below_schema_1_1_0() {
     }
 }
 
-/// Schema 1.3.0 admits a connect step and a discard window that the machine does not run yet (issue 492): they are
-/// refused at load, never ignored, whatever version the dictionary declares.
+/// Schema 1.3.0 admits a connect step and a discard window (issue 492); a lower version refuses them.
 #[test]
-fn the_loader_refuses_the_members_that_the_machine_does_not_run() {
-    for version in ["1.2.0", "1.3.0"] {
-        // a declaration without them loads as before
-        for members in [json!({}), moded()] {
-            assert!(load(version, &members).is_ok(), "{version}");
+fn the_loader_accepts_the_connect_step_and_the_discard_window_from_schema_1_3_0() {
+    for members in [
+        json!({"connect_step": "d_enter"}),
+        json!({"discard_ms": 1}),
+        json!({"discard_ms": 1000}),
+        json!({"connect_step": "d_enter", "discard_ms": 50}),
+    ] {
+        let mut with_mode = moded();
+        with_mode
+            .as_object_mut()
+            .unwrap()
+            .extend(members.as_object().unwrap().clone());
+        for d in [&members, &with_mode] {
+            let p = load("1.3.0", d).unwrap();
+            let decl = p.prepared_read().unwrap();
+            assert_eq!(decl.connect_step.as_deref(), d["connect_step"].as_str());
+            assert_eq!(decl.discard_ms, d["discard_ms"].as_u64());
         }
-        for (members, named) in [
-            (json!({"connect_step": "d_enter"}), "connect_step"),
-            (json!({"discard_ms": 1}), "discard_ms"),
-            (json!({"discard_ms": 1000}), "discard_ms"),
-            (
-                json!({"connect_step": "d_enter", "discard_ms": 50}),
-                "connect_step",
-            ),
+    }
+    // a declaration without them loads as before
+    let p = load("1.3.0", &json!({})).unwrap();
+    let decl = p.prepared_read().unwrap();
+    assert!(decl.connect_step.is_none() && decl.discard_ms.is_none());
+}
+
+#[test]
+fn the_loader_refuses_the_connect_step_and_the_discard_window_below_schema_1_3_0() {
+    for version in ["1.2.0", "1.1.0"] {
+        for members in [
+            json!({"connect_step": "d_enter"}),
+            json!({"discard_ms": 1}),
+            json!({"connect_step": "d_enter", "discard_ms": 50}),
         ] {
-            let mut with_mode = moded();
-            with_mode
-                .as_object_mut()
-                .unwrap()
-                .extend(members.as_object().unwrap().clone());
-            for d in [&members, &with_mode] {
-                let m = refusal(load(version, d));
-                assert!(
-                    m.starts_with(&format!("prepared_read: {named} is declared"))
-                        && m.contains("does not run")
-                        && m.contains("issue 492"),
-                    "{version}: {m}"
-                );
-            }
+            let m = refusal(load(version, &members));
+            assert!(
+                m.starts_with("prepared_read:")
+                    && m.contains("1.3.0")
+                    && !m.contains("yet")
+                    && !m.contains("issue 492"),
+                "{version}: {m}"
+            );
         }
-        for wrong in [json!({"discard_ms": 0}), json!({"discard_ms": 1001})] {
-            let m = refusal(load(version, &wrong));
-            assert!(m.contains("does not follow protocol.schema.json"), "{m}");
-        }
+    }
+    let m = refusal(load("1.3.0", &json!({"connect_step": "nope"})));
+    assert!(
+        m.starts_with("prepared_read:") && m.contains("\"nope\""),
+        "{m}"
+    );
+    for wrong in [json!({"discard_ms": 0}), json!({"discard_ms": 1001})] {
+        let m = refusal(load("1.3.0", &wrong));
+        assert!(m.contains("does not follow protocol.schema.json"), "{m}");
     }
 }
 
@@ -690,4 +706,201 @@ fn the_mode_and_prepare_steps_are_never_repeated() {
     );
     assert_eq!(failed(&end), (Reason::Timeout, "d_leave".to_string(), None));
     assert_eq!(sent.iter().filter(|f| f[0] == b'L').count(), 1);
+}
+
+/// Hooks with a connect frame, and the enter and leave frames of [`Moded`].
+struct Connected;
+
+impl PreparedHooks for Connected {
+    fn prepare_frame(&self) -> Vec<u8> {
+        Hooks.prepare_frame()
+    }
+    fn prepare_answer(&self, f: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        Hooks.prepare_answer(f)
+    }
+    fn block_frame(&self, a: u32, l: usize) -> Vec<u8> {
+        Hooks.block_frame(a, l)
+    }
+    fn block_answer(&self, a: u32, l: usize, f: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        Hooks.block_answer(a, l, f)
+    }
+    fn connect_frame(&self) -> Option<Vec<u8>> {
+        Some(line(b"K"))
+    }
+    fn connect_answer(&self, f: &[u8]) -> Result<(), AnswerError> {
+        match f {
+            b"k\n" => Ok(()),
+            b"u\n" => Err(AnswerError::Unexpected),
+            _ => Err(AnswerError::Nak),
+        }
+    }
+    fn enter_frame(&self) -> Option<Vec<u8>> {
+        Moded.enter_frame()
+    }
+    fn enter_answer(&self, f: &[u8]) -> Result<(), AnswerError> {
+        Moded.enter_answer(f)
+    }
+    fn leave_frame(&self) -> Option<Vec<u8>> {
+        Moded.leave_frame()
+    }
+    fn leave_answer(&self, f: &[u8]) -> Result<(), AnswerError> {
+        Moded.leave_answer(f)
+    }
+}
+
+fn connected(members: &Value) -> PreparedRead<Connected> {
+    PreparedRead::read(&load("1.3.0", members).unwrap(), Connected).unwrap()
+}
+
+fn connect_radio(connect: &'static [u8]) -> impl FnMut(&[u8]) -> Option<(Vec<u8>, u64)> {
+    let mut inner = moded_radio(b"e", b"l", 1);
+    move |f: &[u8]| match f[0] {
+        b'K' => Some((line(connect), 1)),
+        _ => inner(f),
+    }
+}
+
+#[test]
+fn the_connect_frame_comes_first_and_once_then_the_enter_frame() {
+    let mut m = connected(&json!({"connect_step": "d_enter", "enter_step": "d_enter",
+        "leave_step": "d_leave", "block_retry": {"limit": 2, "window_ms": 50}}));
+    let first = m.start(0);
+    assert_eq!(sends(&first), vec![line(b"K")]);
+    // the mode is not entering while the connect step runs
+    assert_eq!(m.mode(), Mode::NotEntered);
+    let second = m.feed(&line(b"k"), 5);
+    assert_eq!(sends(&second), vec![line(b"E")]);
+    assert_eq!(m.mode(), Mode::Entering);
+    let mut m = connected(&json!({"connect_step": "d_enter", "enter_step": "d_enter",
+        "leave_step": "d_leave"}));
+    let (sent, end) = run(&mut m, connect_radio(b"k"));
+    assert!(matches!(end, Action::Done(Outcome::Image(_))), "{end:?}");
+    let kinds: Vec<u8> = sent.iter().map(|f| f[0]).collect();
+    assert_eq!(kinds, [b'K', b'E', b'P', b'B', b'B', b'B', b'L']);
+}
+
+#[test]
+fn without_enter_and_leave_steps_the_frames_are_connect_prepare_and_blocks() {
+    let mut m = connected(&json!({"connect_step": "d_enter"}));
+    assert_eq!(m.mode(), Mode::None);
+    let (sent, end) = run(&mut m, connect_radio(b"k"));
+    assert!(matches!(end, Action::Done(Outcome::Image(_))), "{end:?}");
+    let kinds: Vec<u8> = sent.iter().map(|f| f[0]).collect();
+    assert_eq!(kinds, [b'K', b'P', b'B', b'B', b'B']);
+}
+
+#[test]
+fn a_failed_connect_step_ends_the_run_before_the_enter_frame() {
+    for (answer, reason) in [
+        (&b"x"[..], Reason::Nak),
+        (&b"u"[..], Reason::UnexpectedAnswer),
+    ] {
+        let mut m = connected(&json!({"connect_step": "d_enter", "enter_step": "d_enter",
+            "leave_step": "d_leave"}));
+        let (sent, end) = run(&mut m, connect_radio(answer));
+        assert_eq!(sent, vec![line(b"K")]);
+        assert_eq!(failed(&end), (reason, "d_enter".to_string(), None));
+        assert_eq!(m.mode(), Mode::NotEntered);
+    }
+    // a lost answer: the connect step is not repeated
+    let mut m = connected(&json!({"connect_step": "d_enter", "enter_step": "d_enter",
+        "leave_step": "d_leave", "block_retry": {"limit": 2, "window_ms": 50}}));
+    let (sent, end) = run(&mut m, |_: &[u8]| None);
+    assert_eq!(sent, vec![line(b"K")]);
+    assert_eq!(failed(&end), (Reason::Timeout, "d_enter".to_string(), None));
+    assert_eq!(m.mode(), Mode::NotEntered);
+}
+
+#[test]
+fn the_wait_for_the_prepare_answer_starts_at_the_prepare_frame_after_a_connect_step() {
+    let members = json!({"connect_step": "d_enter"});
+    let mut m = connected(&members);
+    m.start(0);
+    m.feed(&line(b"k"), 1400);
+    let a = m.feed(&line(&[b'p', 40, 0]), 1400 + 1500);
+    assert_eq!(sends(&a)[0][0], b'B', "{a:?}");
+    let mut m = connected(&members);
+    m.start(0);
+    m.feed(&line(b"k"), 1400);
+    let a = m.feed(&line(&[b'p', 40, 0]), 1400 + 1501);
+    assert!(a.iter().any(|x| matches!(x, Action::Failed(_))), "{a:?}");
+}
+
+#[test]
+fn the_hooks_and_the_declaration_must_agree_on_the_connect_step() {
+    // declared, no connect frame
+    let p = load("1.3.0", &json!({"connect_step": "d_enter"})).unwrap();
+    let Err(e) = PreparedRead::read(&p, Hooks) else {
+        panic!("accepted")
+    };
+    assert!(e.to_string().contains("connect_step"), "{e}");
+    // a connect frame, not declared
+    let p = load("1.3.0", &json!({})).unwrap();
+    let Err(e) = PreparedRead::read(&p, Connected) else {
+        panic!("accepted")
+    };
+    assert!(e.to_string().contains("connect_step"), "{e}");
+    assert!(Hooks.connect_frame().is_none());
+    assert_eq!(Hooks.connect_answer(b"k\n"), Err(AnswerError::Unexpected));
+}
+
+fn repeat_of(a: &[Action]) -> Option<(u64, u64)> {
+    a.iter().find_map(|x| match x {
+        Action::Wait(d) => Some((*d, 0)),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_discard_window_comes_once_before_the_first_frame() {
+    // first frame: connect
+    let mut m = connected(&json!({"connect_step": "d_enter", "discard_ms": 250}));
+    let a = m.start(0);
+    assert_eq!(sends(&a), vec![line(b"K")]);
+    let r = m.take_repeat().unwrap();
+    assert_eq!((r.window_ms, r.pause_ms), (250, 0));
+    // the deadline of the first answer starts after the window
+    assert_eq!(repeat_of(&a), Some((250 + 100, 0)));
+    let a = m.feed(&line(b"k"), 300);
+    assert_eq!(sends(&a), vec![line(b"P")]);
+    assert!(m.take_repeat().is_none());
+    let a = m.feed(&line(&[b'p', 40, 0]), 310);
+    assert_eq!(sends(&a)[0][0], b'B');
+    assert!(m.take_repeat().is_none());
+    // first frame: enter, then no window before the prepare frame
+    let mut m = moded_machine_at(
+        "1.3.0",
+        &json!({"enter_step": "d_enter", "leave_step": "d_leave", "discard_ms": 40}),
+    );
+    m.start(0);
+    assert_eq!(m.take_repeat().map(|r| r.window_ms), Some(40));
+    m.feed(&line(b"e"), 50);
+    assert!(m.take_repeat().is_none());
+}
+
+fn moded_machine_at(version: &str, members: &Value) -> PreparedRead<Moded> {
+    PreparedRead::read(&load(version, members).unwrap(), Moded).unwrap()
+}
+
+#[test]
+fn the_prepare_deadline_starts_after_the_window_when_the_prepare_frame_is_first() {
+    let members = json!({"discard_ms": 200});
+    let mut m = PreparedRead::read(&load("1.3.0", &members).unwrap(), Hooks).unwrap();
+    let a = m.start(0);
+    assert_eq!(sends(&a), vec![line(b"P")]);
+    assert_eq!(m.take_repeat().map(|r| r.window_ms), Some(200));
+    // 200 ms window and 1500 ms wait
+    let a = m.feed(&line(&[b'p', 40, 0]), 1700);
+    assert_eq!(sends(&a)[0][0], b'B', "{a:?}");
+    let mut m = PreparedRead::read(&load("1.3.0", &members).unwrap(), Hooks).unwrap();
+    m.start(0);
+    let a = m.feed(&line(&[b'p', 40, 0]), 1701);
+    assert!(a.iter().any(|x| matches!(x, Action::Failed(_))), "{a:?}");
+    // the window is not repeated for a later run of the same declaration without it
+    let (sent, end) = run(
+        &mut PreparedRead::read(&load("1.3.0", &json!({})).unwrap(), Hooks).unwrap(),
+        radio(40, Some(1)),
+    );
+    assert_eq!(sent.len(), 4);
+    assert!(matches!(end, Action::Done(_)));
 }
