@@ -12,7 +12,7 @@
 //!   narrows the gate of the rest of the session (the rest of the batch included); a value above the bound in force,
 //!   or a bound the static session lacks, ends the session before that frame is emitted (`announced-bound`).
 //! * On a read path (not a probe of the rate search) the bound that the machine reports for an answer it accepted
-//!   ([`Machine::take_answer_bound`], R10.22, ADR 0054) narrows the gate before its batch is gated: the bound becomes
+//!   ([`Machine::take_answer_bound`], R10.22, ADR 0055) narrows the gate before its batch is gated: the bound becomes
 //!   the smaller of the bound in force and the value, and the rebuilt gate gates the whole batch and the rest of the
 //!   session. A session gate is rebuilt from the pack's static session with the target, the opt-ins, the subscription
 //!   and the secret marker kept; the empty-session gate of identify and of a restart probe is rebuilt as the
@@ -115,7 +115,7 @@ pub(crate) trait PathGate {
     fn actions(&self, actions: Vec<Action>) -> Result<Vec<GatedAction>, Refusal>;
     /// [`Gate::check_vendor`].
     fn vendor(&self, request: &VendorRequest) -> Result<GatedVendorRequest, Refusal>;
-    /// This read-path gate rebuilt with its bounds lowered by `narrowed` and every other input kept (R10.22, ADR 0054):
+    /// This read-path gate rebuilt with its bounds lowered by `narrowed` and every other input kept (R10.22, ADR 0055):
     /// a session gate from the pack's static session with its target, opt-ins, subscription and the per-run secret
     /// marker given as `secret`; the empty-session gate as the empty-session gate again. `None` for a gate that does not
     /// know its inputs; the session core then admits only what both this gate and the pack's narrowed read gate admit.
@@ -756,7 +756,7 @@ impl<'a> Exchange<'a> {
     }
 
     /// Narrow the gate of a read-path session by the bound that an accepted answer of its machine announced (R10.22,
-    /// ADR 0054). The bound becomes the smaller of the bound in force and the value: a larger value, or a bound the
+    /// ADR 0055). The bound becomes the smaller of the bound in force and the value: a larger value, or a bound the
     /// static session lacks, changes nothing and is no error. The gate is rebuilt with every other input kept
     /// ([`PathGate::narrowed`]) and gates the rest of the batch and every later frame of the session: a session gate
     /// keeps its target, opt-ins, subscription and secret marker; the empty-session gate of identify and of a restart

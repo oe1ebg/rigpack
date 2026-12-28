@@ -46,7 +46,7 @@ pub trait Machine {
         Vec::new()
     }
     /// Takes the session bound that an answer the machine accepted announced since the last call, as `(bound, value)`
-    /// (R10.22, ADR 0054). The session core narrows that bound of a read-path session to the smaller of the bound in
+    /// (R10.22, ADR 0055). The session core narrows that bound of a read-path session to the smaller of the bound in
     /// force and the value, for the rest of that session. The pack's compiled code names the bound; the value comes
     /// only from an accepted answer. The default reports nothing.
     fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {

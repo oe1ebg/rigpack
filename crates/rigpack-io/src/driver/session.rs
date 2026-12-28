@@ -10,7 +10,7 @@
 //! ([`super::backup`]). A pump that holds the caller's interrupt handle ([`super::Interrupt`]) answers a progress step
 //! with [`Event::Interrupted`] while the handle is raised, and with [`Event::Noted`] otherwise; what an interrupt does
 //! is the core's. The rules of a session (the gate of every batch, the declared rates, the announced bounds, the
-//! bounds that accepted answers narrow on a read path (R10.22, ADR 0054), the backup digest, the disconnect rules, the probe rule) are the core's ([`super::exchange`]). There is no second
+//! bounds that accepted answers narrow on a read path (R10.22, ADR 0055), the backup digest, the disconnect rules, the probe rule) are the core's ([`super::exchange`]). There is no second
 //! loop: every radio session of rigpack runs on the core, with this pump as its native driver.
 
 use rigpack_proto::{

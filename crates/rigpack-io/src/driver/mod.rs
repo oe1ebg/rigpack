@@ -57,7 +57,7 @@
 //!    [`DriverPack::announced`]) narrows that bound for the rest of the write session; a larger value, or a bound
 //!    the static session lacks, ends it before that frame is sent (`announced-bound`). A bound that the machine
 //!    reports for an answer it accepted ([`Machine::take_answer_bound`]) narrows only a read-path session, never the
-//!    write session (R10.22, ADR 0054). The driver ends the write on any disconnect
+//!    write session (R10.22, ADR 0055). The driver ends the write on any disconnect
 //!    (`write-disconnected`), whatever the machine answers; nothing is retried, reopened or sent again. On a read
 //!    path a machine that answers a disconnect with frames ends the session with `send-after-disconnect`.
 //!    For an identity whose pack declares a request-driven write ([`DriverPack::request_write`], schema 0.3.15, P26),
@@ -840,7 +840,7 @@ fn probe_gate_of<P: DriverPack + 'static>() -> Result<GateFn, ProtoError> {
 }
 
 /// The read-path gate of the empty session ([`probe_gate_of`]). It decides exactly as its [`Gate`]. Its rebuild with
-/// narrowed bounds is the empty-session gate again (R10.22, ADR 0054): the empty session has no bound to narrow, and a
+/// narrowed bounds is the empty-session gate again (R10.22, ADR 0055): the empty session has no bound to narrow, and a
 /// reported bound never turns it into the pack's session gate, which can admit frames the empty session refuses.
 struct EmptyGate<P: DriverPack>(Gate<P>);
 
@@ -920,7 +920,7 @@ fn subscription_gate_of<P: DriverPack + 'static>(
 /// read gate): the pack's session with `opt_in` enabled besides its opt-ins, the protocol's subscription opt-in when
 /// `subscribing` is on and the protocol declares subscriptions, its bounds lowered by `narrowed` (never raised or
 /// added), and the per-run secret marker when `secret` is given ([`Gate::new_with_secret`]). The gate keeps these
-/// inputs, so that the session core can rebuild it with a bound that an accepted answer narrowed (R10.22, ADR 0054):
+/// inputs, so that the session core can rebuild it with a bound that an accepted answer narrowed (R10.22, ADR 0055):
 /// only the bounds change, never the target, an opt-in, the subscription or the secret marker.
 fn read_gate_with<P: DriverPack + 'static>(
     identity: &Identity,

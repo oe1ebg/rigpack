@@ -3318,7 +3318,7 @@ mod identify {
     }
 }
 
-/// A session bound that an accepted answer narrows on the read path (R10.22, ADR 0054): a scripted machine reports
+/// A session bound that an accepted answer narrows on the read path (R10.22, ADR 0055): a scripted machine reports
 /// `(bound, value)` after an answer, and the session core gates the rest of that read session with the smaller bound.
 mod answer_bound {
     use std::collections::VecDeque;

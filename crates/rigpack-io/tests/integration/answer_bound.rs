@@ -1,4 +1,4 @@
-//! A session bound that an accepted answer narrows on the read path (SPEC G3, R10.22, ADR 0054): a machine reports
+//! A session bound that an accepted answer narrows on the read path (SPEC G3, R10.22, ADR 0055): a machine reports
 //! `(bound, value)` after an answer, and the session core rebuilds the read gate of that session with the bound at
 //! the smaller of the bound in force and the value. The runs go through the public session loop
 //! ([`rigpack_io::run_session`]) behind the toyclone gate, with a scripted machine and a link that records what it

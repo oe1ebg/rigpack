@@ -340,7 +340,7 @@ the same batch included, is gated with it, so a data frame that ends beyond the 
 ### Run-time narrowing by an answer on the read path
 
 A machine can report that an answer it accepted announces a value for a named session bound (`Machine::take_answer_bound`,
-R10.22, ADR 0054). The kit's prepared read reports the size of its accepted prepare answer under the bound that the
+R10.22, ADR 0055). The kit's prepared read reports the size of its accepted prepare answer under the bound that the
 pack's `PreparedHooks::size_bound` names; the default names none, and then nothing is reported. The session core asks
 the machine after each answer, only on a read path. When a value is reported, the core rebuilds the read gate of that
 session from the pack's static session with the bound set to the smaller of the bound in force and the value. Every

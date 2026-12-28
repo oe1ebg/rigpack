@@ -1253,7 +1253,7 @@ mod folder {
     }
 }
 
-/// A rebuilt read gate keeps the inputs of its session (R10.22, ADR 0054): a reported bound only lowers the bound.
+/// A rebuilt read gate keeps the inputs of its session (R10.22, ADR 0055): a reported bound only lowers the bound.
 mod rebuilt_read_gate {
     use rigpack_pack_toyclone::proto::{TcHooks, IMAGE_LENGTH};
     use rigpack_pack_toypacket::proto::{cmd, message, mode};

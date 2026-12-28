@@ -1,4 +1,4 @@
-# 0054. An accepted answer narrows a read-path session bound
+# 0055. An accepted answer narrows a read-path session bound
 
 **Status:** proposed
 **Date:** 2026-12-27

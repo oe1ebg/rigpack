@@ -31,7 +31,7 @@
 //! The rules live here, in this order and with these codes, never in a pump: the pack id, the image checks, the dry
 //! run, the backup folder (asked before anything is opened), the gate of every action batch (built with
 //! [`super::pack_gate`] on the session's own path, narrowed only by the announced bounds of a write session and by the
-//! bounds that accepted answers announce in a read session, R10.22, ADR 0054), the declared rates, the
+//! bounds that accepted answers announce in a read session, R10.22, ADR 0055), the declared rates, the
 //! disconnect rules, the backup digest, the identity checks, the image policy, the reconnect (its attempts, its delay)
 //! and the compares. A frame leaves the core only as a [`GatedFrame`] that the gate created, a vendor request only as a
 //! [`GatedVendorRequest`], and a line setting only as a [`GatedControl`] whose rate the pack declares. The whole batch
