@@ -820,6 +820,7 @@ def test_the_safety_document_names_the_identify_and_restore_interrupts_and_the_r
                                                                     'reads are not interrupted by a binding', '')
     api = norm(read('spec/dictionary/binding_api.json'))
     assert 'Python `identify`, `read`, `write` and `restore` check for a pending Ctrl-C' in api
+    assert '`Extension::opens_radio`' in safety
     assert 'Identify reads the event as noted' not in api
 
 

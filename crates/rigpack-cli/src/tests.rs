@@ -356,30 +356,157 @@ fn every_driver_error_code_has_its_exit_code() {
     }
 }
 
+/// An extension that opens a radio: it reports whether its `RadioIo` carries an interrupt handle.
+struct Radioish;
+
+static RADIOISH_SPEC: CommandSpec = CommandSpec {
+    name: "radioish",
+    help: "Opens a radio",
+    args: &[],
+    rest: false,
+};
+
+impl Extension for Radioish {
+    fn command(&self) -> &CommandSpec {
+        &RADIOISH_SPEC
+    }
+    fn run(&self, _call: &mut Call) -> u8 {
+        11
+    }
+    fn opens_radio(&self) -> bool {
+        true
+    }
+    fn run_radio(&self, call: &mut Call, io: &mut crate::RadioIo) -> u8 {
+        let _ = writeln!(call.out, "handle={}", io.interrupt.is_some());
+        12
+    }
+}
+
+/// An extension that declares a radio and keeps the default `run_radio`.
+struct RadioDefault;
+
+static RADIODEFAULT_SPEC: CommandSpec = CommandSpec {
+    name: "radiodefault",
+    help: "Opens a radio, default run_radio",
+    args: &[],
+    rest: false,
+};
+
+impl Extension for RadioDefault {
+    fn command(&self) -> &CommandSpec {
+        &RADIODEFAULT_SPEC
+    }
+    fn run(&self, _call: &mut Call) -> u8 {
+        13
+    }
+    fn opens_radio(&self) -> bool {
+        true
+    }
+}
+
+static RADIOISH_EXT: Radioish = Radioish;
+static RADIODEFAULT_EXT: RadioDefault = RadioDefault;
+static P_RADIO: Product = Product {
+    extensions: &[&HELLO_EXT, &RADIOISH_EXT, &RADIODEFAULT_EXT],
+    ..PRODUCT_BASE
+};
+
 #[test]
-fn a_raised_ctrl_c_flag_reaches_the_handle_of_four_commands_and_never_that_of_mcp() {
+fn a_raised_ctrl_c_flag_reaches_the_handle_of_the_radio_commands_and_never_that_of_mcp() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
-    for cmd in ["identify", "read", "write", "restore"] {
-        let flag = Arc::new(AtomicBool::new(false));
-        let mut io = dead_io(Ok(vec![]));
-        let args: Vec<String> = ["prog", cmd].iter().map(|s| s.to_string()).collect();
-        assert!(crate::install_ctrl_c(&mut io, &args, flag.clone()), "{cmd}");
-        let handle = io.interrupt.as_mut().expect("a handle is installed");
-        assert!(!handle.interrupted(), "{cmd}: not raised yet");
-        flag.store(true, Ordering::SeqCst);
-        assert!(
-            handle.interrupted(),
-            "{cmd}: the raised flag reaches the handle"
-        );
+    // the global --json may stand before or after the subcommand
+    let shapes: [&[&str]; 2] = [&["prog", "CMD"], &["prog", "--json", "CMD"]];
+    for cmd in [
+        "identify",
+        "read",
+        "write",
+        "restore",
+        "report",
+        "radioish",
+        "radiodefault",
+    ] {
+        for shape in shapes {
+            let args: Vec<String> = shape
+                .iter()
+                .map(|s| if *s == "CMD" { cmd } else { s }.to_string())
+                .collect();
+            let flag = Arc::new(AtomicBool::new(false));
+            let mut io = dead_io(Ok(vec![]));
+            assert!(
+                crate::install_ctrl_c(&P_RADIO, &mut io, &args, flag.clone()),
+                "{args:?}"
+            );
+            let handle = io.interrupt.as_mut().expect("a handle is installed");
+            assert!(!handle.interrupted(), "{args:?}: not raised yet");
+            flag.store(true, Ordering::SeqCst);
+            assert!(
+                handle.interrupted(),
+                "{args:?}: the raised flag reaches the handle"
+            );
+        }
     }
-    for cmd in ["mcp", "ports", "lookup", "channels"] {
+    // no handle: mcp, file commands, the side-read commands, an undeclared extension, unknown, none
+    let none: [&[&str]; 14] = [
+        &["prog", "mcp"],
+        &["prog", "--json", "mcp"],
+        &["prog", "ports"],
+        &["prog", "lookup"],
+        &["prog", "channels"],
+        &["prog", "check"],
+        &["prog", "read-diagnostic"],
+        &["prog", "read-record"],
+        &["prog", "files"],
+        &["prog", "device-info"],
+        &["prog", "hello"],
+        &["prog", "--json", "hello"],
+        &["prog", "nonesuch"],
+        &["prog"],
+    ];
+    for args in none {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         let mut io = dead_io(Ok(vec![]));
-        let args: Vec<String> = ["prog", cmd].iter().map(|s| s.to_string()).collect();
         let flag = Arc::new(AtomicBool::new(true));
-        assert!(!crate::install_ctrl_c(&mut io, &args, flag), "{cmd}");
-        assert!(io.interrupt.is_none(), "{cmd}: no handle");
+        assert!(
+            !crate::install_ctrl_c(&P_RADIO, &mut io, &args, flag),
+            "{args:?}"
+        );
+        assert!(io.interrupt.is_none(), "{args:?}: no handle");
     }
+}
+
+#[test]
+fn a_declared_extension_runs_through_run_radio_with_the_handle_and_others_through_run() {
+    let mut io = dead_io(Ok(vec![]));
+    let mut a = vec!["toykit".to_owned(), "radioish".to_owned()];
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(
+        crate::run_with(&P_RADIO, &a, &mut io, &mut out, &mut err),
+        12
+    );
+    assert_eq!(String::from_utf8(out).unwrap(), "handle=false\n");
+    io.set_interrupt(Box::new(|| false));
+    let mut out = Vec::new();
+    assert_eq!(
+        crate::run_with(&P_RADIO, &a, &mut io, &mut out, &mut err),
+        12
+    );
+    assert_eq!(String::from_utf8(out).unwrap(), "handle=true\n");
+    // the default run_radio calls run
+    a[1] = "radiodefault".to_owned();
+    let mut out = Vec::new();
+    assert_eq!(
+        crate::run_with(&P_RADIO, &a, &mut io, &mut out, &mut err),
+        13
+    );
+    // an extension without the declaration runs through run
+    a[1] = "hello".to_owned();
+    a.push("x".to_owned());
+    let mut out = Vec::new();
+    assert_eq!(
+        crate::run_with(&P_RADIO, &a, &mut io, &mut out, &mut err),
+        7
+    );
 }
 
 /// A radio side with a port list and no transport: every opener would be a failure of the test.
