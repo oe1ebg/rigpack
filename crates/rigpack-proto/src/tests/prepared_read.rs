@@ -155,6 +155,25 @@ fn an_accepted_prepare_answer_reports_its_size_under_the_named_bound_once() {
 }
 
 #[test]
+fn two_reports_of_one_bound_keep_the_smaller_value_in_either_order() {
+    for (first, second) in [(30, 50), (50, 30)] {
+        let mut core = crate::machine::Core::new(proto());
+        core.report_answer_bound("image_length", first);
+        core.report_answer_bound("image_length", second);
+        assert_eq!(core.take_answer_bound(), Some(("image_length", 30)));
+        assert_eq!(core.take_answer_bound(), None);
+    }
+}
+
+#[test]
+fn a_report_of_another_bound_replaces_the_first() {
+    let mut core = crate::machine::Core::new(proto());
+    core.report_answer_bound("image_length", 30);
+    core.report_answer_bound("other", 50);
+    assert_eq!(core.take_answer_bound(), Some(("other", 50)));
+}
+
+#[test]
 fn hooks_that_name_no_bound_report_nothing() {
     let mut m = machine();
     m.start(0);

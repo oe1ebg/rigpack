@@ -339,9 +339,9 @@ Tests: crates/rigpack-proto/src/tests/preserve.rs, crates/rigpack-proto/src/test
 - **THEN** the check does not refuse the run for that difference
 
 ### Requirement: R10.22 An accepted answer narrows a read-path session bound
-An accepted answer that announces a value for a named bound SHALL narrow that bound, never raise or add one, for the rest of the read session (ADR 0054).
+An accepted answer that announces a value for a named bound SHALL narrow that bound, never raise or add one, for the rest of the read session, the rest of the same batch included (ADR 0054). Two announcements of one bound before the session core takes the report SHALL keep the smaller value. An identify session and each restart probe of a restore run SHALL keep the read-path gate of the empty session after a report, and the rate-search probe session and the write path SHALL ignore it.
 
-Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/tests/driver.rs, packs/toyclone/src/tests.rs, crates/rigpack-io/tests/integration/answer_bound.rs, crates/rigpack-io/tests/integration/prepared_read.rs
+Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/tests/driver.rs, crates/rigpack-io/src/driver/unlock_tests.rs, crates/rigpack-io/src/driver/restore_tests.rs, packs/toyclone/src/tests.rs, crates/rigpack-io/tests/integration/answer_bound.rs, crates/rigpack-io/tests/integration/prepared_read.rs
 
 #### Scenario: An answer narrows the bound
 - **WHEN** a read session with the static bound N receives an accepted answer that announces M below N, and a block read that ends beyond M follows
@@ -355,13 +355,29 @@ Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/te
 - **WHEN** a second answer announces a larger value than the first
 - **THEN** the bound stays at the first value
 
+#### Scenario: Two announcements in one receive keep the smaller value
+- **WHEN** a machine reports the same bound twice before the session core takes the report, in either order
+- **THEN** the taken report holds the smaller value
+
+#### Scenario: The narrowed bound gates the rest of the batch
+- **WHEN** an answer that announces a bound arrives in one batch with the next frames of the machine
+- **THEN** the narrowed bound also gates the rest of that batch
+
+#### Scenario: Identify and the restart probe keep the empty-session gate
+- **WHEN** the machine of an identify session or of a restore restart probe reports an answer bound
+- **THEN** the rebuilt gate is the read-path gate of the empty session again, never the pack's normal read gate, and a block read is refused with `gate-refused` and is not sent
+
+#### Scenario: Only a read-path session narrows
+- **WHEN** the machine of a rate-search probe session or of a write path reports an answer bound
+- **THEN** the gate admits and refuses the same frames as without the report
+
 #### Scenario: The narrowing lasts for one session
 - **WHEN** a session narrowed a bound and the next read session of the run starts
 - **THEN** the next session runs behind the pack's static session, and an unlocking session still admits its re-lock frame after a narrowing
 
 #### Scenario: The narrowed gate keeps the session inputs
 - **WHEN** the gate is rebuilt after an answer
-- **THEN** it keeps the target, the opt-ins, the subscriptions and the per-run secret marker of that session, and only the pack's compiled code (`PreparedHooks::size_bound`, default none) names the bound
+- **THEN** it keeps the target, the opt-ins (including the extra read-only opt-in), the subscriptions and the per-run secret marker of that session, and only the pack's compiled code (`PreparedHooks::size_bound`, default none) names the bound
 
 #### Scenario: The prepared read reports its size
 - **WHEN** the hooks of a prepared read name a bound and the prepare answer is accepted

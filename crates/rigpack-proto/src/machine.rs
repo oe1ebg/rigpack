@@ -272,9 +272,19 @@ pub struct Core {
 
 impl Core {
     /// Report that an accepted answer announces `value` for the session bound `bound` (R10.22). The session core
-    /// takes it through [`Machine::take_answer_bound`]; a second report before the take replaces the first.
+    /// takes it through [`Machine::take_answer_bound`]. A second report of the same bound before the take keeps
+    /// the smaller value, so two announcements in one receive never widen the bound; a report of another bound
+    /// replaces the first.
     pub fn report_answer_bound(&mut self, bound: &'static str, value: u64) {
-        self.answer_bound = Some((bound, value));
+        self.answer_bound = match self.answer_bound {
+            Some((name, old)) if name == bound => Some((bound, old.min(value))),
+            _ => Some((bound, value)),
+        };
+    }
+
+    /// Take the reported answer bound, once.
+    pub fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
+        self.answer_bound.take()
     }
 
     /// A core for a protocol.
@@ -569,7 +579,7 @@ impl<T: Flow> Machine for T {
     }
 
     fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
-        self.core().answer_bound.take()
+        self.core().take_answer_bound()
     }
 
     fn take_repeat(&mut self) -> Option<Repeat> {

@@ -11,11 +11,13 @@
 //! * On the write path every admitted frame is shown to the pack's `announced` hook in batch order. An announced bound
 //!   narrows the gate of the rest of the session (the rest of the batch included); a value above the bound in force,
 //!   or a bound the static session lacks, ends the session before that frame is emitted (`announced-bound`).
-//! * On a read path (not a probe) the bound that the machine reports for an answer it accepted
+//! * On a read path (not a probe of the rate search) the bound that the machine reports for an answer it accepted
 //!   ([`Machine::take_answer_bound`], R10.22, ADR 0054) narrows the gate before its batch is gated: the bound becomes
-//!   the smaller of the bound in force and the value, in a gate rebuilt from the pack's static session with the
-//!   target, the opt-ins, the subscription and the secret marker kept. A larger value or a bound the static session
-//!   lacks changes nothing and is no error; the narrowing lasts for the session. The write path ignores the report.
+//!   the smaller of the bound in force and the value, and the rebuilt gate gates the whole batch and the rest of the
+//!   session. A session gate is rebuilt from the pack's static session with the target, the opt-ins, the subscription
+//!   and the secret marker kept; the empty-session gate of identify and of a restart probe is rebuilt as the
+//!   empty-session gate. A larger value or a bound the static session lacks changes nothing and is no error; a report
+//!   never widens a gate. The write path ignores the report.
 //! * A `SaveBackup` must have the saved backup's SHA-256 (`backup-digest`); a read path has none.
 //! * A disconnect ends the session: the machine is asked once for its failure and no further frame is emitted. The
 //!   write path ends with `write-disconnected`; on a read path a machine that answers with frames ends it with
@@ -113,9 +115,10 @@ pub(crate) trait PathGate {
     fn actions(&self, actions: Vec<Action>) -> Result<Vec<GatedAction>, Refusal>;
     /// [`Gate::check_vendor`].
     fn vendor(&self, request: &VendorRequest) -> Result<GatedVendorRequest, Refusal>;
-    /// This read-path gate rebuilt from the pack's static session with its bounds lowered by `narrowed` and every
-    /// other input kept (target, opt-ins, subscription, and the per-run secret marker given as `secret`): R10.22, ADR
-    /// 0054. `None` for a gate that does not know its inputs; the session core then rebuilds the pack's plain gate.
+    /// This read-path gate rebuilt with its bounds lowered by `narrowed` and every other input kept (R10.22, ADR 0054):
+    /// a session gate from the pack's static session with its target, opt-ins, subscription and the per-run secret
+    /// marker given as `secret`; the empty-session gate as the empty-session gate again. `None` for a gate that does not
+    /// know its inputs; the session core then admits only what both this gate and the pack's narrowed read gate admit.
     fn narrowed(
         &self,
         _narrowed: &[(&'static str, u64)],
@@ -137,6 +140,39 @@ impl<P: GatePack> PathGate for Gate<P> {
 
 /// The gate of one path of a pack.
 pub(crate) type GateFn = Box<dyn PathGate>;
+
+/// Two gates of one path as one: a batch or a vendor request passes only when the kept gate admits it and the narrowed
+/// gate admits it too; the narrowed gate's decision is the one emitted. A rebuild of a gate that does not know its inputs
+/// is this, so that a reported bound never widens it (R10.22).
+struct Both {
+    kept: GateFn,
+    narrowed: GateFn,
+}
+
+impl PathGate for Both {
+    fn actions(&self, actions: Vec<Action>) -> Result<Vec<GatedAction>, Refusal> {
+        self.kept.actions(actions.clone())?;
+        self.narrowed.actions(actions)
+    }
+
+    fn vendor(&self, request: &VendorRequest) -> Result<GatedVendorRequest, Refusal> {
+        self.kept.vendor(request)?;
+        self.narrowed.vendor(request)
+    }
+}
+
+/// A gate that admits nothing: it holds the place of a session's gate only while the core rebuilds it.
+struct Closed(GatePath);
+
+impl PathGate for Closed {
+    fn actions(&self, _actions: Vec<Action>) -> Result<Vec<GatedAction>, Refusal> {
+        Err(Refusal::NotAdmitted { path: self.0 })
+    }
+
+    fn vendor(&self, _request: &VendorRequest) -> Result<GatedVendorRequest, Refusal> {
+        Err(Refusal::NotAdmitted { path: self.0 })
+    }
+}
 
 /// The session bounds a session narrowed: name and value in force (a write session by its announced frames, a read
 /// session by its machine's accepted answers, R10.22).
@@ -721,9 +757,12 @@ impl<'a> Exchange<'a> {
 
     /// Narrow the gate of a read-path session by the bound that an accepted answer of its machine announced (R10.22,
     /// ADR 0054). The bound becomes the smaller of the bound in force and the value: a larger value, or a bound the
-    /// static session lacks, changes nothing and is no error. The gate is rebuilt from the pack's static session with
-    /// every other input kept, and gates every later frame of the session. A write-path session ignores the report
-    /// (only its announced frames narrow it), and so does a probe session, which runs behind the empty session.
+    /// static session lacks, changes nothing and is no error. The gate is rebuilt with every other input kept
+    /// ([`PathGate::narrowed`]) and gates the rest of the batch and every later frame of the session: a session gate
+    /// keeps its target, opt-ins, subscription and secret marker; the empty-session gate of identify and of a restart
+    /// probe stays the empty-session gate. A gate that does not know its inputs only gets narrower: the rebuild admits
+    /// what it and the pack's narrowed read gate both admit. A write-path session ignores the report (only its
+    /// announced frames narrow it), and so does a probe of the rate search.
     fn narrow_by_answer(&mut self) -> Result<(), DriverError> {
         let Some((bound, value)) = self.setup.machine.get().take_answer_bound() else {
             return Ok(());
@@ -744,9 +783,10 @@ impl<'a> Exchange<'a> {
             .setup
             .gate
             .narrowed(&self.narrowed, unlock.map(|u| &*u.secret));
-        self.setup.gate = match rebuilt {
+        let joined = rebuilt.is_none();
+        let narrowed = match rebuilt {
             Some(gate) => gate.map_err(DriverError::Pack),
-            // a gate without its inputs: the pack's read gate, which is never wider than the session's
+            // a gate without its inputs: the pack's narrowed read gate, and the gate in force kept besides it
             None => super::unlock::session_gate(
                 &pack,
                 GatePath::Read,
@@ -758,6 +798,14 @@ impl<'a> Exchange<'a> {
                 || (pack.gate)(GatePath::Read, identity, &self.narrowed),
             ),
         }?;
+        self.setup.gate = match joined {
+            true => {
+                let kept =
+                    std::mem::replace(&mut self.setup.gate, Box::new(Closed(GatePath::Read)));
+                Box::new(Both { kept, narrowed })
+            }
+            false => narrowed,
+        };
         Ok(())
     }
 
@@ -1457,6 +1505,63 @@ impl Exchange<'_> {
                 self.broken = true;
                 Poll::Ready(Err(unexpected(event)))
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    //! The gates the core rebuilds a read session with (R10.22): a request passes the joined gates only when both
+    //! admit it, and the place holder admits nothing.
+
+    use rigpack_pack_toyclone::gate::TcGate;
+    use rigpack_proto::{Action, Gate, GatePath, Session, VendorRequest};
+
+    use super::{Both, Closed, GateFn, PathGate};
+
+    /// A line-rate request of the toy bridge, which every path admits without an opt-in.
+    fn rate() -> VendorRequest {
+        VendorRequest::out(0x31, 96, 0, Vec::new())
+    }
+
+    /// A status request of the toy bridge, which only its opt-in admits.
+    fn status() -> VendorRequest {
+        VendorRequest::read(0x34, 0, 0, 1)
+    }
+
+    fn ident() -> Vec<Action> {
+        vec![Action::Send(b"TC?\r\n".to_vec())]
+    }
+
+    fn empty() -> GateFn {
+        Box::new(Gate::<TcGate>::new(GatePath::Read, &Session::default()).unwrap())
+    }
+
+    fn closed() -> GateFn {
+        Box::new(Closed(GatePath::Read))
+    }
+
+    #[test]
+    fn joined_gates_admit_only_what_both_admit() {
+        let both = Both {
+            kept: empty(),
+            narrowed: empty(),
+        };
+        assert!(both.actions(ident()).is_ok());
+        assert!(both.vendor(&rate()).is_ok());
+        assert!(both.vendor(&status()).is_err());
+        for both in [
+            Both {
+                kept: closed(),
+                narrowed: empty(),
+            },
+            Both {
+                kept: empty(),
+                narrowed: closed(),
+            },
+        ] {
+            assert!(both.actions(ident()).is_err());
+            assert!(both.vendor(&rate()).is_err());
         }
     }
 }

@@ -1252,3 +1252,169 @@ mod folder {
         assert!(b.sent().is_empty());
     }
 }
+
+/// A rebuilt read gate keeps the inputs of its session (R10.22, ADR 0054): a reported bound only lowers the bound.
+mod rebuilt_read_gate {
+    use rigpack_pack_toyclone::proto::{TcHooks, IMAGE_LENGTH};
+    use rigpack_pack_toypacket::proto::{cmd, message, mode};
+    use rigpack_pack_toypacket::TpGate;
+    use rigpack_proto::{
+        Action, ApprovedImage, BlockHooks, DriverPack, GatePack, GatePath, Identity, Machine,
+        ProtoError, Refinement, Resolver, Session,
+    };
+    use rigpack_spec::Region;
+
+    use super::super::{
+        marked_gate_of, read_gate_with, side_read_tests, subscription_gate_of, GateFn,
+    };
+    use super::TcGate;
+    use crate::Driver;
+
+    fn admits(gate: &GateFn, frame: &[u8]) -> bool {
+        gate.actions(vec![Action::Send(frame.to_vec())]).is_ok()
+    }
+
+    /// `gate` rebuilt with `narrowed`.
+    fn rebuilt(
+        gate: &GateFn,
+        narrowed: &[(&'static str, u64)],
+        secret: Option<&rigpack_proto::SecretValue>,
+    ) -> GateFn {
+        gate.narrowed(narrowed, secret)
+            .expect("a read gate of the kit knows its inputs")
+            .unwrap()
+    }
+
+    fn tc_block(address: u32) -> Vec<u8> {
+        TcHooks.read_request(&rigpack_proto::Block {
+            address,
+            length: 32,
+        })
+    }
+
+    /// The target-only status request of the toyclone protocol and its read-only diagnostics opt-in request.
+    const STATUS: &[u8] = b"TCSTAT?\r\n";
+    const DIAGNOSTICS: &[u8] = b"TCDIAG?\r\n";
+    const DIAGNOSTICS_OPT_IN: &str = "tc_diagnostics";
+
+    #[test]
+    fn the_rebuild_keeps_the_target_and_the_opt_ins_and_lowers_only_the_bound() {
+        let identity = side_read_tests::tc1a();
+        let narrowed = [(IMAGE_LENGTH, 64)];
+        let fns = Driver::<TcGate>::fns();
+        let plain = (fns.gate)(GatePath::Read, &identity, &[]).unwrap();
+        let opt_in = (fns.opt_in_gate)(&identity, DIAGNOSTICS_OPT_IN).unwrap();
+        for (gate, diagnostics) in [(plain, false), (opt_in, true)] {
+            let after = rebuilt(&gate, &narrowed, None);
+            for g in [&gate, &after] {
+                // the target of the session
+                assert!(admits(g, STATUS));
+                // the extra read-only opt-in, only where the session has it
+                assert_eq!(admits(g, DIAGNOSTICS), diagnostics);
+                // refused before the report, refused after it
+                assert!(!admits(g, b"TCWRITE?\r\n"));
+                assert!(admits(g, &tc_block(0)));
+            }
+            assert!(admits(&gate, &tc_block(64)));
+            assert!(!admits(&after, &tc_block(64)));
+        }
+    }
+
+    #[test]
+    fn a_rebuild_with_a_larger_value_keeps_the_bound() {
+        let identity = side_read_tests::tc1a();
+        let gate = (Driver::<TcGate>::fns().gate)(GatePath::Read, &identity, &[(IMAGE_LENGTH, 64)])
+            .unwrap();
+        let after = rebuilt(&gate, &[(IMAGE_LENGTH, 64)], None);
+        assert!(!admits(&after, &tc_block(64)));
+        let direct =
+            read_gate_with::<TcGate>(&identity, None, &[(IMAGE_LENGTH, 100_000)], false, None)
+                .unwrap();
+        assert!(admits(&direct, &tc_block(64)));
+    }
+
+    // ---------------------------------------------- the subscription and the secret marker (toypacket)
+
+    /// toypacket behind the made-up extended protocol of the subscription tests (its read-only opt-in `tp_subs`
+    /// admits the made-up subscribe frame).
+    struct TpSubsGate;
+
+    /// The made-up subscribe frame of that protocol.
+    const SUBSCRIBE: &[u8] = &[0x71];
+
+    impl GatePack for TpSubsGate {
+        const ID: &'static str = TpGate::ID;
+        const PROTOCOL: &'static str = include_str!("subscription_tests.json");
+        const REFINEMENTS: &'static [Refinement] = TpGate::REFINEMENTS;
+        const RESOLVERS: &'static [Resolver] = TpGate::RESOLVERS;
+    }
+
+    impl DriverPack for TpSubsGate {
+        fn identity(image: &[u8]) -> Option<Identity> {
+            TpGate::identity(image)
+        }
+        fn model_access(model: &str) -> rigpack_proto::ModelAccess {
+            TpGate::model_access(model)
+        }
+        fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TpGate::read_machine(identity)
+        }
+        fn write_machine(
+            identity: &Identity,
+            image: ApprovedImage,
+        ) -> Result<Box<dyn Machine>, ProtoError> {
+            TpGate::write_machine(identity, image)
+        }
+        fn session(identity: &Identity) -> Session<'_> {
+            TpGate::session(identity)
+        }
+        fn regions(identity: &Identity) -> &'static [Region] {
+            TpGate::regions(identity)
+        }
+    }
+
+    fn tp_block(address: u16) -> Vec<u8> {
+        message(cmd::READ, mode::NORMAL, address, 32, &[])
+    }
+
+    fn tp_write() -> Vec<u8> {
+        message(cmd::WRITE, mode::NORMAL, 0, 16, &[0; 16])
+    }
+
+    #[test]
+    fn the_rebuild_keeps_the_subscription_opt_in() {
+        use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+        let identity = side_read_tests::tp_id();
+        let narrowed = [(IMAGE_LENGTH, 64)];
+        let subscribing = subscription_gate_of::<TpSubsGate>(&identity, None).unwrap();
+        let plain = read_gate_with::<TpSubsGate>(&identity, None, &[], false, None).unwrap();
+        for (gate, subscribed) in [(subscribing, true), (plain, false)] {
+            let after = rebuilt(&gate, &narrowed, None);
+            for g in [&gate, &after] {
+                assert_eq!(admits(g, SUBSCRIBE), subscribed);
+                assert!(!admits(g, &tp_write()));
+                assert!(admits(g, &tp_block(0)));
+            }
+            assert!(admits(&gate, &tp_block(64)));
+            assert!(!admits(&after, &tp_block(64)));
+        }
+    }
+
+    #[test]
+    fn the_rebuild_of_a_marked_gate_keeps_its_subscription_and_lowers_only_the_bound() {
+        use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+        let identity = side_read_tests::tp_id();
+        let secret = rigpack_proto::SecretValue::new("ok");
+        let narrowed = [(IMAGE_LENGTH, 64)];
+        let marked =
+            marked_gate_of::<TpSubsGate>(GatePath::Read, &identity, None, &[], true, &secret)
+                .unwrap();
+        let after = rebuilt(&marked, &narrowed, Some(&secret));
+        for g in [&marked, &after] {
+            assert!(admits(g, SUBSCRIBE));
+            assert!(!admits(g, &tp_write()));
+        }
+        assert!(admits(&marked, &tp_block(64)));
+        assert!(!admits(&after, &tp_block(64)));
+    }
+}

@@ -357,6 +357,10 @@ announced size is refused (`gate-refused`, `BoundExceeded` on that bound) and no
 - It changes no gate rule: deny still wins, the read path still admits only the `read_allowlist`, and a write frame on
   a read path stays refused.
 - On the write path only the pack's `announced` hook narrows a bound (see above). A machine's report narrows nothing there.
+- An identify session and each restart probe of a restore run keep the read-path gate of the empty session (no
+  opt-in, no target, no bounds) after a report, never the pack's normal read gate. The rate-search probe session
+  ignores a report too.
+- Two reports of one bound before the core takes the report keep the smaller value.
 
 ### Partial write (P8)
 

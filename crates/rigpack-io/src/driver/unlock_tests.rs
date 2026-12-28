@@ -1912,3 +1912,225 @@ fn a_narrowed_gate_the_pack_cannot_build_ends_the_session_before_the_next_batch(
     assert!(link.sent.contains(&block_read(0, 32)));
     assert!(!link.sent.contains(&block_read(32, 32)));
 }
+
+/// A write frame of the toypacket protocol: every read-path gate refuses it.
+fn write_frame() -> Vec<u8> {
+    use rigpack_pack_toypacket::proto::{cmd, message, mode};
+    message(cmd::WRITE, mode::NORMAL, 0, 16, &[0; 16])
+}
+
+#[test]
+fn a_frame_a_read_session_refuses_before_a_reported_bound_stays_refused_after_it() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    // the plain read session and the marked (unlocking) read session
+    for secret in [false, true] {
+        let batches = vec![sends(&[block_read(0, 16)]), sends(&[write_frame()])];
+        let (end, link) = bound_session(Announcing::new(batches, (IMAGE_LENGTH, 64)), None, secret);
+        let e = end.unwrap_err();
+        assert!(
+            matches!(
+                e,
+                DriverError::GateRefused {
+                    path: GatePath::Read,
+                    refusal: rigpack_proto::Refusal::NotAdmitted { .. },
+                }
+            ),
+            "{secret}: {e:?}"
+        );
+        assert!(link.sent.contains(&block_read(0, 16)), "{secret}");
+        assert!(!link.sent.contains(&write_frame()), "{secret}");
+    }
+}
+
+// ------------------------------------------------------------------ identify and the probes keep their gate (R10.22)
+
+/// Run `core` on `link` to its end.
+fn drive<T>(mut core: super::step::Core<'_, T>, link: &mut RadioLink) -> Result<T, DriverError> {
+    use super::step::Output;
+    let mut output = core.start();
+    loop {
+        match output {
+            Output::Step(step) => output = core.step(link.answer(step)),
+            Output::End(result) => return result,
+        }
+    }
+}
+
+fn plain_link() -> RadioLink {
+    RadioLink {
+        radio: PacketRadio::new(locked_image(), Who::Normal),
+        now: 0,
+        pending: Default::default(),
+        event: None,
+        sent: Vec::new(),
+    }
+}
+
+thread_local! {
+    /// The bound the made-up identify machine of [`announcing_identify`] reports after its first answer.
+    static IDENTIFY_REPORT: std::cell::Cell<Option<(&'static str, u64)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// A made-up identify machine: the ident frame, then a block read, with the report of [`IDENTIFY_REPORT`].
+fn announcing_identify() -> Result<Box<dyn rigpack_proto::Machine>, rigpack_proto::ProtoError> {
+    let batches = vec![sends(&[ident_frame()]), sends(&[block_read(0, 32)])];
+    Ok(Box::new(Announcing {
+        batches: batches.into(),
+        report: IDENTIFY_REPORT.get(),
+        pending: None,
+    }))
+}
+
+/// An identify run of [`announcing_identify`] with `report`.
+fn identify_with(
+    report: Option<(&'static str, u64)>,
+) -> (Result<Identity, DriverError>, RadioLink) {
+    IDENTIFY_REPORT.set(report);
+    let pack = super::PackFns {
+        identify: announcing_identify,
+        ..Driver::<TpGate>::fns()
+    };
+    let mut link = plain_link();
+    let end = drive(
+        super::step::Core::new(super::flow::identify(pack, None)),
+        &mut link,
+    );
+    (end, link)
+}
+
+#[test]
+fn identify_keeps_the_empty_session_gate_when_its_machine_reports_a_bound() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    // without a report and with one below the static bound: the empty session refuses the block read, unsent
+    for report in [None, Some((IMAGE_LENGTH, 64))] {
+        let (end, link) = identify_with(report);
+        let e = end.unwrap_err();
+        assert!(
+            matches!(
+                e,
+                DriverError::GateRefused {
+                    path: GatePath::Read,
+                    ..
+                }
+            ),
+            "{report:?}: {e:?}"
+        );
+        assert!(link.sent.contains(&ident_frame()), "{report:?}");
+        assert!(!link.sent.contains(&block_read(0, 32)), "{report:?}");
+    }
+    // the pack's read gate under the reported bound admits that block read: a rebuild into it would widen the gate
+    let pack = Driver::<TpGate>::fns();
+    for identity in [super::flow::nobody(), locked_identity()] {
+        let gate = (pack.gate)(GatePath::Read, &identity, &[(IMAGE_LENGTH, 64)]).unwrap();
+        let admitted = gate.actions(vec![rigpack_proto::Action::Send(block_read(0, 32))]);
+        assert!(admitted.is_ok(), "{admitted:?}");
+    }
+}
+
+#[test]
+fn the_empty_session_gate_rebuilds_as_the_empty_session_gate() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    let pack = Driver::<TpGate>::fns();
+    let empty = (pack.probe_gate)().unwrap();
+    let rebuilt = empty
+        .narrowed(&[(IMAGE_LENGTH, 64)], None)
+        .expect("the empty-session gate knows its inputs")
+        .unwrap();
+    for frame in [ident_frame(), block_read(0, 32), write_frame()] {
+        let send = || vec![rigpack_proto::Action::Send(frame.clone())];
+        assert_eq!(
+            empty.actions(send()).is_ok(),
+            rebuilt.actions(send()).is_ok(),
+            "{frame:02x?}"
+        );
+    }
+}
+
+/// A gate that keeps none of its inputs and admits every frame the pack's read gate of [`locked_identity`] admits.
+struct Wide(super::GateFn);
+
+impl super::exchange::PathGate for Wide {
+    fn actions(
+        &self,
+        actions: Vec<rigpack_proto::Action>,
+    ) -> Result<Vec<rigpack_proto::GatedAction>, rigpack_proto::Refusal> {
+        self.0.actions(actions)
+    }
+
+    fn vendor(
+        &self,
+        request: &rigpack_proto::VendorRequest,
+    ) -> Result<rigpack_proto::GatedVendorRequest, rigpack_proto::Refusal> {
+        self.0.vendor(request)
+    }
+}
+
+/// One session of `machine` on a plain radio behind `gate`, as a probe of the rate search when `probe` is set.
+fn session_behind(
+    machine: Announcing,
+    gate: super::GateFn,
+    probe: bool,
+) -> (Result<super::SessionEnd, DriverError>, RadioLink) {
+    let mut link = plain_link();
+    let flow = super::flow::exchange(
+        Driver::<TpGate>::fns(),
+        "probe",
+        GatePath::Read,
+        String::new(),
+        locked_identity(),
+        super::exchange::Held::Owned(Box::new(machine)),
+        gate,
+        probe,
+        None,
+    );
+    let end = drive(super::step::Core::new(flow), &mut link);
+    (end, link)
+}
+
+#[test]
+fn a_probe_of_the_rate_search_ignores_the_bound_its_machine_reports() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    let batches = || vec![sends(&[ident_frame()]), sends(&[block_read(64, 32)])];
+    let gate = || (Driver::<TpGate>::fns().gate)(GatePath::Read, &locked_identity(), &[]).unwrap();
+    // a probe: the report changes nothing, the read past 64 goes out as without it
+    for report in [(IMAGE_LENGTH, 100_000), (IMAGE_LENGTH, 64)] {
+        let (end, link) = session_behind(Announcing::new(batches(), report), gate(), true);
+        assert_eq!(
+            end.unwrap().outcome,
+            Ok(rigpack_proto::Outcome::Completed),
+            "{report:?}"
+        );
+        assert!(link.sent.contains(&block_read(64, 32)), "{report:?}");
+    }
+    // the same session that is no probe narrows: the probe rule alone keeps the probe's gate as built
+    let (end, link) = session_behind(
+        Announcing::new(batches(), (IMAGE_LENGTH, 64)),
+        gate(),
+        false,
+    );
+    assert!(on_image_length(&end.unwrap_err()));
+    assert!(!link.sent.contains(&block_read(64, 32)));
+}
+
+#[test]
+fn a_gate_without_its_inputs_never_gets_wider_than_it_was() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    // the empty-session gate wrapped so that it keeps none of its inputs: the rebuild admits only what it admits too
+    let batches = vec![sends(&[ident_frame()]), sends(&[block_read(0, 32)])];
+    let gate = Box::new(Wide((Driver::<TpGate>::fns().probe_gate)().unwrap())) as super::GateFn;
+    let (end, link) = session_behind(Announcing::new(batches, (IMAGE_LENGTH, 64)), gate, false);
+    let e = end.unwrap_err();
+    assert!(
+        matches!(
+            e,
+            DriverError::GateRefused {
+                path: GatePath::Read,
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    assert!(link.sent.contains(&ident_frame()));
+    assert!(!link.sent.contains(&block_read(0, 32)));
+}

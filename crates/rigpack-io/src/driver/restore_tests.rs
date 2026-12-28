@@ -1204,3 +1204,98 @@ fn a_restore_with_the_pack_s_own_hook_passes_the_check() {
     );
     assert!(matches!(r, Ok(RestoreReport::DryRun(_))), "{r:?}");
 }
+
+// ------------------------------------------------------------------ the restart probe keeps its gate (R10.22)
+
+thread_local! {
+    /// The bound the made-up probe machine of [`announcing_probe`] reports after its first answer.
+    static PROBE_REPORT: Cell<Option<(&'static str, u64)>> = const { Cell::new(None) };
+}
+
+/// A toyclone block read of 32 bytes at 0.
+fn block_read_frame() -> Vec<u8> {
+    use rigpack_proto::BlockHooks;
+    rigpack_pack_toyclone::proto::TcHooks.read_request(&rigpack_proto::Block {
+        address: 0,
+        length: 32,
+    })
+}
+
+/// A made-up restart probe: the ident frame, then a block read; after the ident answer it reports
+/// [`PROBE_REPORT`] as the bound an accepted answer announced.
+struct AnnouncingProbe {
+    batches: std::collections::VecDeque<Vec<Action>>,
+    report: Option<(&'static str, u64)>,
+    pending: Option<(&'static str, u64)>,
+}
+
+impl AnnouncingProbe {
+    fn next(&mut self) -> Vec<Action> {
+        self.pending = self.report.take();
+        self.batches
+            .pop_front()
+            .unwrap_or_else(|| vec![Action::Done(rigpack_proto::Outcome::Completed)])
+    }
+}
+
+impl Machine for AnnouncingProbe {
+    fn start(&mut self, _: rigpack_proto::Millis) -> Vec<Action> {
+        self.batches.pop_front().unwrap_or_default()
+    }
+
+    fn feed(&mut self, _: &[u8], _: rigpack_proto::Millis) -> Vec<Action> {
+        self.next()
+    }
+
+    fn tick(&mut self, _: rigpack_proto::Millis) -> Vec<Action> {
+        self.next()
+    }
+
+    fn disconnected(&mut self) -> Vec<Action> {
+        Vec::new()
+    }
+
+    fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
+        self.pending.take()
+    }
+}
+
+fn announcing_probe() -> Result<Box<dyn Machine>, ProtoError> {
+    let send = |frame: Vec<u8>| vec![Action::Send(frame), Action::Wait(1_000)];
+    Ok(Box::new(AnnouncingProbe {
+        batches: [send(ident().into_bytes()), send(block_read_frame())].into(),
+        report: PROBE_REPORT.get(),
+        pending: None,
+    }))
+}
+
+#[test]
+fn a_restart_probe_keeps_the_empty_session_gate_when_its_machine_reports_a_bound() {
+    use rigpack_pack_toyclone::proto::IMAGE_LENGTH;
+    // without a report and with one below the static bound: the probe's block read is refused and never sent
+    for report in [None, Some((IMAGE_LENGTH, 64))] {
+        PROBE_REPORT.set(report);
+        let mut pack = declared_pack();
+        pack.identify = announcing_probe;
+        let b = bench(|r| r.restarts_after(0));
+        let e = run_with(&pack, &b, "probe-bound", true, &backup_c(), &items()).unwrap_err();
+        assert_eq!(e.code(), "gate-refused", "{report:?}: {e}");
+        // the write ran; the last line is the probe's, on the read path, with the ident frame only
+        assert_eq!(b.radio.borrow().image(), &backup_c()[..], "{report:?}");
+        let last = b.opens().len();
+        assert_eq!(on_line(&b, last), [ident()], "{report:?}");
+        assert!(b
+            .received()
+            .iter()
+            .filter(|(l, _)| *l == last)
+            .all(|(_, p)| *p == GatePath::Read));
+    }
+    // the pack's read gate under the reported bound admits that block read: a rebuild into it would widen the gate
+    let gate = (Driver::<TcGate>::fns().gate)(
+        GatePath::Read,
+        &super::flow::nobody(),
+        &[(IMAGE_LENGTH, 64)],
+    )
+    .unwrap();
+    assert!(gate.actions(vec![Action::Send(block_read_frame())]).is_ok());
+}

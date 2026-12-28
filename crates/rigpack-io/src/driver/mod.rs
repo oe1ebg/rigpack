@@ -832,9 +832,40 @@ pub(crate) type MarkedGateOf = fn(
     &rigpack_proto::SecretValue,
 ) -> Result<GateFn, ProtoError>;
 
-/// The read-path gate of the pack type with the empty session.
+/// The read-path gate of the pack type with the empty session (no opt-in, no target, no bounds): the gate of identify,
+/// of every restart probe of a restore run and of every probe of the rate search.
 fn probe_gate_of<P: DriverPack + 'static>() -> Result<GateFn, ProtoError> {
-    Gate::<P>::new(GatePath::Read, &Session::default()).map(|g| Box::new(g) as GateFn)
+    Gate::<P>::new(GatePath::Read, &Session::default())
+        .map(|gate| Box::new(EmptyGate(gate)) as GateFn)
+}
+
+/// The read-path gate of the empty session ([`probe_gate_of`]). It decides exactly as its [`Gate`]. Its rebuild with
+/// narrowed bounds is the empty-session gate again (R10.22, ADR 0054): the empty session has no bound to narrow, and a
+/// reported bound never turns it into the pack's session gate, which can admit frames the empty session refuses.
+struct EmptyGate<P: DriverPack>(Gate<P>);
+
+impl<P: DriverPack + 'static> exchange::PathGate for EmptyGate<P> {
+    fn actions(
+        &self,
+        actions: Vec<rigpack_proto::Action>,
+    ) -> Result<Vec<rigpack_proto::GatedAction>, rigpack_proto::Refusal> {
+        self.0.gate_actions(actions)
+    }
+
+    fn vendor(
+        &self,
+        request: &rigpack_proto::VendorRequest,
+    ) -> Result<rigpack_proto::GatedVendorRequest, rigpack_proto::Refusal> {
+        self.0.check_vendor(request)
+    }
+
+    fn narrowed(
+        &self,
+        _narrowed: &[(&'static str, u64)],
+        _secret: Option<&rigpack_proto::SecretValue>,
+    ) -> Option<Result<GateFn, ProtoError>> {
+        Some(probe_gate_of::<P>())
+    }
 }
 
 /// The read-path gate of the pack type for a run for `identity`, with `opt_in` enabled besides the opt-ins of
