@@ -103,8 +103,8 @@ and the number of frames, none of them sent). The reconnect before the read-back
 
 Once a session has entered the radio's mode, the session core sends the pack's declared leave frame once after any
 error, interrupt or disconnect. This holds for the read, verify (read-back) and write sessions and for every other
-session that runs on the core. The machine reports its mode (not entered, entered, leaving or left; the default is no
-mode) and builds the leave frame; the pack's protocol declares it, so the protocol schema does not change.
+session that runs on the core. The machine reports its mode (not entered, entering, entered, leaving or left; the
+default is no mode) and builds the leave frame; the pack's protocol declares it, so the protocol schema does not change.
 
 - The leave frame is a gated frame of the session's own path: the read-path gate on a read path, the write-path gate
   (which admits the read path) on the write path. No gate rule, allowlist, write set or gate semantics changed. A frame
@@ -123,8 +123,21 @@ mode) and builds the leave frame; the pack's protocol declares it, so the protoc
   error does not say that the image was installed. A lost answer to the last write block has the same effect: the run
   ends with an error, the leave frame is sent and there is no read-back. After such an error, read the radio to see
   which image it holds.
-- No leave is sent when the mode was never entered: a failure before the enter frame, an enter that was refused, or a
-  machine without a mode.
+- A possibly entered mode gets one leave frame too (R10.23), but only when the machine reports the mode entering. Of the
+  kit's machines only the prepared read with an enter step does (the read modes `prepared` and `prepared-announced`): it
+  reports entering from the batch with its enter frame until it takes the enter answer. A machine that a pack builds
+  itself must report entering to get this leave. When the session ends in that mode (a lost or short answer, a
+  checksum error, an unexpected answer, a disconnect or an interrupt) and the core handed the enter frame to the link,
+  the radio may be in its mode, so the core sends the declared leave frame once, by the same path. The first error stays
+  the reported error. The core starts no subscription in the mode entering and sends no cancel frame for it. Nothing is
+  retried, no link is reopened and no second enter frame is sent. No run-time option enables or disables this rule.
+- No leave is sent when the mode was never entered: a failure before the enter frame was handed to the link, an enter
+  frame that the gate refused, a clear refusal (the enter hook answers with a Nak), or a machine without a mode.
+- No leave is sent either after a lost, short or unusable enter answer when the machine does not report entering,
+  although the radio may be in its mode. This holds for the diagnostic read, which reports no mode, and for every
+  machine of a pack that reports its mode only as not entered until the enter answer is accepted: the plain read (also
+  as the backup and the read-back of a write), the grown read, identify, the live get, the live set and the write. After
+  such an error, check the radio before the next session.
 - After a disconnect the driver hands the same link only the cancel frames of a subscribing read session (section
   "Event subscriptions") and then the leave frame, each once. Without subscriptions the leave frame is the only frame.
   The machine's own frames after a disconnect are still never sent (`write-disconnected` and `send-after-disconnect`
