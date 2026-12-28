@@ -342,6 +342,50 @@ fn malformed_files_are_refused_with_offset_and_block() {
     assert!(name.starts_with("enhanced packet"));
 }
 
+/// Replace the first occurrence of `from` by `to` (same length) in a pcapng export.
+fn patch(a: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let at = a.windows(from.len()).position(|w| w == from).unwrap();
+    let mut m = a.to_vec();
+    m[at..at + from.len()].copy_from_slice(to);
+    m
+}
+
+#[test]
+fn a_bad_comment_is_refused_without_quoting_it() {
+    let a = export(&rich(Kind::Stream));
+    // a control comment whose JSON is broken, and one whose kind is unknown
+    for (from, to) in [
+        (&b"\"kind\":\"line\""[..], &b"\"kind\":QXJVKW"[..]),
+        (&b"\"kind\":\"line\""[..], &b"\"kind\":\"QXJV\""[..]),
+    ] {
+        let m = patch(&a, from, to);
+        let e = import(&m).unwrap_err();
+        assert!(matches!(e, IoError::Pcapng { .. }), "{e}");
+        assert!(!e.to_string().contains("QXJV"), "{e}");
+    }
+    // a redaction comment with a bad kind
+    let mut t = rich(Kind::Stream);
+    t.redactions.push(crate::Redaction {
+        key: "k".into(),
+        kind: crate::RedactionKind::Secret,
+        event: 1,
+        offset: 0,
+        size: 1,
+    });
+    let a = export(&t);
+    let from = a
+        .windows(8)
+        .position(|w| w == b"redacted")
+        .expect("redaction comment");
+    let mut m = a.clone();
+    assert_eq!(&m[from..from + 18], b"redacted k secret ");
+    m[from + 11..from + 17].copy_from_slice(b"QXJVKW");
+    let e = import(&m).unwrap_err();
+    assert!(matches!(e, IoError::Pcapng { .. }), "{e}");
+    assert!(!e.to_string().contains("QXJV"), "{e}");
+}
+
 #[test]
 fn rigpack_comments_need_a_rigpack_link_type() {
     let mut a = export(&rich(Kind::Stream));

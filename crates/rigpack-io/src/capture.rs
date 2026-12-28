@@ -741,7 +741,7 @@ pub fn parse_capture(text: &str, kind: Kind) -> Result<Transcript> {
             "disconnect" => Event::Disconnect,
             "control" => {
                 let v = serde_json::from_str(rest).map_err(|_| bad("bad control"))?;
-                Event::Control(control_from_json(&v, at)?)
+                Event::Control(control_from_json(&v, at).map_err(|e| bad(&e.to_string()))?)
             }
             _ => return Err(bad("unknown event")),
         });

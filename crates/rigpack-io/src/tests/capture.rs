@@ -179,4 +179,9 @@ fn a_bad_capture_line_names_its_physical_line_and_never_quotes_it() {
     .unwrap_err()
     .to_string();
     assert!(!e.contains("97531864209"), "{e}");
+    assert!(e.contains("capture line 1: "), "{e}");
+    let e = parse_capture("\n5 control {\"kind\":\"x\"}\n", Kind::Stream)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("capture line 2: "), "{e}");
 }
