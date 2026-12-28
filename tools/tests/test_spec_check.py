@@ -387,7 +387,7 @@ def test_toyclone_declares_timing_and_retry_on_its_made_up_sequences_and_the_sch
 
 def test_a_0_2_0_protocol_dictionary_is_not_supported(tree):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version='0.2.0'))
-    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 1.2.0' in x
+    assert any('protocol.json: schema_version 0.2.0 is not supported by protocol.schema.json 1.3.0' in x
                for x in problems_of(tree))
 
 
@@ -416,7 +416,7 @@ def test_a_packet_sequence_is_a_valid_kind_and_an_unknown_kind_is_not(tree):
 def test_the_0_3_0_and_0_3_1_dictionaries_are_refused_by_the_1_0_0_kit(tree):
     for declared in ('0.3.0', '0.3.1'):
         edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
-        assert any('schema_version %s is not supported by protocol.schema.json 1.2.0' % declared in x
+        assert any('schema_version %s is not supported by protocol.schema.json 1.3.0' % declared in x
                    for x in problems_of(tree))
 
 
@@ -982,25 +982,25 @@ def test_a_request_framing_that_is_not_a_key_does_not_follow_the_schema(tree, va
 
 # ------------------------------------------------------------------ the version rule (0.3.30) and the ble section (0.3.28)
 
-def test_the_protocol_schema_is_at_1_2_0_and_has_no_list_of_minors():
+def test_the_protocol_schema_is_at_1_3_0_and_has_no_list_of_minors():
     schema = load(ROOT / 'spec' / 'schema' / 'protocol.schema.json')
-    assert schema['x-schema-version'] == '1.2.0'
+    assert schema['x-schema-version'] == '1.3.0'
     row = load(ROOT / 'spec' / 'schema' / 'versions.json')['schemas']['protocol.schema.json']
-    assert row['version'] == '1.2.0'
+    assert row['version'] == '1.3.0'
     import hashlib
     assert row['sha256'] == hashlib.sha256((ROOT / 'spec' / 'schema' / 'protocol.schema.json').read_bytes()).hexdigest()
 
 
-@pytest.mark.parametrize('declared', ['1.0.0', '1.0.3', '1.1.0', '1.2.0'])
+@pytest.mark.parametrize('declared', ['1.0.0', '1.0.3', '1.1.0', '1.2.0', '1.3.0'])
 def test_a_protocol_dictionary_of_the_same_or_a_lower_minor_passes(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
     assert problems_of(tree) == []
 
 
-@pytest.mark.parametrize('declared', ['0.2.0', '0.3.33', '1.3.0', '2.0.0'])
+@pytest.mark.parametrize('declared', ['0.2.0', '0.3.33', '1.4.0', '2.0.0'])
 def test_a_protocol_dictionary_of_a_higher_minor_or_another_major_is_refused_naming_the_schema_and_version(tree, declared):
     edit_dictionary(tree, 'protocol.json', lambda d: d.update(schema_version=declared))
-    assert any('schema_version %s is not supported by protocol.schema.json 1.2.0' % declared in x
+    assert any('schema_version %s is not supported by protocol.schema.json 1.3.0' % declared in x
                for x in problems_of(tree))
 
 
@@ -1396,9 +1396,9 @@ MODE = {'enter_step': 'ident', 'leave_step': 'end'}
 BLOCK_RETRY = {'limit': 2, 'window_ms': 50}
 
 
-def _prepared_problems(tree, members):
+def _prepared_problems(tree, members, version='1.1.0'):
     edit_dictionary(tree, 'protocol.json',
-                    lambda d: (d.update(schema_version='1.1.0'), d['prepared_read'].update(members)))
+                    lambda d: (d.update(schema_version=version), d['prepared_read'].update(members)))
     return problems_of(tree)
 
 
@@ -1470,3 +1470,27 @@ def test_the_padded_framing_keeps_sum8_only(tree, kind):
         next(x for x in d['framings'] if x['kind'] == 'fixed_padded')['checksum']['kind'] = kind
     edit_dictionary(tree, 'protocol.json', edit)
     assert any('protocol.json: does not follow protocol.schema.json' in x for x in problems_of(tree))
+
+
+# ------------------------------------------------------------------ the connect step and the discard window of prepared_read (1.3.0)
+
+@pytest.mark.parametrize('members', [
+    {'connect_step': 'ident'}, {'discard_ms': 1}, {'discard_ms': 1000}, {'connect_step': 'ident', 'discard_ms': 250},
+    dict(MODE, connect_step='ident', discard_ms=250, block_retry=BLOCK_RETRY),
+])
+def test_a_prepared_read_takes_a_connect_step_and_a_discard_window(tree, members):
+    assert _prepared_problems(tree, members, '1.3.0') == []
+
+
+@pytest.mark.parametrize('members', [
+    {'connect_step': ''}, {'connect_step': 1}, {'connect_step': None}, {'discard_ms': 0}, {'discard_ms': -1},
+    {'discard_ms': 1001}, {'discard_ms': 1.5}, {'discard_ms': '250'}, {'discard_ms': None}, {'connect_wait_ms': 250},
+])
+def test_a_prepared_read_with_a_wrong_connect_step_or_discard_window_is_refused(tree, members):
+    assert any('protocol.json: does not follow protocol.schema.json' in x
+               for x in _prepared_problems(tree, members, '1.3.0'))
+
+
+@pytest.mark.parametrize('members', [{}, dict(MODE, block_retry=BLOCK_RETRY)])
+def test_a_1_2_0_prepared_read_stays_valid_unchanged(tree, members):
+    assert _prepared_problems(tree, members, '1.2.0') == []
