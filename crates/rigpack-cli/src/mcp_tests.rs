@@ -1133,6 +1133,67 @@ fn a_session_lists_the_tools_and_ends_with_the_input() {
     assert_eq!(code, 0);
 }
 
+// ---- an extension that opens a radio gets no interrupt handle over MCP (SPEC R13.14) ------------------------------------
+
+static MRADIO_SPEC: CommandSpec = CommandSpec {
+    name: "mradio",
+    help: "Opens a radio.",
+    args: &[],
+    rest: false,
+};
+/// 0: not run, 1: run through `run_radio` without a handle, 2: with a handle, 3: run through `run`.
+static MRADIO_SEEN: AtomicUsize = AtomicUsize::new(0);
+
+struct MRadio;
+impl Extension for MRadio {
+    fn command(&self) -> &CommandSpec {
+        &MRADIO_SPEC
+    }
+    fn run(&self, _call: &mut Call) -> u8 {
+        MRADIO_SEEN.store(3, Ordering::SeqCst);
+        0
+    }
+    fn mcp_tier(&self) -> Option<McpTier> {
+        Some(McpTier::ReadOnly)
+    }
+    fn opens_radio(&self) -> bool {
+        true
+    }
+    fn run_radio(&self, _call: &mut Call, io: &mut RadioIo) -> u8 {
+        MRADIO_SEEN.store(if io.interrupt.is_some() { 2 } else { 1 }, Ordering::SeqCst);
+        0
+    }
+}
+static MRADIO_EXT: MRadio = MRadio;
+static P_MRADIO: Product = Product {
+    extensions: &[&MRADIO_EXT],
+    ..BASE
+};
+
+#[test]
+fn an_extension_that_opens_a_radio_runs_through_run_radio_without_a_handle_over_mcp() {
+    let _g = EXT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    MRADIO_SEEN.store(0, Ordering::SeqCst);
+    let (_c, mut io) = Counted::new();
+    let tools = table(&P_MRADIO, false).unwrap();
+    let mut ctx = Ctx {
+        product: &P_MRADIO,
+        io: &mut io,
+        write: None,
+    };
+    call(&mut ctx, &tools, "mradio", &args(json!({}))).unwrap();
+    assert_eq!(MRADIO_SEEN.load(Ordering::SeqCst), 1);
+    // the same through an in-process MCP session
+    MRADIO_SEEN.store(0, Ordering::SeqCst);
+    let (_c, mut io) = Counted::new();
+    let code = session(&P_MRADIO, &[], &mut io, |c| {
+        let r = c.request("tools/call", json!({"name": "mradio", "arguments": {}}));
+        assert_eq!(r["result"]["isError"], false, "{r}");
+    });
+    assert_eq!(code, 0);
+    assert_eq!(MRADIO_SEEN.load(Ordering::SeqCst), 1);
+}
+
 // ---- keyed masking (ADR 0033 WP5): the doc tools build with the operating system's seed source ----------------------
 
 static MASKED_KIT: Kit = Kit::new(&[&TOYCLONE, &rigpack_pack_toypacket::TOYPACKET]);

@@ -26,7 +26,10 @@ pub static PRODUCT: Product = Product {
     version: "0.0.1",
     about: "The integration test product",
     kit: &KIT,
-    extensions: &[&crate::extension::HELLO as &dyn Extension],
+    extensions: &[
+        &crate::extension::HELLO as &dyn Extension,
+        &crate::extension::HELLO_READ as &dyn Extension,
+    ],
     radios: &RADIOS,
 };
 

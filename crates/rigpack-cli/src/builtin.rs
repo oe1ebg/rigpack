@@ -839,7 +839,11 @@ pub(crate) fn run(
         err,
     };
     if let Some(e) = ext {
-        return e.run(&mut call);
+        return if e.opens_radio() {
+            e.run_radio(&mut call, io)
+        } else {
+            e.run(&mut call)
+        };
     }
     match name {
         "detect" => inspect::detect(&mut call),

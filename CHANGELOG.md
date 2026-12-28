@@ -4,6 +4,10 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **cli:** a product subcommand that opens a radio takes Ctrl-C and sends the leave frame. A product must opt in:
+  declare `Extension::opens_radio`, implement `run_radio` and use an interruptible driver entry with `RadioIo::interrupt`.
+  The Ctrl-C check also finds the subcommand when `--json` stands before it. Commands that do not opt in are unchanged.
+
 - **cli:** `report` writes one support report file for a pack developer, from a radio file or from one read-only
   session with a radio (schema `support_report`): versions, identity, public device-info entries, check findings
   without texts, unseen undecoded ranges, unexplained frames and the exchange log, with no frame bytes, secrets,

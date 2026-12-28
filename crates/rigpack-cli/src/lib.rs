@@ -92,6 +92,21 @@ pub trait Extension: Sync {
     fn mcp_tier(&self) -> Option<McpTier> {
         None
     }
+    /// Whether the subcommand opens a radio and takes Ctrl-C (SPEC R13.14, ADR 0054). The default is `false`: the
+    /// command is run through [`Extension::run`] and Ctrl-C ends it at once. With `true`, [`main`] installs the
+    /// interrupt handle and the dispatch runs [`Extension::run_radio`]. Ctrl-C then takes effect only at a progress
+    /// point of an interruptible driver entry (identify, read, write, restore, live set): a command that ignores the
+    /// handle cannot be stopped with Ctrl-C.
+    fn opens_radio(&self) -> bool {
+        false
+    }
+    /// Run a subcommand that [`Extension::opens_radio`] declares, with the [`RadioIo`] of the run. The default calls
+    /// [`Extension::run`]. `io.interrupt` can be `None` (the MCP server and tests install no handle): the command
+    /// then uses the driver entry without a handle.
+    fn run_radio(&self, call: &mut Call, io: &mut RadioIo) -> u8 {
+        let _ = io;
+        self.run(call)
+    }
 }
 
 /// What an extension gets: the kit, the global `--json` flag, its parsed values and the two output streams.
@@ -189,23 +204,35 @@ pub fn mcp_with(
     )
 }
 
-/// Whether `args` name a command that Ctrl-C interrupts: `identify`, `read`, `write` or `restore`. Every other
+/// Whether `args` name a command that Ctrl-C interrupts: `identify`, `read`, `write`, `restore`, `report` or an
+/// extension of `product` that declares [`Extension::opens_radio`]. The subcommand is the first argument after the
+/// program name that does not start with a hyphen, so the global `--json` may stand before it. Every other
 /// subcommand (and the `mcp` server) keeps the default Ctrl-C behavior of the process.
-pub(crate) fn takes_ctrl_c(args: &[String]) -> bool {
-    matches!(
-        args.get(1).map(String::as_str),
-        Some("identify" | "read" | "write" | "restore" | "report")
-    )
+pub(crate) fn takes_ctrl_c(product: &Product, args: &[String]) -> bool {
+    let Some(name) = args
+        .iter()
+        .skip(1)
+        .map(String::as_str)
+        .find(|a| !a.starts_with('-'))
+    else {
+        return false;
+    };
+    matches!(name, "identify" | "read" | "write" | "restore" | "report")
+        || product
+            .extensions
+            .iter()
+            .any(|e| e.command().name == name && e.opens_radio())
 }
 
 /// Put the Ctrl-C `flag` behind the interrupt handle of `io` for the commands of [`takes_ctrl_c`]; `false` and no
 /// handle for any other command. The handle only reads the flag: what an interrupt does is the session core's rule.
 pub(crate) fn install_ctrl_c(
+    product: &Product,
     io: &mut RadioIo,
     args: &[String],
     flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> bool {
-    if !takes_ctrl_c(args) {
+    if !takes_ctrl_c(product, args) {
         return false;
     }
     io.set_interrupt(Box::new(move || {
@@ -240,7 +267,7 @@ pub fn main(product: &Product) -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let mut io = RadioIo::system();
     let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    if install_ctrl_c(&mut io, &args, flag.clone()) {
+    if install_ctrl_c(product, &mut io, &args, flag.clone()) {
         watch_ctrl_c(flag);
     }
     let code = run_with(

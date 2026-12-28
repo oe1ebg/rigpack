@@ -183,10 +183,13 @@ default is no mode) and builds the leave frame; the pack's protocol declares it,
   constructors of the step module are thin adapters. An interrupt from a binding sends only the leave frame (and the
   remaining read-back of a sent write) and no other frame, and no gate, allowlist, write set or write policy changes.
   The diagnostic, record, file and device-info reads are not interrupted by a binding.
-- The CLI binary turns Ctrl-C into the same handle for `identify`, `read`, `write` and `restore` (tokio's signal
-  support on a thread of its own, no unsafe code). The command ends with the driver error `interrupted` (or
-  `live-interrupted` in the live-set step of a restore) and the exit code of the shared table. Other subcommands and
-  the MCP server keep the default Ctrl-C behavior.
+- The CLI binary turns Ctrl-C into the same handle for `identify`, `read`, `write`, `restore`, `report` and the product
+  subcommands that declare `Extension::opens_radio` (ADR 0054; tokio's signal
+  support on a thread of its own, no unsafe code). The subcommand is the first argument that does not start with a
+  hyphen, so `--json` may stand before it. The command ends with the driver error `interrupted` (or
+  `live-interrupted` in the live-set step of a restore) and the exit code of the shared table. An extension takes
+  Ctrl-C only at a progress point of an interruptible driver entry. Other subcommands (the side-read commands among
+  them) and the MCP server keep the default Ctrl-C behavior.
 
 | Error code | Meaning |
 | --- | --- |
