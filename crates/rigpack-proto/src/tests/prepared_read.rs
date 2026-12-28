@@ -298,6 +298,46 @@ fn the_loader_refuses_each_member_below_schema_1_1_0() {
     }
 }
 
+/// Schema 1.3.0 admits a connect step and a discard window that the machine does not run yet (issue 492): they are
+/// refused at load, never ignored, whatever version the dictionary declares.
+#[test]
+fn the_loader_refuses_the_members_that_the_machine_does_not_run() {
+    for version in ["1.2.0", "1.3.0"] {
+        // a declaration without them loads as before
+        for members in [json!({}), moded()] {
+            assert!(load(version, &members).is_ok(), "{version}");
+        }
+        for (members, named) in [
+            (json!({"connect_step": "d_enter"}), "connect_step"),
+            (json!({"discard_ms": 1}), "discard_ms"),
+            (json!({"discard_ms": 1000}), "discard_ms"),
+            (
+                json!({"connect_step": "d_enter", "discard_ms": 50}),
+                "connect_step",
+            ),
+        ] {
+            let mut with_mode = moded();
+            with_mode
+                .as_object_mut()
+                .unwrap()
+                .extend(members.as_object().unwrap().clone());
+            for d in [&members, &with_mode] {
+                let m = refusal(load(version, d));
+                assert!(
+                    m.starts_with(&format!("prepared_read: {named} is declared"))
+                        && m.contains("does not run")
+                        && m.contains("issue 492"),
+                    "{version}: {m}"
+                );
+            }
+        }
+        for wrong in [json!({"discard_ms": 0}), json!({"discard_ms": 1001})] {
+            let m = refusal(load(version, &wrong));
+            assert!(m.contains("does not follow protocol.schema.json"), "{m}");
+        }
+    }
+}
+
 /// Hooks with an enter frame and a leave frame.
 struct Moded;
 
