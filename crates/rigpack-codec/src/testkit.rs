@@ -1020,6 +1020,18 @@ pub mod mini {
         pack_redacting(id, spec, EncodeOptions::STRICT, None, true)
     }
 
+    /// [`secret_pack_by`] with a rule: the `mode` of a row is editable only while its `freq` is 1000.
+    pub fn locked_pack_by(id: &'static str, identity: &str) -> &'static MiniPack {
+        let files = edit(secret_files_by(identity), "fields.json", |f| {
+            f["dependencies"] = json!([{
+                "key": "mini.mode_needs_freq", "record": "mini.row", "field": "mini.row.mode",
+                "condition": {"field": "mini.row.freq", "op": "eq", "value": 1000},
+                "evidence": "E", "source": ["capture"]}]);
+        });
+        let spec = spec(files).expect("the locked mini spec is valid");
+        pack_redacting(id, spec, EncodeOptions::STRICT, None, true)
+    }
+
     /// The bytes of a secrets image: four rows `(freq, mode, tag)`; the keys are 11 and 22.
     pub fn secret_image(model: &str, rows: [(u16, u8, u8); 4]) -> Vec<u8> {
         let mut b = image(model, rows, [0x5A; 4]);

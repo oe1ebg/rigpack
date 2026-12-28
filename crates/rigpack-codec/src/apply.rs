@@ -1563,8 +1563,14 @@ impl Kit {
                     let Some(at) = cx.place(&engine.doc, t, &ik, *id, *pos) else {
                         continue;
                     };
+                    // a free slot of a slot table has no origin: its leftover values are not an entry
+                    let live_slot = t.identity != Identity::Slot
+                        || t.live.as_deref().is_none_or(|lp| {
+                            int_list(get(&before, &split(lp))).contains(&(at as i64))
+                        });
                     origin = cx
                         .base_position(t, at)
+                        .filter(|_| live_slot)
                         .and_then(|bp| get(&before, &split(&t.path))?.as_array()?.get(bp));
                     let mut p = split(&t.path);
                     p.push(at.to_string());

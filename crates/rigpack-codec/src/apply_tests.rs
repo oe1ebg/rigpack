@@ -445,6 +445,46 @@ fn a_locked_key_of_an_entry_is_refused_unless_the_condition_holds_in_the_result(
     }
 }
 
+/// A table by id of the mini pack, whose `mode` is editable only while the `freq` of the row is 1000. The row 4000 is
+/// replaced by a new row with the frequency `freq` and the mode `mode`.
+fn locked_new_row(freq: i64, mode: &str) -> Result<ApplyOutcome> {
+    use crate::testkit::mini;
+    let kit = mini::kit(vec![mini::locked_pack_by("secid", "id")]);
+    let img = mini::secret_image(
+        "M1",
+        [
+            (1000, 0, b'a'),
+            (2000, 1, b'b'),
+            (3000, 0, b'c'),
+            (4000, 1, b'd'),
+        ],
+    );
+    let p = kit.parse(&img).unwrap();
+    let mut cfg = kit
+        .export(
+            &p,
+            ExportOptions {
+                mode: ExportMode::Plain,
+            },
+            &Default::default(),
+        )
+        .unwrap();
+    cfg["rows"][3] = json!({"freq": freq, "mode": mode, "tag": "z"});
+    kit.apply(&p, &cfg, &ApplyOptions::default())
+}
+
+#[test]
+fn a_new_entry_may_hold_the_default_of_a_locked_key_and_no_other_value() {
+    // the condition fails for the new row (freq 5000): the default of the mode is allowed, it has no origin
+    assert!(matches!(
+        locked_new_row(5000, "a").unwrap(),
+        ApplyOutcome::Applied { .. }
+    ));
+    // a mode that is not the default is refused
+    let e = locked_new_row(5000, "b").expect_err("a locked key of a new entry");
+    assert!(e.to_string().contains("mode"), "{e}");
+}
+
 #[test]
 fn a_locked_value_that_equals_the_value_of_its_origin_is_no_change() {
     // the locked tone of channel 1 is named with the value of the base while another key changes
