@@ -3,7 +3,8 @@
 //! diagnostic regions and records. Every frame goes through a read-path gate; no read builds a write-path gate or
 //! calls the write factory or the image policy. Data-free: the images are built by the test bench. A prepared read
 //! with declared enter and leave steps (schema 1.1.0, R8.10) leaves once after a block failure, an interrupt or a
-//! disconnect after the enter answer, leaves once on success by its own frame, and never before the mode is entered.
+//! disconnect after the enter answer, once after a lost or unusable enter answer (R10.23), once on success by its own
+//! frame, and never after a refused enter.
 
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -1222,6 +1223,10 @@ struct ModeLine {
     /// Every frame handed to the link, sent or refused because the link was gone.
     handed: Rc<RefCell<Vec<Vec<u8>>>>,
     enter_answer: &'static [u8],
+    /// Whether the enter frame gets no answer.
+    silent_enter: bool,
+    /// Whether the leave frame gets no answer.
+    silent_leave: bool,
     /// The block read (counted from 0, repeats included) that gets no answer.
     silent_block: Option<usize>,
     blocks: Rc<Cell<usize>>,
@@ -1240,6 +1245,8 @@ impl ModeLine {
             sent: Rc::default(),
             handed: Rc::default(),
             enter_answer: ENTERED,
+            silent_enter: false,
+            silent_leave: false,
             silent_block: None,
             blocks: Rc::default(),
             drop_after: None,
@@ -1295,9 +1302,9 @@ impl StreamTransport for ModeLink {
             return Err(IoError::Disconnected);
         }
         let answer = if bytes == ENTER {
-            Some(line.enter_answer.to_vec())
+            (!line.silent_enter).then(|| line.enter_answer.to_vec())
         } else if bytes == LEAVE {
-            Some(LEFT.to_vec())
+            (!line.silent_leave).then(|| LEFT.to_vec())
         } else if entry == "rd_block" {
             let n = line.blocks.get();
             line.blocks.set(n + 1);
@@ -1369,6 +1376,8 @@ fn in_both_modes<'a>(
         silent_block: line.silent_block,
         drop_after: line.drop_after,
         stays_gone: line.stays_gone,
+        silent_enter: line.silent_enter,
+        silent_leave: line.silent_leave,
         ..ModeLine::new()
     };
     let (r, seen) = read(ReadMode::Prepared, dir, line);
@@ -1649,6 +1658,71 @@ fn a_refused_enter_answer_sends_no_leave() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+// ------------------------------------------------------------------ an uncertain enter outcome (R8.10, R10.23)
+
+/// The moded hooks whose enter hook refuses every answer but the accepting one with `ERR`.
+struct UncertainTc<const CHECKSUM: bool>;
+
+impl<const CHECKSUM: bool> PreparedHooks for UncertainTc<CHECKSUM> {
+    fn prepare_frame(&self) -> Vec<u8> {
+        ModedTc.prepare_frame()
+    }
+    fn prepare_answer(&self, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        ModedTc.prepare_answer(frame)
+    }
+    fn block_frame(&self, address: u32, length: usize) -> Vec<u8> {
+        ModedTc.block_frame(address, length)
+    }
+    fn block_answer(&self, a: u32, l: usize, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        ModedTc.block_answer(a, l, frame)
+    }
+    fn enter_frame(&self) -> Option<Vec<u8>> {
+        ModedTc.enter_frame()
+    }
+    fn enter_answer(&self, frame: &[u8]) -> Result<(), AnswerError> {
+        let refusal = match CHECKSUM {
+            true => AnswerError::Checksum,
+            false => AnswerError::Unexpected,
+        };
+        (frame == ENTERED).then_some(()).ok_or(refusal)
+    }
+    fn leave_frame(&self) -> Option<Vec<u8>> {
+        ModedTc.leave_frame()
+    }
+    fn leave_answer(&self, frame: &[u8]) -> Result<(), AnswerError> {
+        ModedTc.leave_answer(frame)
+    }
+}
+
+fn checksum_prepared(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    static P: OnceLock<Protocol> = OnceLock::new();
+    let p = P.get_or_init(|| moded_protocol(serde_json::json!({})));
+    PreparedRead::read(p, UncertainTc::<true>).map(|m| Box::new(m) as _)
+}
+
+fn unexpected_prepared(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    static P: OnceLock<Protocol> = OnceLock::new();
+    let p = P.get_or_init(|| moded_protocol(serde_json::json!({})));
+    PreparedRead::read(p, UncertainTc::<false>).map(|m| Box::new(m) as _)
+}
+
+/// The machine failure inside `e`, which carries `leave`.
+fn enter_failure(e: &DriverError, leave: LeaveOutcome) -> Reason {
+    assert_eq!(e.code(), "machine-failed", "{e:?}");
+    assert_eq!(e.leave(), Some(leave), "{e:?}");
+    match e {
+        DriverError::Left { error, .. } => match error.as_ref() {
+            DriverError::MachineFailed { session, failure } => {
+                assert_eq!(*session, "read");
+                assert_eq!(failure.step, "ident");
+                failure.reason
+            }
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
 /// A machine whose answer to every call differs from the default of [`Machine`]. The repeat and the events are there to
 /// be taken once, and so is the answer bound.
 struct Telling {
@@ -1725,6 +1799,83 @@ impl Machine for Telling {
     fn announced_size(&self) -> Option<usize> {
         Some(OTHER_SIZE)
     }
+}
+
+#[test]
+fn a_lost_enter_answer_and_a_silent_leave_end_with_the_timeout_and_two_frames() {
+    let dir = folder("moded-lost-enter");
+    let line = ModeLine {
+        silent_enter: true,
+        silent_leave: true,
+        ..ModeLine::new()
+    };
+    let e = moded_read(moded_pack(moded_prepared), &dir, &line, false).unwrap_err();
+    assert_eq!(enter_failure(&e, LeaveOutcome::Unanswered), Reason::Timeout);
+    // the enter frame and one leave frame, both on the read path; no second enter, no prepare, no block
+    assert_eq!(line.entries(), ["rd_ident", "rd_variant"]);
+    assert_eq!(*line.handed.borrow(), [ENTER.to_vec(), LEAVE.to_vec()]);
+    assert!(line.all_read_path());
+    assert!(files(&dir).is_empty());
+    // the leave frame is answered when the radio answers it
+    let line = ModeLine {
+        silent_enter: true,
+        ..ModeLine::new()
+    };
+    let e = moded_read(moded_pack(moded_prepared), &dir, &line, false).unwrap_err();
+    assert_eq!(enter_failure(&e, LeaveOutcome::Answered), Reason::Timeout);
+    assert_eq!(line.entries(), ["rd_ident", "rd_variant"]);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_enter_answer_that_fails_its_check_or_is_unexpected_sends_one_leave_frame() {
+    let dir = folder("moded-uncertain-enter");
+    for (prepared, reason) in [
+        (
+            checksum_prepared as fn(&Identity) -> Result<Box<dyn Machine>, ProtoError>,
+            Reason::Checksum,
+        ),
+        (unexpected_prepared, Reason::UnexpectedAnswer),
+    ] {
+        let line = ModeLine {
+            enter_answer: b"TCNO\r\n",
+            ..ModeLine::new()
+        };
+        let e = moded_read(moded_pack(prepared), &dir, &line, false).unwrap_err();
+        assert_eq!(enter_failure(&e, LeaveOutcome::Answered), reason);
+        assert_eq!(line.entries(), ["rd_ident", "rd_variant"], "{reason:?}");
+        assert_eq!(line.leaves(), 1);
+        assert!(line.all_read_path());
+    }
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_disconnect_while_the_enter_answer_is_awaited_leaves_once() {
+    let dir = folder("moded-gone-entering");
+    // the link stays gone: the leave frame is handed to it once and is unsent
+    let line = ModeLine {
+        drop_after: Some(1),
+        ..ModeLine::new()
+    };
+    let e = moded_read(moded_pack(moded_prepared), &dir, &line, false).unwrap_err();
+    assert_eq!(e.leave(), Some(LeaveOutcome::Unsent), "{e:?}");
+    assert_eq!(line.entries(), ["rd_ident"]);
+    assert_eq!(*line.handed.borrow(), [ENTER.to_vec(), LEAVE.to_vec()]);
+    // the link is back at once: the leave frame is sent once and answered, nothing is entered again
+    let line = ModeLine {
+        drop_after: Some(1),
+        stays_gone: false,
+        ..ModeLine::new()
+    };
+    let e = moded_read(moded_pack(moded_prepared), &dir, &line, false).unwrap_err();
+    assert_eq!(e.leave(), Some(LeaveOutcome::Answered), "{e:?}");
+    assert_eq!(line.entries(), ["rd_ident", "rd_variant"]);
+    assert_eq!(line.leaves(), 1);
+    assert!(line.all_read_path());
+    assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

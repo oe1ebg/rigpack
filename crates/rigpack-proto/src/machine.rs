@@ -57,9 +57,10 @@ pub trait Machine {
         Mode::None
     }
     /// The leave frame the session core sends once after a failure, an interrupt or a disconnect, when the mode is
-    /// [`Mode::Entered`], or when it is [`Mode::Leaving`] or [`Mode::Left`] and the ending drops the machine's own
-    /// leave frame unsent (R10.19). The core finds that frame by its bytes, so every call in a session returns the
-    /// same bytes, those of the machine's own leave frame. The default is none.
+    /// [`Mode::Entered`], when it is [`Mode::Entering`] and the enter frame was handed to the link (R10.23), or when it
+    /// is [`Mode::Leaving`] or [`Mode::Left`] and the ending drops the machine's own leave frame unsent (R10.19). The
+    /// core finds that frame by its bytes, so every call in a session returns the same bytes, those of the machine's
+    /// own leave frame. The default is none.
     fn leave_frame(&self) -> Option<LeaveFrame> {
         None
     }
@@ -118,6 +119,9 @@ pub enum Mode {
     None,
     /// The machine has a mode and has not entered it (before the enter frame, or the enter was refused).
     NotEntered,
+    /// The enter frame is out and its answer has not been taken: the radio may or may not be in its mode (R10.23). It
+    /// ends as `Entered` (accepted answer) or `NotEntered` (a clear refusal, Nak). Any other ending leaves it here.
+    Entering,
     /// The mode was entered and the machine has not sent its own leave frame.
     Entered,
     /// The machine is leaving by its own leave frame and has no accepted answer yet. Once the core handed that frame to

@@ -2134,3 +2134,75 @@ fn a_gate_without_its_inputs_never_gets_wider_than_it_was() {
     assert!(link.sent.contains(&ident_frame()));
     assert!(!link.sent.contains(&block_read(0, 32)));
 }
+
+// ------------------------------------------------------------------ an uncertain enter outcome (R10.23)
+
+/// A read-path session machine whose start sends its enter frame (the ident frame here) and reports its mode entering;
+/// it takes the answer as one that fails its check and stays entering.
+struct Entering {
+    started: bool,
+}
+
+impl rigpack_proto::Machine for Entering {
+    fn start(&mut self, now: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        self.started = true;
+        vec![
+            rigpack_proto::Action::Send(ident_frame()),
+            rigpack_proto::Action::Wait(now + 200),
+        ]
+    }
+
+    fn feed(&mut self, _: &[u8], _: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        vec![rigpack_proto::Action::Failed(rigpack_proto::Failure {
+            reason: rigpack_proto::Reason::Checksum,
+            step: "enter".to_string(),
+            address: None,
+            key: None,
+        })]
+    }
+
+    fn tick(&mut self, now: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        self.feed(&[], now)
+    }
+
+    fn disconnected(&mut self) -> Vec<rigpack_proto::Action> {
+        Vec::new()
+    }
+
+    fn mode(&self) -> rigpack_proto::Mode {
+        match self.started {
+            true => rigpack_proto::Mode::Entering,
+            false => rigpack_proto::Mode::NotEntered,
+        }
+    }
+
+    fn leave_frame(&self) -> Option<rigpack_proto::LeaveFrame> {
+        use rigpack_pack_toypacket::proto::{cmd, message, mode};
+        Some(rigpack_proto::LeaveFrame {
+            frame: message(cmd::LEAVE, mode::NORMAL, 0, 0, &[]),
+            step: "leave".to_string(),
+            timeout_ms: 100,
+        })
+    }
+}
+
+#[test]
+fn an_uncertain_enter_outcome_relocks_once_and_then_sends_one_leave_frame() {
+    use rigpack_pack_toypacket::proto::{cmd, message, mode, RELOCK_SYNC, UNLOCK_SYNC};
+    let (end, link) = unlocked_session(Box::new(Entering { started: false }), None);
+    let end = end.unwrap();
+    assert_eq!(
+        end.outcome.unwrap_err().reason,
+        rigpack_proto::Reason::Checksum
+    );
+    assert!(end.leave.is_some(), "{:?}", end.leave);
+    // the unlock, the enter frame, the re-lock, then the leave frame: each once, in this order
+    let leave = message(cmd::LEAVE, mode::NORMAL, 0, 0, &[]);
+    assert_eq!(link.sent.len(), 4, "{:?}", link.sent);
+    assert_eq!(link.sent[0].first(), Some(&UNLOCK_SYNC));
+    assert_eq!(link.sent[1], ident_frame());
+    assert_eq!(link.sent[2].first(), Some(&RELOCK_SYNC));
+    assert_eq!(link.sent[3], leave);
+    assert_eq!(link.radio.unlock_frames(), 1);
+    assert_eq!(link.radio.relocks(), 1);
+}

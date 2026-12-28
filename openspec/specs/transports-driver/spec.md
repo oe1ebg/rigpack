@@ -386,3 +386,28 @@ Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/te
 #### Scenario: The write path is unchanged
 - **WHEN** a write-path machine reports an answer bound
 - **THEN** the write gate admits the same frames as before, and only the pack's `announced` hook narrows a write-path bound
+
+### Requirement: R10.23 An uncertain enter outcome sends the leave frame
+When a session ends in mode entering and the core handed a machine frame to the link in that mode, it SHALL send the declared leave frame exactly once by the leave path, else none. It SHALL never retry it or reopen a link. The error code SHALL stay. No binding, client or run-time option SHALL enable, disable or widen this. See docs/SAFETY.md.
+
+Tests: crates/rigpack-io/src/driver/leave_tests.rs, crates/rigpack-io/src/driver/side_read_tests.rs, crates/rigpack-proto/src/tests/prepared_read.rs
+
+#### Scenario: A lost enter answer sends one leave frame
+- **WHEN** the enter frame was handed to the link and its answer times out
+- **THEN** one leave frame is sent on the read path, with the timeout of the leave step; the error stays `timeout` and the outcome is recorded in the leave member
+
+#### Scenario: A machine failure, a disconnect or an interrupt while entering
+- **WHEN** the link fails the send of the enter frame, the enter answer fails its check, the link disconnects while the answer is awaited, or an interrupt is taken while the mode is entering
+- **THEN** the core hands one leave frame to the same link (unsent when the link stays gone) and the error stays as it was
+
+#### Scenario: An unsent enter frame gets no leave frame
+- **WHEN** the gate refuses the enter frame, or the session ends before the enter frame is handed to the link
+- **THEN** no leave frame is sent and the error is the gate refusal or the earlier failure
+
+#### Scenario: The gate checks the leave frame
+- **WHEN** the gate of the read path refuses the leave frame after an uncertain enter outcome
+- **THEN** the leave outcome is refused, no bytes are sent and the first error stays
+
+#### Scenario: No subscribe and no cancel while entering
+- **WHEN** the mode is entering
+- **THEN** the core starts no subscribe frame and sends no cancel frame, and the leave frame is not retried

@@ -68,6 +68,8 @@ thread_local! {
     static STRAY_SUBSCRIBE: Cell<bool> = const { Cell::new(false) };
     /// Every machine of this thread reports its mode entered (the side-read machines of toypacket have no mode).
     static ENTERED: Cell<bool> = const { Cell::new(false) };
+    /// Every machine of this thread reports its mode entering (R10.23).
+    static ENTERING: Cell<bool> = const { Cell::new(false) };
     /// The first cancel frame is one no entry admits.
     static STRAY_CANCEL: Cell<bool> = const { Cell::new(false) };
 }
@@ -141,9 +143,10 @@ impl Machine for Subscribed {
         events
     }
     fn mode(&self) -> Mode {
-        match ENTERED.get() {
-            true => Mode::Entered,
-            false => self.0.mode(),
+        match (ENTERED.get(), ENTERING.get()) {
+            (true, _) => Mode::Entered,
+            (false, true) => Mode::Entering,
+            (false, false) => self.0.mode(),
         }
     }
     fn leave_frame(&self) -> Option<LeaveFrame> {
@@ -1842,4 +1845,26 @@ fn an_event_that_does_not_answer_a_subscribe_or_cancel_frame_is_io_without_a_lea
         assert_eq!(e.leave(), None);
         assert!(steps.sent.iter().all(|f| *f != leave_frame()));
     }
+}
+
+#[test]
+fn a_session_whose_mode_is_entering_sends_no_subscribe_or_cancel_frame() {
+    // the mode is entering throughout: the radio may be in its mode, but the subscriptions wait for an entered mode
+    let dir = folder("side-entering");
+    let driver = Driver::<TpSubs>::new(options(&dir));
+    let plain_driver = Driver::<TpGate>::new(options(&dir));
+    let radio = || Bench::new(PacketRadio::new(tp_image(), Who::Normal).with_open_records());
+    let (b, plain) = (radio(), radio());
+    ENTERING.set(true);
+    let record = driver.read_record_packets(&tp_id(), 1, 0, &mut b.clone(), &mut b.clock());
+    let events = driver.take_events();
+    ENTERING.set(false);
+    record.unwrap();
+    plain_driver
+        .read_record_packets(&tp_id(), 1, 0, &mut plain.clone(), &mut plain.clock())
+        .unwrap();
+    assert!(warnings(&events).is_empty());
+    assert_eq!(b.frames(), plain.frames());
+    assert!(b.shape().iter().all(|&s| s == 0), "{:?}", b.shape());
+    fs::remove_dir_all(&dir).unwrap();
 }

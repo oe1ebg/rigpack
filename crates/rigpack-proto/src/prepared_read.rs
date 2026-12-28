@@ -31,6 +31,9 @@ pub const SIZE_SOURCE: &str = "prepared_read.size";
 /// The schema version that introduced `enter_step`, `leave_step` and `block_retry`.
 const MODE_SINCE: (u64, u64, u64) = (1, 1, 0);
 
+/// The members of schema 1.3.0 that the schema admits and the machine does not run yet (issue 492).
+const NOT_RUN: [&str; 2] = ["connect_step", "discard_ms"];
+
 /// The `prepared_read` object.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PreparedDecl {
@@ -83,6 +86,12 @@ pub(crate) fn check(
         return Err(bad(
             "prepared_read needs a schema_version of 0.3.20 or above".to_string(),
         ));
+    }
+    // reading without a declared connect step or discard window would be a silent misreading of the pack
+    if let Some(member) = NOT_RUN.into_iter().find(|m| raw.get(m).is_some()) {
+        return Err(bad(format!(
+            "{member} is declared, but this kit does not run connect_step or discard_ms yet (issue 492)"
+        )));
     }
     let d: PreparedDecl = serde_json::from_value(raw.clone()).map_err(|e| bad(e.to_string()))?;
     let uses_mode = d.enter_step.is_some() || d.leave_step.is_some() || d.block_retry.is_some();
@@ -330,7 +339,11 @@ impl<H: PreparedHooks> Flow for PreparedRead<H> {
     fn begin(&mut self, now: Millis, out: &mut Vec<Action>) {
         self.core.configure(out);
         match (&self.enter, self.hooks.enter_frame()) {
-            (Some(enter), Some(f)) => self.core.send(out, now, enter, f, (None, None)),
+            (Some(enter), Some(f)) => {
+                // from the batch with the enter frame until its answer: the radio may be in its mode (R10.23)
+                self.mode = Mode::Entering;
+                self.core.send(out, now, enter, f, (None, None));
+            }
             _ => self.send_prepare(now, out),
         }
     }
@@ -339,6 +352,10 @@ impl<H: PreparedHooks> Flow for PreparedRead<H> {
         match self.phase {
             Phase::Enter => {
                 if let Err(e) = self.hooks.enter_answer(&frame) {
+                    // only a Nak is a clear refusal; any other answer error leaves the mode uncertain
+                    if e == AnswerError::Nak {
+                        self.mode = Mode::NotEntered;
+                    }
                     self.core.fail(out, Reason::from(e));
                     return;
                 }
