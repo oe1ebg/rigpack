@@ -1,6 +1,6 @@
 ## 1. Requirement
 
-- [x] 1.1 Rename R20.8 to R20.10 and widen it to the refusals of import and build
+- [x] 1.1 Rename R20.8 to R20.10 (capture parsers) and add R20.11 to R20.14 for the import and build refusals, the secrets documents, the document parsers and the template check
 - [x] 1.2 Add the scenario of a refused import with a secrets document to R20.6
 
 ## 2. Code and tests

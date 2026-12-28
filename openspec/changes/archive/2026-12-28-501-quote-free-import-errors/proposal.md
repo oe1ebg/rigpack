@@ -8,7 +8,9 @@ hint for a non-hex uppercase letter was wrong, and a bad control line in a captu
 
 ## What changes
 
-- R20.8 is renamed to R20.10 and widened: it also covers the refusals of import and build. R20.8 and R20.9 belong to the
+- R20.8 is renamed to R20.10 and narrowed to the capture parsers. Its other rules move to new requirements, so no rule is lost:
+  R20.11 (refusals of import and build), R20.12 (refused secrets documents), R20.13 (document parsers, with the
+  `schema_version` scenario) and R20.14 (the template check). R20.8 and R20.9 belong to the
   open branch of issue 477, and R20.10 is the first number that is free on main and in every open factory branch.
 - An error of a document value names the key path with the entry index of each list on the way, the reason and the
   sizes or limits, never the value. `Codec::encode_entry` names the entry of a list section.
