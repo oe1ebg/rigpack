@@ -45,7 +45,12 @@ fn lists_are_the_tables_of_the_dictionary() {
     assert_eq!(l[0].address, "position");
     assert_eq!(l[0].fixed_size, None);
     assert!(l[0].create && l[0].delete);
-    assert!(request_error(channel_lists(&KIT, "nope")).contains("nope"));
+    // the unknown pack is named by its key and never quoted
+    let e = request_error(channel_lists(&KIT, "ZQXPACK"));
+    assert!(
+        e.contains("pack:") && e.contains("demo") && !e.contains("ZQXPACK"),
+        "{e}"
+    );
 }
 
 #[test]

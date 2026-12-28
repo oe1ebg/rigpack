@@ -2203,6 +2203,24 @@ impl<'a> Codec<'a> {
         )
     }
 
+    /// [`Codec::encode_record_sized`] for entry `index` of the list `section`: an error about a value of the entry
+    /// names it (`section[index].key`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_entry_sized(
+        &self,
+        record: &str,
+        section: &str,
+        index: usize,
+        doc: &Value,
+        buf: &mut [u8],
+        base: usize,
+        size: usize,
+        opts: EncodeOptions,
+    ) -> Result<()> {
+        self.encode_record_sized(record, doc, buf, base, size, opts)
+            .map_err(|e| in_entry(e, section, index))
+    }
+
     /// Put the bits of `unknown` (the `unknown_hex` of an entry; `None` = all zero) into the bits of `buf` that no
     /// decoded field of `record` covers (see [`Codec::residual`]) and clear those bits first, so the result is what
     /// the decoder would have read. Bits of `unknown` inside a decoded field are a document error.

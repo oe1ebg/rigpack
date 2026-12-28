@@ -860,7 +860,14 @@ impl Kit {
     ) -> Result<(&'static dyn Pack, &'static dyn Format)> {
         if let Some(id) = pack {
             if self.pack(id).is_none() {
-                return Err(Error::Request(format!("no pack {id:?}")));
+                return Err(Error::Request(format!(
+                    "pack: the kit has no such pack; the packs are {}",
+                    self.packs()
+                        .iter()
+                        .map(|p| p.id())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
             }
         }
         let mut found: Vec<(&'static dyn Pack, &'static dyn Format)> = Vec::new();
@@ -886,10 +893,12 @@ impl Kit {
                 Ok(*one)
             }
             [] if known => Err(Error::Unsupported("a document schema of this format")),
-            [] => Err(Error::Request(format!("no format {format:?}"))),
-            _ => Err(Error::Request(format!(
-                "more than one pack has a format {format}; name the pack"
-            ))),
+            [] => Err(Error::Request(
+                "format: no pack of the kit has such a format".into(),
+            )),
+            _ => Err(Error::Request(
+                "more than one pack has this format; name the pack".into(),
+            )),
         }
     }
 
@@ -912,13 +921,13 @@ impl Kit {
         };
         let def = spec
             .format(format)
-            .ok_or_else(|| Error::Request(format!("no format {format:?}")))?;
+            .ok_or_else(|| Error::Request("format: no pack of the kit has such a format".into()))?;
         let names: Vec<&str> = match layout {
             Some(l) => {
                 if def.layout(l).is_none() {
-                    return Err(Error::Request(format!(
-                        "format {format} has no layout {l:?}"
-                    )));
+                    return Err(Error::Request(
+                        "layout: the format has no such layout".into(),
+                    ));
                 }
                 vec![l]
             }

@@ -703,7 +703,7 @@ pub fn known_versions(ctx: &Ctx, m: &Mount, regions: &[Region]) -> Vec<Finding> 
                     (codes::UNKNOWN_VERSION, Severity::Error),
                     Some(rec + f.offset),
                     &r.key,
-                    format!("{}: version {text:?} is not known", f.key),
+                    format!("{}: the version is not one that the pack knows", f.key),
                 ));
             }
         }

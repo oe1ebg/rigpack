@@ -302,6 +302,12 @@ which section of the document.
 `Codec::decode_record`, collects `unknown_hex` entries with `segment` and `unknown_entry_for`, and `encode_part` does
 the reverse with `Codec::encode_record` and `apply_residual`. A container reuses it for the image at an offset.
 
+An error about a value of the document names the key path and the reason, never the value (SPEC R20.11). For an entry
+of a list the path holds the entry index (`channels[3].name`). A pack gets the index into the path when it encodes the
+entry with `Codec::encode_entry`, or with `Codec::encode_entry_sized` for a record whose size the pack found at run
+time. A document error about the residual bits of an entry takes the same prefix. toypacket does this for its tables
+and names the entry of its directory (`directory[2].table`).
+
 ### Pack options (ADR 0047)
 
 A pack declares the choices of export and import in code, with `Pack::options`. The default is no option. Each
