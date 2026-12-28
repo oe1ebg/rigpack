@@ -1170,6 +1170,12 @@ struct ModeLine {
     /// Whether the link stays gone after the disconnect (else it is back at once).
     stays_gone: bool,
     gone: Rc<Cell<bool>>,
+    /// Whether the line delivers one stray byte every millisecond, without a pause, until the first frame is handed.
+    chatter: bool,
+    /// How many stray bytes the line delivered.
+    chattered: Rc<Cell<usize>>,
+    /// The clock at each sent frame.
+    sent_at: Rc<RefCell<Vec<Millis>>>,
 }
 
 impl ModeLine {
@@ -1187,6 +1193,9 @@ impl ModeLine {
             drop_after: None,
             stays_gone: true,
             gone: Rc::default(),
+            chatter: false,
+            chattered: Rc::default(),
+            sent_at: Rc::default(),
         }
     }
 
@@ -1252,6 +1261,7 @@ impl StreamTransport for ModeLink {
         line.sent
             .borrow_mut()
             .push(SentFrame { path, entry, bytes });
+        line.sent_at.borrow_mut().push(line.now.get());
         self.pending = answer.map(|a| (at, a));
         Ok(())
     }
@@ -1261,6 +1271,19 @@ impl StreamTransport for ModeLink {
         let now = &line.now;
         if line.gone.get() {
             return Err(IoError::Disconnected);
+        }
+        if line.chatter && line.handed.borrow().is_empty() {
+            // a continuous stream: the next byte is always 1 ms away
+            let n = line.chattered.get();
+            assert!(n < 100_000, "the drain never ends");
+            let at = now.get() + 1;
+            if at > deadline {
+                now.set(now.get().max(deadline));
+                return Err(IoError::Timeout);
+            }
+            now.set(at);
+            line.chattered.set(n + 1);
+            return Ok(vec![0x55]);
         }
         if line.drop_after == Some(line.sent.borrow().len()) && self.pending.is_some() {
             self.pending = None;
@@ -1313,6 +1336,7 @@ fn in_both_modes<'a>(
         stays_gone: line.stays_gone,
         silent_enter: line.silent_enter,
         silent_leave: line.silent_leave,
+        chatter: line.chatter,
         ..ModeLine::new()
     };
     let (r, seen) = read(ReadMode::Prepared, dir, line);
@@ -2088,5 +2112,223 @@ fn a_connect_frame_outside_the_read_allowlist_is_refused_by_the_gate_and_never_s
     assert_eq!(e.leave(), None, "{e:?}");
     assert!(line.handed.borrow().is_empty(), "no bytes reach the line");
     assert!(files(&dir).is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The toyclone prepared hooks with the connect frame and the enter and leave frames of [`ModedTc`].
+struct ConnectingModedTc;
+
+impl PreparedHooks for ConnectingModedTc {
+    fn prepare_frame(&self) -> Vec<u8> {
+        ModedTc.prepare_frame()
+    }
+    fn prepare_answer(&self, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        ModedTc.prepare_answer(frame)
+    }
+    fn block_frame(&self, address: u32, length: usize) -> Vec<u8> {
+        ModedTc.block_frame(address, length)
+    }
+    fn block_answer(&self, a: u32, l: usize, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        ModedTc.block_answer(a, l, frame)
+    }
+    fn enter_frame(&self) -> Option<Vec<u8>> {
+        ModedTc.enter_frame()
+    }
+    fn enter_answer(&self, frame: &[u8]) -> Result<(), AnswerError> {
+        ModedTc.enter_answer(frame)
+    }
+    fn leave_frame(&self) -> Option<Vec<u8>> {
+        ModedTc.leave_frame()
+    }
+    fn leave_answer(&self, frame: &[u8]) -> Result<(), AnswerError> {
+        ModedTc.leave_answer(frame)
+    }
+    fn connect_frame(&self) -> Option<Vec<u8>> {
+        Some(ENTER.to_vec())
+    }
+    fn connect_answer(&self, frame: &[u8]) -> Result<(), AnswerError> {
+        (frame == ENTERED).then_some(()).ok_or(AnswerError::Nak)
+    }
+}
+
+/// A declared connect step, then the declared enter step `ident` and leave step `variant`.
+fn connecting_moded(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    static P: OnceLock<Protocol> = OnceLock::new();
+    let p = P.get_or_init(|| {
+        connect_protocol(serde_json::json!({
+            "connect_step": "ident",
+            "enter_step": "ident",
+            "leave_step": "variant"
+        }))
+    });
+    PreparedRead::read(p, ConnectingModedTc).map(|m| Box::new(m) as _)
+}
+
+#[test]
+fn an_interrupt_before_a_late_connect_answer_sends_only_the_connect_frame() {
+    // the handle is raised from the start; the connect answer comes after it, and the run ends at the progress point
+    // after that answer, with or without an enter step
+    for (name, machine) in [
+        (
+            "plain",
+            connecting as fn(&Identity) -> Result<Box<dyn Machine>, ProtoError>,
+        ),
+        ("moded", connecting_moded),
+    ] {
+        let dir = folder(&format!("connect-late-{name}"));
+        let line = ModeLine::new();
+        let mut pack = moded_pack(machine);
+        pack.interruptible = true;
+        let e = moded_read(pack, &dir, &line, true).unwrap_err();
+        assert_eq!(e.code(), "interrupted", "{name}: {e:?}");
+        assert_eq!(e.leave(), None, "{name}: {e:?}");
+        assert_eq!(*line.handed.borrow(), [ENTER.to_vec()], "{name}");
+        assert_eq!(line.entries(), ["rd_ident"], "{name}");
+        assert!(line.all_read_path());
+        assert!(files(&dir).is_empty(), "{name}: no backup");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[test]
+fn the_connect_answer_is_a_progress_point_and_a_run_without_interrupt_keeps_the_order() {
+    // a connect step adds one progress point, before the enter or prepare frame
+    for (name, machine, head) in [
+        (
+            "plain",
+            connecting as fn(&Identity) -> Result<Box<dyn Machine>, ProtoError>,
+            &["rd_ident", "rd_prepare"][..],
+        ),
+        (
+            "moded",
+            connecting_moded,
+            &["rd_ident", "rd_ident", "rd_prepare"][..],
+        ),
+    ] {
+        let dir = folder(&format!("connect-order-{name}"));
+        let points = 2 + block_count();
+        let line = ModeLine::new();
+        let (r, seen) = moded_read_raised_at(machine, &dir, &line, points);
+        assert_eq!(r.unwrap().image, held(), "{name}");
+        assert_eq!(seen, points, "{name}");
+        let entries = line.entries();
+        assert_eq!(&entries[..head.len()], head, "{name}");
+        let blocks = &entries[head.len()..head.len() + block_count()];
+        assert!(blocks.iter().all(|e| e == "rd_block"), "{name}");
+        let tail: &[&str] = if name == "moded" {
+            &["rd_variant"]
+        } else {
+            &[]
+        };
+        assert_eq!(&entries[head.len() + block_count()..], tail, "{name}");
+        fs::remove_dir_all(&dir).unwrap();
+        // the handle raised at the first point, the connect answer: only the connect frame went out
+        let dir = folder(&format!("connect-first-point-{name}"));
+        let line = ModeLine::new();
+        let (r, seen) = moded_read_raised_at(machine, &dir, &line, 0);
+        assert_eq!(r.unwrap_err().code(), "interrupted", "{name}");
+        assert_eq!(seen, 1, "{name}");
+        assert_eq!(*line.handed.borrow(), [ENTER.to_vec()], "{name}");
+        assert!(files(&dir).is_empty(), "{name}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// Hooks that give the connect frame at the first call (the build) and none afterwards (the run).
+struct FickleTc {
+    calls: Cell<usize>,
+}
+
+impl PreparedHooks for FickleTc {
+    fn prepare_frame(&self) -> Vec<u8> {
+        TcPrepared.prepare_frame()
+    }
+    fn prepare_answer(&self, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        TcPrepared.prepare_answer(frame)
+    }
+    fn block_frame(&self, address: u32, length: usize) -> Vec<u8> {
+        TcPrepared.block_frame(address, length)
+    }
+    fn block_answer(&self, a: u32, l: usize, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        TcPrepared.block_answer(a, l, frame)
+    }
+    fn connect_frame(&self) -> Option<Vec<u8>> {
+        let n = self.calls.get();
+        self.calls.set(n + 1);
+        (n == 0).then(|| ENTER.to_vec())
+    }
+    fn connect_answer(&self, frame: &[u8]) -> Result<(), AnswerError> {
+        (frame == ENTERED).then_some(()).ok_or(AnswerError::Nak)
+    }
+}
+
+fn fickle(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    let hooks = FickleTc {
+        calls: Cell::new(0),
+    };
+    PreparedRead::read(with_connect(), hooks).map(|m| Box::new(m) as _)
+}
+
+#[test]
+fn a_connect_hook_that_vanishes_after_the_build_is_a_pack_error_before_any_frame() {
+    let dir = folder("connect-fickle");
+    let line = ModeLine::new();
+    let e = moded_read(moded_pack(fickle), &dir, &line, false).unwrap_err();
+    assert_eq!(e.code(), "pack", "{e:?}");
+    assert_eq!(e.leave(), None, "{e:?}");
+    match &e {
+        DriverError::Pack(ProtoError::Spec { step, .. }) => {
+            assert_eq!(step, rigpack_proto::prepared_read::REGION)
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(e.to_string().contains("prepared_read"), "{e}");
+    assert!(line.handed.borrow().is_empty(), "no frame reaches the link");
+    assert_eq!(line.leaves(), 0);
+    assert!(files(&dir).is_empty(), "no backup");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A declared connect step `ident` after a discard window of `discard_ms`.
+fn discarding(_: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+    static P: OnceLock<Protocol> = OnceLock::new();
+    let p = P.get_or_init(|| {
+        connect_protocol(serde_json::json!({"connect_step": "ident", "discard_ms": DISCARD_MS}))
+    });
+    PreparedRead::read(p, ConnectingTc::<IDENT_CONNECT>).map(|m| Box::new(m) as _)
+}
+
+const DISCARD_MS: Millis = 50;
+
+#[test]
+fn the_discard_window_ends_on_time_under_a_continuous_stream() {
+    let dir = folder("connect-chatter");
+    // a quiet line: the window waits its full length
+    let quiet = ModeLine::new();
+    let r = moded_read(moded_pack(discarding), &dir, &quiet, false).unwrap();
+    assert_eq!(r.image, held());
+    let quiet_at = quiet.sent_at.borrow()[0];
+    assert!(quiet_at >= DISCARD_MS, "{quiet_at}");
+    fs::remove_dir_all(&dir).unwrap();
+    // a line that never pauses: the window still ends after `discard_ms`, and the connect frame is the first frame
+    let dir = folder("connect-chatter");
+    let line = ModeLine {
+        chatter: true,
+        ..ModeLine::new()
+    };
+    let r = moded_read(moded_pack(discarding), &dir, &line, false).unwrap();
+    assert_eq!(r.image, held());
+    assert!(
+        line.chattered.get() as u64 >= DISCARD_MS - 1,
+        "the stream ran through the window: {}",
+        line.chattered.get()
+    );
+    let at = line.sent_at.borrow()[0];
+    assert!(
+        at <= quiet_at,
+        "the first frame at {at}, the quiet line at {quiet_at}"
+    );
+    assert_eq!(line.entries()[0], "rd_ident");
+    assert!(line.all_read_path());
     fs::remove_dir_all(&dir).unwrap();
 }

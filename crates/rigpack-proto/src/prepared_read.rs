@@ -401,6 +401,11 @@ impl<H: PreparedHooks> Flow for PreparedRead<H> {
                 self.core
                     .send_delayed(out, now, &connect, f, (None, None), 0, drain);
             }
+            // a declared connect step is never skipped: a hook that gave the frame at the build and gives none now
+            // ends the run before any frame; the driver reports it as a pack error at `prepared_read`
+            (Some(_), None) => self
+                .core
+                .fail_at(out, Reason::UnexpectedAnswer, REGION, None, None),
             _ => self.send_enter_or_prepare(now, out),
         }
     }
@@ -411,6 +416,15 @@ impl<H: PreparedHooks> Flow for PreparedRead<H> {
                 if let Err(e) = self.hooks.connect_answer(&frame) {
                     self.core.fail(out, Reason::from(e));
                     return;
+                }
+                // a progress point before the next frame: an interrupt that came while the connect answer was awaited
+                // ends the run here, and no enter or prepare frame follows the connect frame
+                if let Some(connect) = &self.connect {
+                    out.push(Action::Progress {
+                        step: connect.key.clone(),
+                        done: 1,
+                        total: 1,
+                    });
                 }
                 self.send_enter_or_prepare(now, out);
             }

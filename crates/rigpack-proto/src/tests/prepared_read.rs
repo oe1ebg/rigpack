@@ -904,3 +904,69 @@ fn the_prepare_deadline_starts_after_the_window_when_the_prepare_frame_is_first(
     assert_eq!(sent.len(), 4);
     assert!(matches!(end, Action::Done(_)));
 }
+
+#[test]
+fn an_accepted_connect_answer_reports_a_progress_point_before_the_next_send() {
+    for members in [
+        json!({"connect_step": "d_enter", "enter_step": "d_enter", "leave_step": "d_leave"}),
+        json!({"connect_step": "d_enter"}),
+    ] {
+        let mut m = connected(&members);
+        m.start(0);
+        let a = m.feed(&line(b"k"), 5);
+        let at = a
+            .iter()
+            .position(|x| matches!(x, Action::Progress { .. }))
+            .unwrap_or_else(|| panic!("no progress point: {a:?}"));
+        let send = a
+            .iter()
+            .position(|x| matches!(x, Action::Send(_)))
+            .unwrap_or_else(|| panic!("no send: {a:?}"));
+        assert!(at < send, "{a:?}");
+    }
+}
+
+/// Hooks that give the connect frame at the build and none at the start of the run.
+struct Fickle(std::cell::Cell<u32>);
+
+impl PreparedHooks for Fickle {
+    fn prepare_frame(&self) -> Vec<u8> {
+        Connected.prepare_frame()
+    }
+    fn prepare_answer(&self, f: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        Connected.prepare_answer(f)
+    }
+    fn block_frame(&self, a: u32, l: usize) -> Vec<u8> {
+        Connected.block_frame(a, l)
+    }
+    fn block_answer(&self, a: u32, l: usize, f: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        Connected.block_answer(a, l, f)
+    }
+    fn connect_frame(&self) -> Option<Vec<u8>> {
+        self.0.set(self.0.get() + 1);
+        (self.0.get() == 1).then(|| line(b"K"))
+    }
+    fn enter_frame(&self) -> Option<Vec<u8>> {
+        Connected.enter_frame()
+    }
+    fn leave_frame(&self) -> Option<Vec<u8>> {
+        Connected.leave_frame()
+    }
+}
+
+#[test]
+fn a_connect_frame_that_vanishes_after_the_build_ends_the_run_before_any_frame() {
+    let p = load(
+        "1.3.0",
+        &json!({"connect_step": "d_enter", "enter_step": "d_enter", "leave_step": "d_leave"}),
+    )
+    .unwrap();
+    let mut m = PreparedRead::read(&p, Fickle(std::cell::Cell::new(0))).unwrap();
+    let a = m.start(0);
+    assert!(sends(&a).is_empty(), "{a:?}");
+    let Some(Action::Failed(f)) = a.last() else {
+        panic!("{a:?}")
+    };
+    assert_eq!(f.step, "prepared_read");
+    assert_eq!(m.mode(), Mode::NotEntered);
+}

@@ -243,20 +243,28 @@ fn apply<'a>(step: Step) -> BoxFlow<'a, ()> {
 
 // ------------------------------------------------------------------ sessions
 
-/// A machine failure of a session `name` as a driver error, with the leave's outcome when a leave frame was due.
+/// A machine failure of a session `name` as a driver error, with the leave's outcome when a leave frame was due. A
+/// prepared read that fails at its own region (not at a step of its declaration) found a pack fault before any frame:
+/// a connect step whose hook gave a frame at the build and none at the run (R8.12). That is a pack error, not a
+/// failure of the radio.
 pub(super) fn failed(
     name: &'static str,
     end: SessionEnd,
 ) -> Result<rigpack_proto::Outcome, DriverError> {
     let leave = end.leave;
     end.outcome.map_err(|failure| {
-        super::exchange::left(
+        let error = if failure.step == rigpack_proto::prepared_read::REGION {
+            DriverError::Pack(ProtoError::Spec {
+                step: failure.step,
+                message: "the connect hook gave no frame for the declared connect step".to_string(),
+            })
+        } else {
             DriverError::MachineFailed {
                 session: name,
                 failure,
-            },
-            leave,
-        )
+            }
+        };
+        super::exchange::left(error, leave)
     })
 }
 

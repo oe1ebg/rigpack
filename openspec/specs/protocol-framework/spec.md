@@ -136,7 +136,7 @@ Tests: crates/rigpack-proto/tests/integration/main.rs, crates/rigpack-proto/src/
 - **THEN** the list is the seven reasons of the requirement with their stable codes
 
 ### Requirement: R8.10 The prepared read runs a declared mode and a block retry
-The prepared read SHALL run the optional members of its declaration, a connect step first (R8.12). After an accepted or uncertain enter (R10.23) every way out SHALL send the leave frame once; a refused enter gets none. A failed block read SHALL be repeated up to the limit.
+The prepared read SHALL run the optional members of its declaration, a connect step first (R8.12), as its scenarios state: the enter and leave frames, the entering state until the enter answer, the one leave frame (R10.23), the block retry and the loader's refusals.
 
 Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/driver/side_read_tests.rs, crates/rigpack-io/src/driver/leave_tests.rs, crates/rigpack-io/tests/integration/connect_step.rs
 
@@ -230,7 +230,7 @@ Tests: crates/rigpack-io/tests/integration/prepared_read.rs, crates/rigpack-io/s
 - **THEN** the gate or the driver refuses it as in the mode `prepared`, and the mode cannot be selected by a write, a restore or a live run
 
 ### Requirement: R8.12 The prepared read runs a declared connect step and discard window
-The prepared read SHALL run the optional `connect_step` and `discard_ms` (schema 1.3.0): the connect frame first, once, with its own timeout; a window of at most `discard_ms` before the first frame that drops received bytes, with no purge control. Hooks and declaration SHALL agree before any line opens.
+The prepared read SHALL run the optional `connect_step` and `discard_ms` (schema 1.3.0): the connect frame first, once, never skipped; a window of at most `discard_ms` before the first frame that drops received bytes. After the accepted connect answer it SHALL report a progress point before its next frame. Hooks and declaration SHALL agree.
 
 Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/driver/side_read_tests.rs, crates/rigpack-io/tests/integration/connect_step.rs
 
@@ -257,3 +257,20 @@ Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/dr
 #### Scenario: No caller input changes the connect step
 - **WHEN** a driver option, a shell, an MCP client or a binding tries to skip or change the connect step, the comparison of the hooks or `discard_ms`
 - **THEN** none exists, and a connect frame outside the read allowlist is refused by the gate before any byte reaches the link
+
+#### Scenario: The connect answer arrives after the interrupt
+- **WHEN** an interruptible prepared read is interrupted while the connect answer is awaited and the answer then arrives, with or without an enter step, in the modes `prepared` and `prepared-announced`
+- **THEN** exactly one frame, the connect frame, is on the link, the run ends with `interrupted`, no enter, prepare, block or leave frame is sent and no backup is saved; a run that is not interrupted still sends the frames in order
+
+#### Scenario: A connect frame that vanishes after the build
+- **WHEN** the hooks give the connect frame when the machine is built and none when the run starts
+- **THEN** the read fails with a pack error that names `prepared_read` before any frame is sent, no enter or prepare frame takes the place of the connect frame, and no backup is saved
+
+#### Scenario: The order of the steps and the time of the hook check
+- **WHEN** a pack declares an unlock step with the connect step, or uses the prepared machine as its normal read
+- **THEN** the unlock step comes before the connect frame; the machine of a live write is built before any line opens, and the machine of the normal read after the line opens, so its hook mismatch error comes then, still before any frame
+
+#### Scenario: The window ends at its limit
+- **WHEN** the link delivers bytes without a pause during the window, which uses receives only and no purge control
+- **THEN** the window ends no later than `discard_ms` after it starts and the first frame of the run is sent; an empty receive of a USB packet link ends it at once, so older bytes can remain
+
