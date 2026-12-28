@@ -1192,15 +1192,16 @@ pub fn text_field_bytes(f: &Field, v: &Value, size: usize) -> Result<Vec<u8>> {
     }
     let text = match (v, &f.empty_text) {
         (Value::Null, Some(e)) => e.as_str(),
-        _ => v
-            .as_str()
-            .ok_or_else(|| Error::Document(format!("{}: expected text, got {v}", f.key)))?,
+        _ => v.as_str().ok_or_else(|| {
+            Error::Document(format!("{}: expected text, got a {}", f.key, kind_name(v)))
+        })?,
     };
     let pad = pad_unit(f)?;
     let too_long = |n: usize, unit: &str| {
         Error::Document(format!(
-            "{}: {text:?} is longer than the field ({n} {unit})",
-            f.key
+            "{}: the text of {} characters is longer than the field ({n} {unit})",
+            f.key,
+            text.chars().count()
         ))
     };
     match f.ty.as_str() {
@@ -2428,3 +2429,15 @@ mod ext_tests;
 #[cfg(test)]
 #[path = "select_tests.rs"]
 mod select_tests;
+
+/// The kind of a JSON value, for an error that must not hold the value.
+fn kind_name(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "list",
+        Value::Object(_) => "object",
+    }
+}

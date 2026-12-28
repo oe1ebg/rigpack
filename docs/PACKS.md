@@ -1931,9 +1931,30 @@ and a missing field key is an error. A base entry that the configuration does no
 follow their delete policy. In a slot table, a listed entry is live. A deleted slot becomes a stale slot: apply does not
 clear its bytes.
 
+**Numbering of references.** Apply runs the deletes and adds of the configuration first. It then compares the values of
+the configuration with the document that they left. So a reference in the configuration counts in the numbering of the
+result, also inside an added entry. A reference value that the configuration names is never changed by a delete policy:
+if it names an entry that the result lacks, apply refuses with `dangling-reference`. Delete policies apply only to
+referrers that the configuration does not name. A batch that deletes a target with its only referrer is accepted.
+
 **Other values.** An absent key keeps the base value. A list outside a table is replaced as a whole. A derived field is
-not set, and a note is given when its value differs. A secret that is redacted or absent keeps the base secret. A secret
-in clear is set, with a note. No note holds a secret value. An unknown key is an error.
+not set, and a note is given when its value differs from the derived value of the result. A secret in clear is set, with
+a note; a secret in clear that equals the base secret is no change. No error or note holds a secret or a personal value.
+
+**Secrets that are redacted or absent.** A secret goes to an entry only when it is certain which base entry it came
+from. In a table by position the rules run in order: the base entry with the same identity and equal non-secret values;
+else the one unclaimed base entry with equal non-secret values; else the only changed entry of a table with no add or
+delete keeps the secret of its place, with the note `secret-kept` (it names the path, never a value: check the secret; if
+this is another entry, give its secret in clear). Every other case is refused. When two or more base entries have equal
+non-secret values but different secrets, an add, delete or move in that table is refused; an unchanged list is accepted.
+In a slot table or an id table the secret follows the identity, and a changed entry with no match keeps it with
+`secret-kept`. A member list keeps a redacted member's secret only when exactly one base member holds equal values.
+
+**Refusals.** Apply refuses a configuration that holds the liveness list of a table (the form of an older export; make a
+fresh export), a configuration that does not name the model where the base names it (also in a header record), an
+unknown key in a member record, a changed group name with the same index, a field that the layout of the base lacks, a
+`model` or `firmware` key where the base has no such field, an odd marker form, and a marker where the base holds no
+secret. The error names the key and never a value.
 
 **Declared effects are not run.** The set edit shares the value validation with `channels_set` and `settings_set`, not
 their side effects. An absent key keeps the base value. When a value that apply sets would fire a declared effect of a

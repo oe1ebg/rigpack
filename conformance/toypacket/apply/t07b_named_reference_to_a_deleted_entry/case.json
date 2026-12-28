@@ -1,0 +1,7 @@
+{
+ "base": "base.tpimg",
+ "config": "config.json",
+ "refused": [
+  "home_list"
+ ]
+}

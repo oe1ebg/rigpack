@@ -23,6 +23,22 @@ pub fn marker() -> Value {
     serde_json::json!({ "redacted": true })
 }
 
+/// The path of a secret that lies at the document path `path`: a number is an element of a list.
+pub(crate) fn path_of(path: &[String]) -> String {
+    let mut out = String::new();
+    for seg in path {
+        if !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()) {
+            out.push_str(&format!("[{seg}]"));
+        } else {
+            if !out.is_empty() {
+                out.push('.');
+            }
+            out.push_str(seg);
+        }
+    }
+    out
+}
+
 /// Is `v` the marker of a redacted value?
 pub fn is_marker(v: &Value) -> bool {
     v.as_object()
@@ -56,12 +72,55 @@ impl Secrets {
         self.0.keys().map(String::as_str)
     }
 
+    /// Every secret with its path.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&String, &Value)> {
+        self.0.iter()
+    }
+
+    /// Keep the secrets whose path satisfies `keep`.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        self.0.retain(|p, _| keep(p));
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// The secrets after the entries of tables moved: the secrets of the entry that came from the entry `i` of the
+    /// first document go to the place `j` that the entry has now. `origins` maps a table key to the entry of the first
+    /// document that each entry now holds (`None`: an added entry, which has no secret). A secret of a table that is
+    /// not in `origins` stays where it is. A secret of an entry that no longer exists is dropped.
+    pub(crate) fn follow(
+        &self,
+        spec: &Spec,
+        origins: &BTreeMap<String, Vec<Option<usize>>>,
+    ) -> Secrets {
+        let tables: Vec<(&str, &Vec<Option<usize>>)> = origins
+            .iter()
+            .filter_map(|(k, o)| spec.table(k).map(|t| (t.path.as_str(), o)))
+            .collect();
+        let mut out = BTreeMap::new();
+        'next: for (path, value) in &self.0 {
+            for (list, origin) in &tables {
+                let Some(rest) = path.strip_prefix(&format!("{list}[")) else {
+                    continue;
+                };
+                let Some((n, tail)) = rest.split_once(']') else {
+                    continue;
+                };
+                let Ok(i) = n.parse::<usize>() else { continue };
+                if let Some(j) = origin.iter().position(|o| *o == Some(i)) {
+                    out.insert(format!("{list}[{j}]{tail}"), value.clone());
+                }
+                continue 'next;
+            }
+            out.insert(path.clone(), value.clone());
+        }
+        Secrets(out)
     }
 
     /// The secrets document of a lossless export: `radio`, `source` (as in the document) and `secrets`. It is

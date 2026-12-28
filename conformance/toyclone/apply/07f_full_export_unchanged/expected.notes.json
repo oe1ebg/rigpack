@@ -2,22 +2,15 @@
  {
   "code": "ignored",
   "from": null,
-  "path": "settings.scan_list_tail_hex",
-  "text": "a tail key is ignored",
-  "to": null
- },
- {
-  "code": "ignored",
-  "from": null,
-  "path": "slots.used",
-  "text": "a liveness list is ignored",
-  "to": null
- },
- {
-  "code": "ignored",
-  "from": null,
   "path": "source.file",
   "text": "the facts of the source file are ignored",
+  "to": null
+ },
+ {
+  "code": "ignored",
+  "from": null,
+  "path": "settings.scan_list_tail_hex",
+  "text": "a tail key is ignored",
   "to": null
  }
 ]

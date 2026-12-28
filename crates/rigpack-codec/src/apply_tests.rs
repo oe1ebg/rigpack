@@ -266,3 +266,277 @@ fn the_set_edit_is_no_edit_of_the_bindings_and_the_protocol_crates_do_not_name_a
     let dict = read("../../spec/dictionary/binding_api.json");
     assert!(!dict.contains("SetTarget"));
 }
+
+#[test]
+fn a_text_that_is_too_long_is_refused_and_the_error_does_not_hold_the_text() {
+    let p = base();
+    let mut doc = p.export(ExportOptions::default()).unwrap();
+    doc["channels"][0]["name"] = json!("QWERTYUIOPASDFGHJKLZXCVBNM");
+    let e = KIT
+        .import(
+            &doc,
+            &ImportOptions {
+                secrets: crate::secrets::SecretsSource::Original(p.secrets()),
+                ..ImportOptions::default()
+            },
+        )
+        .expect_err("the text is longer than the field")
+        .to_string();
+    assert!(e.contains("demo.channel.name"), "{e}");
+    assert!(!e.contains("QWERTY"), "{e}");
+}
+
+fn notes_of(cfg: &Value) -> Vec<Note> {
+    match run(cfg).unwrap() {
+        ApplyOutcome::Applied { notes, .. } => notes,
+        ApplyOutcome::Refused(f) => panic!("refused: {f:?}"),
+    }
+}
+
+#[test]
+fn a_derived_value_gets_a_note_only_when_it_differs_from_the_result() {
+    // the result holds two channels: the derived limit is 2
+    let mut cfg = config(&base());
+    cfg["channels"][1] = json!({"name": "Zed"});
+    // equal to the result, not to the base (50): no note
+    cfg["settings"]["limit"] = json!(2);
+    let notes = notes_of(&cfg);
+    assert!(
+        notes.iter().all(|n| n.code != "derived-not-set"),
+        "{notes:?}"
+    );
+    // equal to the base, not to the result: a note
+    cfg["settings"]["limit"] = json!(50);
+    let notes = notes_of(&cfg);
+    assert!(
+        notes.iter().any(|n| n.code == "derived-not-set"),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_clear_member_value_in_a_configuration_never_matches_a_marker_of_the_base() {
+    assert!(eq_config(
+        &json!({"redacted": true}),
+        &json!({"redacted": true})
+    ));
+    assert!(!eq_config(&json!({"redacted": true}), &json!("secret")));
+    assert!(!eq_config(
+        &json!(["a", {"redacted": true}]),
+        &json!(["a", "b"])
+    ));
+    assert!(!eq_config(&json!({"k": "x"}), &json!({"redacted": true})));
+    assert!(eq_config(&json!({"k": [1, 2]}), &json!({"k": [1, 2]})));
+    assert!(!eq_config(&json!({"k": [1, 2]}), &json!({"k": [1]})));
+}
+
+/// The demo pack with a rule: the tone of a channel is editable only while the mode is FM, and a tone has a default.
+struct LockedPack;
+
+static LOCKED: LockedPack = LockedPack;
+static LOCKED_KIT: Kit = Kit::new(&[&LOCKED]);
+
+impl crate::pack::Pack for LockedPack {
+    fn id(&self) -> &'static str {
+        DEMO.id()
+    }
+    fn display_name(&self) -> &'static str {
+        DEMO.display_name()
+    }
+    fn spec(&self) -> &'static rigpack_spec::Spec {
+        static SPEC: std::sync::OnceLock<rigpack_spec::Spec> = std::sync::OnceLock::new();
+        SPEC.get_or_init(|| {
+            let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+            let mut fields: Value =
+                serde_json::from_str(include_str!("../testdata/demo/fields.json")).unwrap();
+            for f in fields["fields"].as_array_mut().unwrap() {
+                if f["key"] == "demo.channel.tone" {
+                    f["default"] = json!(0);
+                }
+            }
+            fields["dependencies"] = json!([{
+                "key": "demo.tone_needs_fm", "record": "demo.channel", "field": "demo.channel.tone",
+                "condition": {"field": "demo.channel.mode", "op": "eq", "value": "FM"},
+                "evidence": "E", "source": ["capture"]}]);
+            let files: &'static [(&'static str, &'static str)] = Box::leak(
+                vec![
+                    ("fields.json", leak(fields.to_string())),
+                    ("enums.json", include_str!("../testdata/demo/enums.json")),
+                    (
+                        "undecoded.json",
+                        include_str!("../testdata/demo/undecoded.json"),
+                    ),
+                    ("check.json", include_str!("../testdata/demo/check.json")),
+                    (
+                        "normalisation.json",
+                        include_str!("../testdata/demo/normalisation.json"),
+                    ),
+                    (
+                        "version.json",
+                        include_str!("../testdata/demo/version.json"),
+                    ),
+                ]
+                .into_boxed_slice(),
+            );
+            rigpack_spec::Spec::new(files).expect("the locked demo spec is valid")
+        })
+    }
+    fn formats(&self) -> &'static [&'static dyn crate::format::Format] {
+        DEMO.formats()
+    }
+    fn field_types(&self) -> &'static [&'static dyn crate::field_type::FieldType] {
+        DEMO.field_types()
+    }
+    fn check_rules(&self) -> &'static [&'static dyn crate::check::CheckRule] {
+        DEMO.check_rules()
+    }
+}
+
+fn locked_run(cfg: &Value) -> Result<ApplyOutcome> {
+    let p = LOCKED_KIT.parse(&demo_image()).unwrap();
+    LOCKED_KIT.apply(&p, cfg, &ApplyOptions::default())
+}
+
+fn locked_config() -> Value {
+    let p = LOCKED_KIT.parse(&demo_image()).unwrap();
+    LOCKED_KIT
+        .export(
+            &p,
+            ExportOptions {
+                mode: ExportMode::Plain,
+            },
+            &Default::default(),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_locked_key_of_an_entry_is_refused_unless_the_condition_holds_in_the_result() {
+    // channel 1 has the mode AM: its tone is locked
+    let mut cfg = locked_config();
+    cfg["channels"][1]["tone_hz"] = json!(1100);
+    let e = locked_run(&cfg).expect_err("a locked key");
+    assert!(e.to_string().contains("tone_hz"), "{e}");
+    // the default does not unlock an entry of the base: its value is compared with its own value
+    let mut cfg = locked_config();
+    cfg["channels"][1]["tone_hz"] = json!(0);
+    assert!(locked_run(&cfg).is_err());
+    // a tone on a channel that has the mode FM is free
+    let mut cfg = locked_config();
+    cfg["channels"][0]["tone_hz"] = json!(1100);
+    assert!(matches!(
+        locked_run(&cfg).unwrap(),
+        ApplyOutcome::Applied { .. }
+    ));
+    // the condition is judged on the result: the same batch sets the mode
+    let mut cfg = locked_config();
+    cfg["channels"][1]["mode"] = json!("FM");
+    cfg["channels"][1]["tone_hz"] = json!(1100);
+    match locked_run(&cfg).unwrap() {
+        ApplyOutcome::Applied { bytes, .. } => {
+            let doc = LOCKED_KIT
+                .parse(&bytes)
+                .unwrap()
+                .export(ExportOptions::default())
+                .unwrap();
+            assert_eq!(doc["channels"][1]["tone_hz"], 1100);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A table by id of the mini pack, whose `mode` is editable only while the `freq` of the row is 1000. The row 4000 is
+/// replaced by a new row with the frequency `freq` and the mode `mode`.
+fn locked_new_row(freq: i64, mode: &str) -> Result<ApplyOutcome> {
+    use crate::testkit::mini;
+    let kit = mini::kit(vec![mini::locked_pack_by("secid", "id")]);
+    let img = mini::secret_image(
+        "M1",
+        [
+            (1000, 0, b'a'),
+            (2000, 1, b'b'),
+            (3000, 0, b'c'),
+            (4000, 1, b'd'),
+        ],
+    );
+    let p = kit.parse(&img).unwrap();
+    let mut cfg = kit
+        .export(
+            &p,
+            ExportOptions {
+                mode: ExportMode::Plain,
+            },
+            &Default::default(),
+        )
+        .unwrap();
+    cfg["rows"][3] = json!({"freq": freq, "mode": mode, "tag": "z"});
+    kit.apply(&p, &cfg, &ApplyOptions::default())
+}
+
+#[test]
+fn a_new_entry_may_hold_the_default_of_a_locked_key_and_no_other_value() {
+    // the condition fails for the new row (freq 5000): the default of the mode is allowed, it has no origin
+    assert!(matches!(
+        locked_new_row(5000, "a").unwrap(),
+        ApplyOutcome::Applied { .. }
+    ));
+    // a mode that is not the default is refused
+    let e = locked_new_row(5000, "b").expect_err("a locked key of a new entry");
+    assert!(e.to_string().contains("mode"), "{e}");
+}
+
+/// A slot table of the mini pack, whose `mode` is editable only while the `freq` of the row is 1000. The slot 3 is
+/// free and keeps leftover values (freq 4000, mode `b`); the run fills it with the frequency 5000 and the mode `mode`.
+fn locked_fill_free_slot(mode: &str) -> Result<ApplyOutcome> {
+    use crate::testkit::mini;
+    let kit = mini::kit(vec![mini::locked_pack_by("secslot", "slot")]);
+    let img = mini::secret_image(
+        "M1",
+        [
+            (1000, 0, b'a'),
+            (2000, 1, b'b'),
+            (3000, 0, b'c'),
+            (4000, 1, 0xFF),
+        ],
+    );
+    let p = kit.parse(&img).unwrap();
+    let mut cfg = kit
+        .export(
+            &p,
+            ExportOptions {
+                mode: ExportMode::Plain,
+            },
+            &Default::default(),
+        )
+        .unwrap();
+    assert_eq!(cfg["rows"].as_array().unwrap().len(), 3, "{cfg}");
+    cfg["rows"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"index": 3, "freq": 5000, "mode": mode, "tag": "z"}));
+    kit.apply(&p, &cfg, &ApplyOptions::default())
+}
+
+#[test]
+fn a_free_slot_has_no_origin_for_a_locked_key() {
+    // the leftover mode of the free slot is `b`: it does not count as the value of an origin, so `b` is refused
+    let e = locked_fill_free_slot("b").expect_err("a locked key of a filled free slot");
+    assert!(e.to_string().contains("mode"), "{e}");
+    // the default of the key is allowed
+    assert!(matches!(
+        locked_fill_free_slot("a").unwrap(),
+        ApplyOutcome::Applied { .. }
+    ));
+}
+
+#[test]
+fn a_locked_value_that_equals_the_value_of_its_origin_is_no_change() {
+    // the locked tone of channel 1 is named with the value of the base while another key changes
+    let mut cfg = locked_config();
+    cfg["channels"][1]["tone_hz"] = json!(1000);
+    cfg["channels"][1]["name"] = json!("Zed");
+    assert!(matches!(
+        locked_run(&cfg).unwrap(),
+        ApplyOutcome::Applied { .. }
+    ));
+}

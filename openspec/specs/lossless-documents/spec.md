@@ -112,13 +112,18 @@ Tests: packs/toyclone/tests/integration/main.rs, packs/toypacket/tests/integrati
 - **THEN** the built file differs from the original only in that value
 
 ### Requirement: R5.10 Apply a configuration over a base image
-`Kit::apply(base, config, options)` SHALL return the built bytes with notes, or a refusal with no bytes, changing the base only through the edit kinds add, delete and set in one transaction (ADR 0053). Apply SHALL NOT run declared effects. See [PACKS](../../../docs/PACKS.md).
+`Kit::apply(base, config, options)` SHALL return the built bytes with notes, or a refusal with no bytes, changing the base only through the edit kinds add, delete and set in one transaction (ADR 0053). Apply SHALL NOT run declared effects and SHALL refuse every edit it would drop. See [PACKS](../../../docs/PACKS.md).
 
-Tests: crates/rigpack-codec/src/apply_tests.rs, crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-conformance/src/apply.rs, packs/toyclone/tests/integration/main.rs, packs/toypacket/tests/integration/main.rs
+Tests: crates/rigpack-codec/src/apply_tests.rs, crates/rigpack-codec/src/apply_secret_tests.rs, packs/toyclone/tests/integration/apply.rs
 
 #### Scenario: The envelope must match the base
 - **WHEN** a configuration lacks the pack, the model or the layout, or names another one than the base
 - **THEN** apply is refused with no bytes
+- **NOTE** More tests: `crates/rigpack-codec/src/edit_tests.rs` and `packs/toypacket/tests/integration/apply.rs`.
+
+#### Scenario: The model is named wherever the base names it
+- **WHEN** the base names the model in a header record and the configuration leaves that field out
+- **THEN** apply is refused and the error names the key
 
 #### Scenario: A firmware difference is a note
 - **WHEN** the firmware of the configuration differs from that of the base
@@ -148,21 +153,30 @@ Tests: crates/rigpack-codec/src/apply_tests.rs, crates/rigpack-codec/src/edit_te
 - **WHEN** apply deletes a slot of a slot table
 - **THEN** the slot is no longer live and its record bytes stay
 
+#### Scenario: A liveness list is refused
+- **WHEN** a configuration holds the liveness list of a table (the form of an older export)
+- **THEN** apply is refused and the error asks for a fresh export
+- **NOTE** Conformance case `conformance/toyclone/apply/07f2_liveness_list_refused`.
+
 #### Scenario: A list outside a table
 - **WHEN** a counted list outside a table has another length, or a list of records that is not a table has another length
 - **THEN** the counted list is replaced and its tail is refitted, and the list of records is refused
 
 #### Scenario: A derived field
-- **WHEN** a derived field holds a value that differs from the result
-- **THEN** it is not set and apply gives a note
+- **WHEN** a derived field holds a value that differs from the derived value of the result
+- **THEN** it is not set and apply gives a note; the comparison is with the result, not with the base
 
 #### Scenario: An unknown key
-- **WHEN** a configuration holds a key that no rule knows
+- **WHEN** a configuration holds a key that no rule knows, also in a member record
 - **THEN** apply is refused and the error names the key
+
+#### Scenario: No edit is dropped
+- **WHEN** a configuration changes a group name with the same index, names a field that the layout of the base lacks, holds a `model` or `firmware` key where the base has no such field, or holds a redacted marker at a path outside tables that holds no secret
+- **THEN** apply is refused and the error names the key and no value
 
 #### Scenario: A secret
 - **WHEN** a settable secret is redacted or absent, and when it is in clear
-- **THEN** the first keeps the base secret, the second is set with a note, and no note or error holds a secret value
+- **THEN** the secret rules of R20.8 and R20.9 decide the first, the second is set with a note, and no note or error holds a secret value
 
 #### Scenario: A declared effect is not run
 - **WHEN** a set value would fire a declared effect on a target that the configuration does not name, and the effect would change the target
@@ -179,6 +193,11 @@ Tests: crates/rigpack-codec/src/apply_tests.rs, crates/rigpack-codec/src/edit_te
 #### Scenario: One transaction
 - **WHEN** a configuration adds an entry and names it in a reference, or deletes an entry and points its only referrer elsewhere
 - **THEN** apply is accepted; a change that leaves a reference without a target, or a table below `min_live`, is refused with no bytes
+
+#### Scenario: References count in the numbering of the result
+- **WHEN** a configuration deletes entries and names a reference by the number that the entry has after the deletes
+- **THEN** apply compares and checks that value in the numbering of the result
+- **NOTE** Conformance case `conformance/toypacket/apply/t07b_named_reference_to_a_deleted_entry` covers the refused case.
 
 #### Scenario: An unchanged configuration
 - **WHEN** a configuration changes nothing over a base with stale derived values

@@ -237,6 +237,9 @@ pub struct Outcome {
     /// The file built from the document (not part of the JSON form: a shell hands it over as bytes).
     #[serde(skip)]
     pub bytes: Option<Vec<u8>>,
+    /// The secrets of the file at the places of the entries of the document (not part of the JSON form).
+    #[serde(skip)]
+    secrets: Option<crate::secrets::Secrets>,
 }
 
 impl Outcome {
@@ -246,6 +249,7 @@ impl Outcome {
             findings,
             document: None,
             bytes: None,
+            secrets: None,
         }
     }
 
@@ -255,6 +259,7 @@ impl Outcome {
             findings: Vec::new(),
             document: Some(document),
             bytes: Some(bytes),
+            secrets: None,
         }
     }
 }
@@ -844,7 +849,13 @@ fn base(t: &TableDef, r: &RefDef) -> i64 {
 }
 
 /// Build the file of an edited document with the secrets of the original.
-fn rebuild(kit: &Kit, parsed: &Parsed, doc: &Document, what: &str) -> Result<Vec<u8>> {
+fn rebuild(
+    kit: &Kit,
+    parsed: &Parsed,
+    doc: &Document,
+    secrets: Option<&crate::secrets::Secrets>,
+    what: &str,
+) -> Result<Vec<u8>> {
     // an applied edit re-masks with a fresh seed: the stored seeds are dropped first
     let mut doc = doc.clone();
     if let Ok((p, _)) = kit.format_of(parsed) {
@@ -853,7 +864,7 @@ fn rebuild(kit: &Kit, parsed: &Parsed, doc: &Document, what: &str) -> Result<Vec
     kit.import(
         &doc,
         &ImportOptions {
-            secrets: SecretsSource::Original(parsed.secrets()),
+            secrets: SecretsSource::Original(secrets.cloned().unwrap_or_else(|| parsed.secrets())),
             ..ImportOptions::default()
         },
     )
@@ -884,7 +895,7 @@ fn finish(kit: &Kit, parsed: &Parsed, spec: &Spec, doc: Document, what: &str) ->
     crate::names::annotate(spec, &mut engine.doc)?;
     // the edit re-masks with a fresh seed: the document an applied edit returns has no stored seed
     crate::mask::drop_seeds(spec, &mut engine.doc);
-    let bytes = rebuild(kit, parsed, &engine.doc, what)?;
+    let bytes = rebuild(kit, parsed, &engine.doc, None, what)?;
     Ok(Outcome::done(engine.doc, bytes))
 }
 
@@ -898,7 +909,11 @@ fn ineligible(outcome: &Outcome) -> bool {
 
 fn from_edit(outcome: EditOutcome) -> Outcome {
     match outcome {
-        EditOutcome::Applied(a) => Outcome::done(a.document, a.bytes),
+        EditOutcome::Applied(a) => {
+            let mut o = Outcome::done(a.document, a.bytes);
+            o.secrets = Some(a.secrets);
+            o
+        }
         EditOutcome::Refused(f) => Outcome::refused(f),
     }
 }
@@ -972,7 +987,7 @@ fn take_attributes(
 /// Build the file of `doc` again after file-only values changed, with the secrets of the original.
 fn rebuilt(kit: &Kit, parsed: &Parsed, outcome: &mut Outcome, what: &str) -> Result<()> {
     if let Some(doc) = &outcome.document {
-        outcome.bytes = Some(rebuild(kit, parsed, doc, what)?);
+        outcome.bytes = Some(rebuild(kit, parsed, doc, outcome.secrets.as_ref(), what)?);
     }
     Ok(())
 }
