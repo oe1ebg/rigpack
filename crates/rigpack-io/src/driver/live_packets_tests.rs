@@ -331,6 +331,8 @@ fn a_firmware_below_the_minimum_is_refused_before_anything_is_opened() {
     let d = dir("minimum");
     let mut pack = tp();
     pack.minimum = || Some("2.00".to_string());
+    // R10.17: a protocol text with the minimum the hook returns
+    let pack = super::declared_tests::matching(pack, &[tp1a()]);
     let e = set_with(&pack, &b, &live_options(&d), &tp1a(), &pairs()).unwrap_err();
     assert_eq!(e.code(), "firmware-below-minimum", "{e}");
     nothing_happened(&b);

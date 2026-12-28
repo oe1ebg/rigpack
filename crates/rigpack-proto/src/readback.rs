@@ -163,6 +163,32 @@ pub struct Readback {
 }
 
 impl Readback {
+    /// Whether `other` makes the same declarations as `self`: every mask, commit-rewritten range, scoped entry, secret
+    /// view, drift check, verification read and verify-pass marker. The layout that the pack adds from its spec
+    /// ([`Readback::with_layout`]) is left out. The driver compares a pack's hook with its dictionary with this
+    /// (R10.16).
+    pub fn same_declaration(&self, other: &Readback) -> bool {
+        let Readback {
+            masks,
+            rewritten,
+            secret,
+            drift,
+            scoped_masks,
+            scoped_rewritten,
+            verification,
+            passes,
+            layout: _,
+        } = self;
+        *masks == other.masks
+            && *rewritten == other.rewritten
+            && *secret == other.secret
+            && *drift == other.drift
+            && *scoped_masks == other.scoped_masks
+            && *scoped_rewritten == other.scoped_rewritten
+            && *verification == other.verification
+            && *passes == other.passes
+    }
+
     /// Declarations built in code, unchecked (a pack that builds them itself). The loader checks a dictionary's.
     pub fn new(
         masks: Vec<Mask>,

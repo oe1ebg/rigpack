@@ -300,3 +300,208 @@ fn the_tolerance_kind_names_are_those_of_the_report() {
     let r = Readback::new(vec![], vec![], None, None);
     assert!(r.is_empty() && r.check().is_ok());
 }
+
+#[test]
+fn every_part_of_a_readback_is_in_the_declaration_compare() {
+    use crate::{DriftCheck, Mask, Rewritten, ScopedMask, ScopedRewritten, SecretView};
+    use crate::{Pass, PassScope, VerificationRead, VerifyPass};
+    fn sp(offset: usize, size: usize) -> Span {
+        Span { offset, size }
+    }
+    let full = |f: &dyn Fn(&mut Parts)| -> Readback {
+        let mut p = Parts::new();
+        f(&mut p);
+        p.build()
+    };
+    #[derive(Clone)]
+    struct Parts {
+        masks: Vec<Mask>,
+        rewritten: Vec<Rewritten>,
+        secret: Option<SecretView>,
+        drift: Option<DriftCheck>,
+        sm: Vec<ScopedMask>,
+        sr: Vec<ScopedRewritten>,
+        ver: Option<VerificationRead>,
+        passes: Vec<VerifyPass>,
+    }
+    impl Parts {
+        fn new() -> Parts {
+            Parts {
+                masks: vec![Mask {
+                    key: "m".into(),
+                    offset: 4,
+                    mask: vec![15],
+                }],
+                rewritten: vec![Rewritten {
+                    key: "r".into(),
+                    span: sp(8, 2),
+                }],
+                secret: Some(SecretView {
+                    key: "s".into(),
+                    ranges: vec![sp(12, 2)],
+                    fill: 255,
+                    opt_in: "o".into(),
+                    entries: vec!["e".into()],
+                }),
+                drift: Some(DriftCheck {
+                    key: "d".into(),
+                    ranges: vec![sp(16, 2)],
+                    opt_in: "o".into(),
+                    entry: "e".into(),
+                }),
+                sm: vec![ScopedMask {
+                    key: "sm".into(),
+                    record: "rec".into(),
+                    offset: 1,
+                    mask: vec![3],
+                }],
+                sr: vec![ScopedRewritten {
+                    key: "sr".into(),
+                    record: "rec".into(),
+                    span: sp(2, 2),
+                }],
+                ver: Some(VerificationRead {
+                    key: "v".into(),
+                    opt_in: "o".into(),
+                    entries: vec!["e".into()],
+                    ranges: vec![sp(20, 2)],
+                }),
+                passes: vec![VerifyPass {
+                    key: "p".into(),
+                    pass: Pass::Verification,
+                    scope: PassScope::Records(vec!["rec".into()]),
+                }],
+            }
+        }
+        fn build(self) -> Readback {
+            Readback::new(self.masks, self.rewritten, self.secret, self.drift)
+                .with_scoped(self.sm, self.sr)
+                .with_verification(self.ver, self.passes)
+        }
+    }
+    let base = full(&|_| {});
+    assert!(base.same_declaration(&full(&|_| {})));
+    type Edit = Box<dyn Fn(&mut Parts)>;
+    let edits: Vec<(&str, Edit)> = vec![
+        ("mask key", Box::new(|p| p.masks[0].key = "x".into())),
+        ("mask offset", Box::new(|p| p.masks[0].offset = 5)),
+        ("mask bits", Box::new(|p| p.masks[0].mask = vec![7])),
+        ("masks", Box::new(|p| p.masks.clear())),
+        (
+            "rewritten key",
+            Box::new(|p| p.rewritten[0].key = "x".into()),
+        ),
+        (
+            "rewritten span",
+            Box::new(|p| p.rewritten[0].span = sp(8, 3)),
+        ),
+        ("rewritten", Box::new(|p| p.rewritten.clear())),
+        ("secret", Box::new(|p| p.secret = None)),
+        (
+            "secret key",
+            Box::new(|p| p.secret.as_mut().unwrap().key = "x".into()),
+        ),
+        (
+            "secret range",
+            Box::new(|p| p.secret.as_mut().unwrap().ranges[0] = sp(12, 3)),
+        ),
+        (
+            "secret fill",
+            Box::new(|p| p.secret.as_mut().unwrap().fill = 0),
+        ),
+        (
+            "secret opt-in",
+            Box::new(|p| p.secret.as_mut().unwrap().opt_in = "x".into()),
+        ),
+        (
+            "secret entries",
+            Box::new(|p| p.secret.as_mut().unwrap().entries.clear()),
+        ),
+        ("drift", Box::new(|p| p.drift = None)),
+        (
+            "drift key",
+            Box::new(|p| p.drift.as_mut().unwrap().key = "x".into()),
+        ),
+        (
+            "drift range",
+            Box::new(|p| p.drift.as_mut().unwrap().ranges[0] = sp(16, 3)),
+        ),
+        (
+            "drift opt-in",
+            Box::new(|p| p.drift.as_mut().unwrap().opt_in = "x".into()),
+        ),
+        (
+            "drift entry",
+            Box::new(|p| p.drift.as_mut().unwrap().entry = "x".into()),
+        ),
+        ("scoped mask key", Box::new(|p| p.sm[0].key = "x".into())),
+        (
+            "scoped mask record",
+            Box::new(|p| p.sm[0].record = "x".into()),
+        ),
+        ("scoped mask offset", Box::new(|p| p.sm[0].offset = 2)),
+        ("scoped mask bits", Box::new(|p| p.sm[0].mask = vec![1])),
+        ("scoped masks", Box::new(|p| p.sm.clear())),
+        (
+            "scoped rewritten key",
+            Box::new(|p| p.sr[0].key = "x".into()),
+        ),
+        (
+            "scoped rewritten record",
+            Box::new(|p| p.sr[0].record = "x".into()),
+        ),
+        (
+            "scoped rewritten span",
+            Box::new(|p| p.sr[0].span = sp(2, 3)),
+        ),
+        ("scoped rewritten", Box::new(|p| p.sr.clear())),
+        ("verification", Box::new(|p| p.ver = None)),
+        (
+            "verification key",
+            Box::new(|p| p.ver.as_mut().unwrap().key = "x".into()),
+        ),
+        (
+            "verification opt-in",
+            Box::new(|p| p.ver.as_mut().unwrap().opt_in = "x".into()),
+        ),
+        (
+            "verification entries",
+            Box::new(|p| p.ver.as_mut().unwrap().entries.clear()),
+        ),
+        (
+            "verification ranges",
+            Box::new(|p| p.ver.as_mut().unwrap().ranges[0] = sp(20, 3)),
+        ),
+        ("pass key", Box::new(|p| p.passes[0].key = "x".into())),
+        ("pass", Box::new(|p| p.passes[0].pass = Pass::Normal)),
+        (
+            "pass scope",
+            Box::new(|p| p.passes[0].scope = PassScope::Records(vec!["x".into()])),
+        ),
+        ("passes", Box::new(|p| p.passes.clear())),
+    ];
+    for (what, edit) in edits {
+        let other = full(&*edit);
+        assert!(!base.same_declaration(&other), "{what} is in the compare");
+    }
+}
+
+#[test]
+fn the_layout_from_the_spec_is_left_out_of_the_declaration_compare() {
+    use crate::ScopedMask;
+    let spec = rigpack_pack_toyclone::toyclone_spec();
+    let record = spec.field("tc.channel_a.rx").unwrap().record.clone();
+    let bare = Readback::default().with_scoped(
+        vec![ScopedMask {
+            key: "sm".into(),
+            record,
+            offset: 0,
+            mask: vec![1],
+        }],
+        Vec::new(),
+    );
+    let laid = bare.clone().with_layout(spec, &spec.regions);
+    assert_ne!(bare, laid);
+    assert!(bare.same_declaration(&laid));
+    assert!(laid.same_declaration(&bare));
+}

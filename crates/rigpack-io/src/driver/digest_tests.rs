@@ -159,12 +159,8 @@ fn golden_plan() -> DryRunPlan {
             kind: Some(WriteKind::Clone),
             sets: vec![OwnedSet {
                 id: "set-a".to_owned(),
-                markers: vec![Marker {
-                    source: MarkerSource::Radio,
-                    field: "flag".to_owned(),
-                    value: vec![0x0a, 0xff],
-                    at: Some((2, 2)),
-                }],
+                // the position is not in the plan, so an unresolved marker has the same digest
+                markers: vec![Marker::new(MarkerSource::Radio, "flag", vec![0x0a, 0xff])],
                 ranges: vec![range("range-a", 8, 4)],
                 merges: vec![merge("merge-a", 16, &[0xf0])],
             }],

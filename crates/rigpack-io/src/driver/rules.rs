@@ -681,24 +681,284 @@ pub(crate) fn compat_image(
     }
 }
 
-/// R10.16: the radio-owned declaration of the pack's hook ([`PackFns::radio_owned`]) must equal the `radio_owned`
-/// section of its `protocol.json`, in both directions, with the resolved marker positions left out. A difference is a
-/// `pack` error that names `radio_owned`, before any line opens and in a dry run too; no option turns it off. A
-/// `protocol.json` that does not load is left to the block-plan read of the same run, which reports it unchanged.
-pub(crate) fn check_radio_owned(pack: &PackFns) -> Result<(), DriverError> {
-    let Ok(protocol) = protocol_of(pack.protocol) else {
-        return Ok(());
-    };
-    match (pack.radio_owned)().same_declaration(protocol.radio_owned()) {
+/// One row of the declaration check (R10.16): a section of the pack's `protocol.json` and the
+/// [`rigpack_proto::DriverPack`] hook that returns it. `check` compares the hook's value with the section for the
+/// run's identity, in both directions; `Err` holds what differs.
+#[derive(Clone, Copy)]
+pub(crate) struct DeclarationRow {
+    /// The section of the protocol dictionary; the refusal names it.
+    pub(crate) section: &'static str,
+    /// The name of the `DriverPack` hook.
+    pub(crate) hook: &'static str,
+    /// The compare of the hook with the section, for an identity.
+    pub(crate) check: fn(&PackFns, &Protocol, &Identity) -> Result<(), &'static str>,
+}
+
+/// What a row reports when the hook and the section differ.
+const DIFFERS: &str = "a declared part differs or is missing on one side";
+
+fn same<T: PartialEq>(hook: &T, dictionary: &T) -> Result<(), &'static str> {
+    match hook == dictionary {
         true => Ok(()),
-        false => Err(DriverError::Pack(ProtoError::Spec {
-            step: "radio_owned".to_string(),
-            message: "the pack's radio_owned() hook does not return the radio_owned declaration of its \
-                      protocol.json (a set, part, mask, marker or write kind differs or is missing on one side); \
-                      every write and restore is refused"
-                .to_string(),
-        })),
+        false => Err(DIFFERS),
     }
+}
+
+/// `radio_owned`: the same sets, parts, masks, markers and write kinds (the resolved position left out,
+/// [`rigpack_proto::RadioOwned::same_declaration`]), and every marker resolved against the pack's spec (R10.18).
+pub(crate) fn same_radio_owned(
+    hook: &rigpack_proto::RadioOwned,
+    dictionary: &rigpack_proto::RadioOwned,
+) -> Result<(), &'static str> {
+    match (
+        hook.same_declaration(dictionary),
+        hook.is_resolved(),
+    ) {
+        (false, _) => Err(DIFFERS),
+        (true, false) => Err(
+            "a marker has no resolved position: the hook must return the declaration resolved against the \
+             pack's spec (RadioOwned::resolve)",
+        ),
+        (true, true) => Ok(()),
+    }
+}
+
+/// `readback`: every declaration but the layout the pack adds from its spec ([`rigpack_proto::Readback::same_declaration`]).
+pub(crate) fn same_readback(
+    hook: &rigpack_proto::Readback,
+    dictionary: &rigpack_proto::Readback,
+) -> Result<(), &'static str> {
+    match hook.same_declaration(dictionary) {
+        true => Ok(()),
+        false => Err(DIFFERS),
+    }
+}
+
+/// `request_write`: none on both sides, or the same declaration ([`rigpack_proto::RequestWrite::same_declaration`]).
+pub(crate) fn same_request_write(
+    hook: &Option<rigpack_proto::RequestWrite>,
+    dictionary: &Option<rigpack_proto::RequestWrite>,
+) -> Result<(), &'static str> {
+    let equal = match (hook, dictionary) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.same_declaration(b),
+        _ => false,
+    };
+    match equal {
+        true => Ok(()),
+        false => Err(DIFFERS),
+    }
+}
+
+/// `operator_values`: the same slots in the same order ([`rigpack_proto::OperatorSlot::same_declaration`]).
+pub(crate) fn same_operator_slots(
+    hook: &[rigpack_proto::OperatorSlot],
+    dictionary: &[rigpack_proto::OperatorSlot],
+) -> Result<(), &'static str> {
+    let equal = hook.len() == dictionary.len()
+        && hook
+            .iter()
+            .zip(dictionary)
+            .all(|(a, b)| a.same_declaration(b));
+    match equal {
+        true => Ok(()),
+        false => Err(DIFFERS),
+    }
+}
+
+/// `minimum_firmware`: none on both sides, or the same version.
+pub(crate) fn same_minimum(
+    hook: &Option<String>,
+    dictionary: &Option<String>,
+) -> Result<(), &'static str> {
+    same(hook, dictionary)
+}
+
+/// `generated`: the same generated values in the same order, every part of each.
+pub(crate) fn same_generated(
+    hook: &GeneratedValues,
+    dictionary: &GeneratedValues,
+) -> Result<(), &'static str> {
+    same(hook, dictionary)
+}
+
+/// `live_set`: the same temporary items and link items with their opt-ins.
+pub(crate) fn same_live_set(
+    hook: &LiveSetOptions,
+    dictionary: &LiveSetOptions,
+) -> Result<(), &'static str> {
+    same(hook, dictionary)
+}
+
+/// `variant_set`: the same fields and pairs.
+pub(crate) fn same_variants(
+    hook: &VariantSet,
+    dictionary: &VariantSet,
+) -> Result<(), &'static str> {
+    same(hook, dictionary)
+}
+
+/// `model_compatibility`: the same positions and pairs with their outcomes.
+pub(crate) fn same_compat(hook: &CompatSet, dictionary: &CompatSet) -> Result<(), &'static str> {
+    same(hook, dictionary)
+}
+
+/// `restore`: none on both sides, or the same key, items and restart bounds.
+pub(crate) fn same_restore(
+    hook: &Option<rigpack_proto::Restore>,
+    dictionary: &Option<rigpack_proto::Restore>,
+) -> Result<(), &'static str> {
+    same(hook, dictionary)
+}
+
+/// `model_access`: the same `(read, write)` allowances of the model.
+pub(crate) fn same_access(
+    hook: &(bool, bool),
+    dictionary: &(bool, bool),
+) -> Result<(), &'static str> {
+    same(hook, dictionary)
+}
+
+fn row_radio_owned(pack: &PackFns, p: &Protocol, _: &Identity) -> Result<(), &'static str> {
+    same_radio_owned(&(pack.radio_owned)(), p.radio_owned())
+}
+
+fn row_minimum(pack: &PackFns, p: &Protocol, _: &Identity) -> Result<(), &'static str> {
+    same_minimum(
+        &(pack.minimum)(),
+        &p.generations().minimum().map(str::to_string),
+    )
+}
+
+fn row_readback(pack: &PackFns, p: &Protocol, id: &Identity) -> Result<(), &'static str> {
+    same_readback(&(pack.readback)(id), &p.readback().for_model(&id.model))
+}
+
+fn row_generated(pack: &PackFns, p: &Protocol, id: &Identity) -> Result<(), &'static str> {
+    same_generated(&(pack.generated)(id), &p.generated().for_model(&id.model))
+}
+
+fn row_request_write(pack: &PackFns, p: &Protocol, id: &Identity) -> Result<(), &'static str> {
+    same_request_write(
+        &(pack.request_write)(id),
+        &p.request_write().for_identity(id),
+    )
+}
+
+fn row_operator_values(pack: &PackFns, p: &Protocol, id: &Identity) -> Result<(), &'static str> {
+    same_operator_slots(
+        &(pack.operator_slots)(id),
+        &p.operator_values().for_identity(id),
+    )
+}
+
+fn row_live_set(pack: &PackFns, p: &Protocol, id: &Identity) -> Result<(), &'static str> {
+    same_live_set(
+        &(pack.live_set_options)(id),
+        &p.live_set().for_model(&id.model),
+    )
+}
+
+fn row_variants(pack: &PackFns, p: &Protocol, _: &Identity) -> Result<(), &'static str> {
+    same_variants(&(pack.variants)(), p.variants())
+}
+
+fn row_compat(pack: &PackFns, p: &Protocol, _: &Identity) -> Result<(), &'static str> {
+    same_compat(&(pack.compat)(), p.compat())
+}
+
+fn row_restore(pack: &PackFns, p: &Protocol, id: &Identity) -> Result<(), &'static str> {
+    same_restore(&(pack.restore)(id), &p.restore().for_model(&id.model))
+}
+
+// the status of the hook comes from the version dictionary, so only the allowances are compared
+fn row_model_access(pack: &PackFns, p: &Protocol, id: &Identity) -> Result<(), &'static str> {
+    let access = (pack.model_access)(&id.model);
+    same_access(
+        &(access.read, access.write),
+        &p.model_access().allowances(&id.model),
+    )
+}
+
+/// The rows of the declaration check, one per section of the protocol dictionary that a hook returns (R10.16).
+pub(crate) const DECLARATION_ROWS: [DeclarationRow; 11] = [
+    DeclarationRow {
+        section: "radio_owned",
+        hook: "radio_owned",
+        check: row_radio_owned,
+    },
+    DeclarationRow {
+        section: "minimum_firmware",
+        hook: "minimum_firmware",
+        check: row_minimum,
+    },
+    DeclarationRow {
+        section: "readback",
+        hook: "readback",
+        check: row_readback,
+    },
+    DeclarationRow {
+        section: "generated",
+        hook: "generated",
+        check: row_generated,
+    },
+    DeclarationRow {
+        section: "request_write",
+        hook: "request_write",
+        check: row_request_write,
+    },
+    DeclarationRow {
+        section: "operator_values",
+        hook: "operator_slots",
+        check: row_operator_values,
+    },
+    DeclarationRow {
+        section: "live_set",
+        hook: "live_set_options",
+        check: row_live_set,
+    },
+    DeclarationRow {
+        section: "variant_set",
+        hook: "variants",
+        check: row_variants,
+    },
+    DeclarationRow {
+        section: "model_compatibility",
+        hook: "compat",
+        check: row_compat,
+    },
+    DeclarationRow {
+        section: "restore",
+        hook: "restore",
+        check: row_restore,
+    },
+    DeclarationRow {
+        section: "model_access",
+        hook: "model_access",
+        check: row_model_access,
+    },
+];
+
+/// R10.16, R10.17, R10.18: every declaration hook of the pack ([`DECLARATION_ROWS`]) must return the declaration of
+/// its section of the pack's `protocol.json` for `identity`, in both directions. A `protocol.json` that does not load,
+/// or the first row that differs, is a `pack` error that names the section. The driver calls it before any line opens
+/// (a write, a restore's write step and a live set, in a dry run too) and again before a backup is saved when the
+/// radio's identity differs from the image's. Nothing turns it off: no option, binding, client, environment variable
+/// or build switch.
+pub(crate) fn check_declarations(pack: &PackFns, identity: &Identity) -> Result<(), DriverError> {
+    let protocol = protocol_of(pack.protocol).map_err(DriverError::Pack)?;
+    DECLARATION_ROWS.iter().try_for_each(|row| {
+        (row.check)(pack, &protocol, identity).map_err(|reason| {
+            DriverError::Pack(ProtoError::Spec {
+                step: row.section.to_string(),
+                message: format!(
+                    "the pack's {}() hook does not return the {} declaration of its protocol.json for the model \
+                     {} with firmware {:?} ({reason}); every write, restore and live set is refused",
+                    row.hook, row.section, identity.model, identity.firmware
+                ),
+            })
+        })
+    })
 }
 
 /// The write kind of a run (P44): `clone` with the run's explicit `clone` option, which the pack's radio-owned
