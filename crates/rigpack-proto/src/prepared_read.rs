@@ -151,6 +151,12 @@ pub trait PreparedHooks {
         length: usize,
         frame: &[u8],
     ) -> std::result::Result<Vec<u8>, AnswerError>;
+    /// The name of the session bound that the accepted prepare answer narrows (R10.22): the machine reports the
+    /// size of the answer under it, and the session core narrows that bound of the read session to the size. The
+    /// default names none, and the machine reports nothing.
+    fn size_bound(&self) -> Option<&'static str> {
+        None
+    }
     /// The frame that enters the mode (declared `enter_step`). A pack that declares the step supplies it.
     fn enter_frame(&self) -> Option<Vec<u8>> {
         None
@@ -408,6 +414,9 @@ impl<H: PreparedHooks> PreparedRead<H> {
         };
         let total = size as usize;
         self.total = Some(total);
+        if let Some(bound) = self.hooks.size_bound() {
+            self.core.report_answer_bound(bound, size);
+        }
         self.phase = Phase::Blocks;
         out.push(Action::Progress {
             step: self.block.key.clone(),

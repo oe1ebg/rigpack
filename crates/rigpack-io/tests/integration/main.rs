@@ -22,6 +22,7 @@
 
 #![cfg(feature = "integration")]
 
+mod answer_bound;
 mod ble;
 mod ble_driver;
 mod capture_import;

@@ -4,6 +4,8 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **driver:** an answer bound never widens a gate: identify and the restart probe of a restore run keep the read-path gate of the empty session when their machine reports a bound, a rebuilt gate keeps the target, the opt-ins and the subscriptions, and two reports of one bound keep the smaller value.
+
 - **cli:** a product subcommand that opens a radio takes Ctrl-C and sends the leave frame. A product must opt in:
   declare `Extension::opens_radio`, implement `run_radio` and use an interruptible driver entry with `RadioIo::interrupt`.
   The Ctrl-C check also finds the subcommand when `--json` stands before it. Commands that do not opt in are unchanged.
