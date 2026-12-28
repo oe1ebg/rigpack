@@ -83,7 +83,7 @@ use crate::write_policy::Resolver;
 mod credential;
 mod explain;
 mod frame;
-mod layout;
+pub(crate) mod layout;
 mod matcher;
 pub(crate) mod rules;
 mod vendor;

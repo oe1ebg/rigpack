@@ -508,6 +508,9 @@ impl rigpack_proto::Machine for Announcing {
     fn take_repeat(&mut self) -> Option<rigpack_proto::Repeat> {
         self.inner.take_repeat()
     }
+    fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
+        self.inner.take_answer_bound()
+    }
     fn take_events(&mut self) -> Vec<rigpack_proto::events::Event> {
         self.inner.take_events()
     }

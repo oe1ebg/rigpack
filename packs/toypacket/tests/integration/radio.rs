@@ -746,6 +746,10 @@ fn the_gate_corpus_replays_against_the_toypacket_gate() {
         "wr_clock",
         "cr_unlock",
         "cr_relock",
+        // the checksum kinds of schema 1.2.0 (issue 473)
+        "rd_ones16_be",
+        "rd_ones16_le",
+        "rd_invsum",
     ] {
         assert!(
             n.admitting_entries.contains(e),

@@ -10,7 +10,7 @@
 //! ([`super::backup`]). A pump that holds the caller's interrupt handle ([`super::Interrupt`]) answers a progress step
 //! with [`Event::Interrupted`] while the handle is raised, and with [`Event::Noted`] otherwise; what an interrupt does
 //! is the core's. The rules of a session (the gate of every batch, the declared rates, the announced bounds, the
-//! backup digest, the disconnect rules, the probe rule) are the core's ([`super::exchange`]). There is no second
+//! bounds that accepted answers narrow on a read path (R10.22, ADR 0055), the backup digest, the disconnect rules, the probe rule) are the core's ([`super::exchange`]). There is no second
 //! loop: every radio session of rigpack runs on the core, with this pump as its native driver.
 
 use rigpack_proto::{
@@ -58,7 +58,8 @@ pub struct SessionEnd {
 
 /// Run `machine` to its end on one gate path for `identity`, over `link`, waiting on `clock` (SPEC G3, R10): one
 /// session of the session core ([`step::session`]), with this function as its native pump. The gate is
-/// [`super::pack_gate`]`::<P>` of the path (on the write path narrowed by the announced bounds); every action batch is
+/// [`super::pack_gate`]`::<P>` of the path (on the write path narrowed by the announced bounds, on the read path by
+/// the bounds that the machine's accepted answers announce, R10.22); every action batch is
 /// gated as a whole before anything in it is performed. `name` names the session in the errors (`backup`, `write`,
 /// `read-back`, `read`, or the caller's own).
 ///

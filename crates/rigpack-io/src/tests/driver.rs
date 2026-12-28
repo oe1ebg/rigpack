@@ -3317,3 +3317,166 @@ mod identify {
         untouched(&b);
     }
 }
+
+/// A session bound that an accepted answer narrows on the read path (R10.22, ADR 0055): a scripted machine reports
+/// `(bound, value)` after an answer, and the session core gates the rest of that read session with the smaller bound.
+mod answer_bound {
+    use std::collections::VecDeque;
+
+    use rigpack_pack_toyclone::gate::TcGate;
+    use rigpack_pack_toyclone::proto::{TcHooks, IMAGE_LENGTH};
+    use rigpack_proto::{
+        Action, Block, BlockHooks, DriverPack, GatedFrame, Machine, Millis, Outcome, Refusal,
+    };
+
+    use super::{held, GatePath, SIZE_A};
+    use crate::{
+        run_session, Clock, Control, DriverError, IoError, SessionEnd, SessionLink, SessionPath,
+    };
+
+    /// A machine that sends one scripted frame per call and reports the scripted bound after each answer.
+    struct Announcer {
+        frames: VecDeque<Vec<u8>>,
+        announces: VecDeque<Option<(&'static str, u64)>>,
+        pending: Option<(&'static str, u64)>,
+    }
+
+    impl Announcer {
+        fn next(&mut self) -> Vec<Action> {
+            match self.frames.pop_front() {
+                Some(f) => vec![Action::Send(f)],
+                None => vec![Action::Done(Outcome::Completed)],
+            }
+        }
+    }
+
+    impl Machine for Announcer {
+        fn start(&mut self, _now: Millis) -> Vec<Action> {
+            self.next()
+        }
+        fn feed(&mut self, _bytes: &[u8], _now: Millis) -> Vec<Action> {
+            self.pending = self.announces.pop_front().flatten();
+            self.next()
+        }
+        fn tick(&mut self, _now: Millis) -> Vec<Action> {
+            vec![Action::Done(Outcome::Completed)]
+        }
+        fn disconnected(&mut self) -> Vec<Action> {
+            vec![Action::Done(Outcome::Completed)]
+        }
+        fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
+            self.pending.take()
+        }
+    }
+
+    #[derive(Default)]
+    struct Answering {
+        sent: Vec<Vec<u8>>,
+        unanswered: usize,
+    }
+
+    impl SessionLink for Answering {
+        fn send(&mut self, frame: GatedFrame) -> Result<(), IoError> {
+            self.sent.push(frame.bytes().to_vec());
+            self.unanswered += 1;
+            Ok(())
+        }
+        fn recv(&mut self, _deadline: Millis) -> Result<Vec<u8>, IoError> {
+            if self.unanswered == 0 {
+                return Err(IoError::Timeout);
+            }
+            self.unanswered -= 1;
+            Ok(vec![0xAA])
+        }
+        fn now(&self) -> Millis {
+            0
+        }
+        fn apply(&mut self, _control: Control) -> Result<(), IoError> {
+            Ok(())
+        }
+    }
+
+    struct NoClock;
+
+    impl Clock for NoClock {
+        fn sleep(&mut self, _ms: Millis) {}
+    }
+
+    fn read(address: u32, length: usize) -> Vec<u8> {
+        TcHooks.read_request(&Block { address, length })
+    }
+
+    fn run(
+        frames: Vec<Vec<u8>>,
+        announces: Vec<Option<(&'static str, u64)>>,
+    ) -> (Result<SessionEnd, DriverError>, Vec<Vec<u8>>) {
+        let identity = TcGate::identity(&held()).unwrap();
+        let mut link = Answering::default();
+        let mut machine = Announcer {
+            frames: frames.into(),
+            announces: announces.into(),
+            pending: None,
+        };
+        let result = run_session::<TcGate>(
+            "read",
+            SessionPath::Read,
+            &identity,
+            &mut machine,
+            &mut link,
+            &mut NoClock,
+        );
+        (result, link.sent)
+    }
+
+    fn on_bound(e: &DriverError) -> bool {
+        matches!(
+            e,
+            DriverError::GateRefused {
+                path: GatePath::Read,
+                refusal: Refusal::BoundExceeded { bound, .. }
+            } if bound == IMAGE_LENGTH
+        )
+    }
+
+    #[test]
+    fn an_answer_narrows_the_bound_and_a_read_past_it_is_refused_and_not_sent() {
+        let frames = vec![read(0, 256), read(256, 256), read(512, 256)];
+        let (result, sent) = run(frames.clone(), vec![Some((IMAGE_LENGTH, 512)), None]);
+        let e = result.unwrap_err();
+        assert!(on_bound(&e), "{e:?}");
+        assert_eq!(sent, frames[..2]);
+        let (result, sent) = run(frames.clone(), vec![None, None]);
+        assert!(result.is_ok());
+        assert_eq!(sent, frames);
+    }
+
+    #[test]
+    fn a_larger_value_or_an_unknown_bound_changes_nothing_and_a_second_value_only_narrows() {
+        let last = SIZE_A as u32 - 256;
+        for announce in [
+            Some((IMAGE_LENGTH, SIZE_A as u64 + 1000)),
+            Some(("no_such_bound", 10)),
+        ] {
+            let (result, sent) = run(vec![read(0, 256), read(last, 256)], vec![announce]);
+            assert!(result.is_ok(), "{announce:?}");
+            assert_eq!(sent.len(), 2);
+        }
+        let (result, sent) = run(
+            vec![read(0, 256), read(256, 256), read(512, 256)],
+            vec![Some((IMAGE_LENGTH, 512)), Some((IMAGE_LENGTH, 1024))],
+        );
+        assert!(on_bound(&result.unwrap_err()));
+        assert_eq!(sent.len(), 2);
+    }
+
+    #[test]
+    fn the_narrowing_lasts_for_one_session() {
+        let last = SIZE_A as u32 - 256;
+        let frames = vec![read(0, 256), read(last, 256)];
+        let (result, _) = run(frames.clone(), vec![Some((IMAGE_LENGTH, 512))]);
+        assert!(on_bound(&result.unwrap_err()));
+        let (result, sent) = run(frames.clone(), vec![None]);
+        assert!(result.is_ok());
+        assert_eq!(sent, frames);
+    }
+}

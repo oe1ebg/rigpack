@@ -355,6 +355,31 @@ the same batch included, is gated with it, so a data frame that ends beyond the 
 - It is scoped to one write session. The backup, the read-back and any later run use the pack's static session.
 - It changes no gate rule and no gate semantics: the static session is the pack's, compiled in.
 
+### Run-time narrowing by an answer on the read path
+
+A machine can report that an answer it accepted announces a value for a named session bound (`Machine::take_answer_bound`,
+R10.22, ADR 0055). The kit's prepared read reports the size of its accepted prepare answer under the bound that the
+pack's `PreparedHooks::size_bound` names; the default names none, and then nothing is reported. The session core asks
+the machine after each answer, only on a read path. When a value is reported, the core rebuilds the read gate of that
+session from the pack's static session with the bound set to the smaller of the bound in force and the value. Every
+later frame of the session, the rest of the same batch included, is gated with it, so a block read that ends beyond the
+announced size is refused (`gate-refused`, `BoundExceeded` on that bound) and nothing of its batch is sent.
+
+- It only narrows. A value above the bound in force changes nothing and the session goes on; a bound the static
+  session lacks is never added. A second value only narrows further.
+- It is scoped to one read session (the backup and the read-back of a write run included). The next session and the
+  next run use the pack's static session. The new gate keeps the target, the opt-ins, the subscriptions and the
+  per-run secret marker of the session.
+- Only the pack's compiled code names the bound, and only an answer that the gate admitted and the machine accepted
+  supplies the value. No caller, binding, MCP client, configuration or environment can name a bound or a value.
+- It changes no gate rule: deny still wins, the read path still admits only the `read_allowlist`, and a write frame on
+  a read path stays refused.
+- On the write path only the pack's `announced` hook narrows a bound (see above). A machine's report narrows nothing there.
+- An identify session and each restart probe of a restore run keep the read-path gate of the empty session (no
+  opt-in, no target, no bounds) after a report, never the pack's normal read gate. The rate-search probe session
+  ignores a report too.
+- Two reports of one bound before the core takes the report keep the smaller value.
+
 ### Partial write (P8)
 
 A pack may set `block_plan.partial_write` (schema 0.3.4). The block-clone write machine then sends only the write
