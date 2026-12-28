@@ -1,6 +1,6 @@
 ## 1. Requirement
 
-- [x] 1.1 Add R20.15: scenarios for the version finding, the layout, the pack and format, the directory entry and the table entry
+- [x] 1.1 Extend R20.12: scenarios for the version finding, the layout, the pack and format, the directory entry and the table entry
 
 ## 2. Code and tests
 
