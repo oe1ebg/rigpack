@@ -460,6 +460,13 @@ def test_a_span_or_a_stored_checksum_outside_the_frame_does_not_match_the_new_ki
     assert all(ones.check(good[:n])['decision'] == 'refuse' for n in range(len(good)))
 
 
+@pytest.mark.parametrize('order, frame', [('be', b'\xff\x00\xff'), ('le', b'\x00\xff\xff')])
+def test_a_ones16_checksum_with_only_one_byte_inside_the_frame_does_not_match(order, frame):
+    # the full checksum is 0x00ff, so the one stored byte 0xff read as a number would be equal to it
+    g = kind_gate({'kind': 'ones16', 'start': 0, 'end': 2, 'at': -1, 'byte_order': order}, 3, any_op=True)
+    assert refusal(g, frame)['refusal'] == 'not_admitted'
+
+
 def test_the_new_kinds_admit_nothing_that_no_entry_admits_and_deny_still_wins():
     ck = {'kind': 'ones16', 'start': 0, 'end': -2, 'at': -2, 'byte_order': 'be'}
     g = kind_gate(ck, 5)

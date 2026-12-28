@@ -948,6 +948,21 @@ fn a_ones16_checksum_folds_every_carry_and_counts_a_stored_checksum_inside_the_s
 }
 
 #[test]
+fn an_odd_ones16_span_ends_with_a_zero_byte_and_not_with_the_next_byte_of_the_frame() {
+    for order in ["be", "le"] {
+        // the span is the first three bytes, then one byte that no checksum covers, then the checksum
+        let ck = json!({"kind": "ones16", "start": 0, "end": 3, "at": -2, "byte_order": order});
+        let g = with_kind(Read, ck, 6);
+        let mut good = vec![0x52, 0, 4, 9];
+        good.extend(ones16(&good[..3], order == "le"));
+        assert_eq!(admits(&g, &good), "r_block");
+        let mut next_byte_added = vec![0x52, 0, 4, 9];
+        next_byte_added.extend(ones16(&next_byte_added[..4], order == "le"));
+        assert_eq!(refuses(&g, &next_byte_added), not_admitted(Read));
+    }
+}
+
+#[test]
 fn an_inv_sum8_plus_checksum_inverts_the_sum_first_and_then_adds_the_constant() {
     for constant in [0u8, 1, 90, 255] {
         let ck =

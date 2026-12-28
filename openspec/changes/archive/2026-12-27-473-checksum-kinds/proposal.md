@@ -9,7 +9,7 @@ Protocol schema 1.2.0 (pull request 496) declares two more checksum kinds of a b
 - The request-write reader checks the declared kind. The unlock fill and the operator values keep refusing a kind other than `sum8`, and so does the padded fixed framing. Computing the new kinds in the fill is a follow-up.
 - The reference twin computes both kinds and refuses an unknown kind.
 - `toypacket` gets three made-up layouts (`ones16` in both byte orders, `inv_sum8_plus`) with read entries, at schema 1.2.0, and the corpus gets good and bad frames of them. Gate and twin decide exactly alike.
-- Changed requirements: R9.5 and R9.10. No new requirement number.
+- Added requirements: R9.20 to R9.24. The delta in this folder still holds their rules inside R9.5 and R9.10; the living R9.5 and R9.10 do not change.
 
 ## Impact
 

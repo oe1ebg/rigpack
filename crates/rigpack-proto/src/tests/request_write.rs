@@ -303,7 +303,7 @@ fn a_field_may_be_named_with_its_layout_and_a_wrong_layout_is_refused() {
 
 /// The checksum kinds of schema 1.2.0 (issue 473): the one arithmetic, on frames worked out by hand.
 mod kinds {
-    use crate::request_write::checksum_holds;
+    use crate::gate::layout::checksum_holds;
 
     fn ones(frame: &[u8], span: (usize, usize), at: usize, order: &str) -> bool {
         checksum_holds("ones16", Some(order), None, frame, span, at)

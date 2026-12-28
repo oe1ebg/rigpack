@@ -28,6 +28,7 @@ use serde_json::Value;
 use crate::action::{Action, Millis, Served};
 use crate::driver_pack::Identity;
 use crate::error::{ProtoError, Result};
+use crate::gate::layout::checksum_holds;
 use crate::machine::{Core, Resolved};
 use crate::write_policy::ApprovedImage;
 
@@ -88,64 +89,6 @@ fn sum8_kind() -> String {
 
 /// The schema version that introduced the checksum kinds `ones16` and `inv_sum8_plus`.
 const NEW_CHECKSUM_KINDS_SINCE: (u64, u64, u64) = (1, 2, 0);
-
-/// Whether the checksum of a binary frame layout holds for `frame`: the one arithmetic of every checksum kind that the
-/// kit checks (`sum8`, `ones16`, `inv_sum8_plus`). `span` is the checked byte range and `at` the offset of the stored
-/// checksum; both were resolved against the frame length already. A stored checksum or a span that does not lie inside
-/// the frame never holds, and neither does a kind that is not one of the three.
-pub(crate) fn checksum_holds(
-    kind: &str,
-    byte_order: Option<&str>,
-    constant: Option<i64>,
-    frame: &[u8],
-    span: (usize, usize),
-    at: usize,
-) -> bool {
-    let (s, e) = span;
-    if s > e || e > frame.len() {
-        return false;
-    }
-    let sum8 = || frame[s..e].iter().fold(0u8, |x, &y| x.wrapping_add(y));
-    match kind {
-        "sum8" => frame.get(at) == Some(&sum8()),
-        "inv_sum8_plus" => {
-            let c = constant.unwrap_or(0).rem_euclid(256) as u8;
-            frame.get(at) == Some(&(!sum8()).wrapping_add(c))
-        }
-        "ones16" => {
-            let Some(stored) = frame.get(at..at + 2) else {
-                return false;
-            };
-            let le = byte_order == Some("le");
-            // a byte of the stored checksum that lies inside the span counts as zero; an odd span ends with a zero byte
-            let byte = |j: usize| {
-                if j >= e || j == at || j == at + 1 {
-                    0
-                } else {
-                    u32::from(frame[j])
-                }
-            };
-            let mut sum: u32 = 0;
-            let mut i = s;
-            while i < e {
-                let (b0, b1) = (byte(i), byte(i + 1));
-                sum += if le { (b1 << 8) | b0 } else { (b0 << 8) | b1 };
-                i += 2;
-            }
-            while sum > 0xFFFF {
-                sum = (sum & 0xFFFF) + (sum >> 16);
-            }
-            let want = !(sum as u16);
-            let got = if le {
-                u16::from_le_bytes([stored[0], stored[1]])
-            } else {
-                u16::from_be_bytes([stored[0], stored[1]])
-            };
-            want == got
-        }
-        _ => false,
-    }
-}
 
 #[derive(Debug, Clone, Deserialize)]
 struct PayloadDef {
