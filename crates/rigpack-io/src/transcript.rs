@@ -178,7 +178,7 @@ fn boolean(v: &Value, key: &str, at: usize) -> Result<bool> {
 pub(crate) fn control_from_json(v: &Value, at: usize) -> Result<Control> {
     let narrow = |n: u64, what: &str| {
         u32::try_from(n)
-            .map_err(|_| IoError::transcript(at, format!("control: {what} {n} is too large")))
+            .map_err(|_| IoError::transcript(at, format!("control: {what} is too large")))
     };
     match v.get("kind").and_then(Value::as_str) {
         Some("line") => {

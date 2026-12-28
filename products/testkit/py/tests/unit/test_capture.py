@@ -49,3 +49,20 @@ def test_something_that_is_no_capture_is_refused():
         pkg.capture_export(b"hello\n")
     with pytest.raises(pkg.RigpackError):
         pkg.capture_import(b"hello\n")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        b"# c\n\nZQXMARK\n",
+        b"5 ZQXMARK\n",
+        b"5 send ZQXMARK\n",
+        b"5 control {ZQXMARK\n",
+        b"ZQXMARK\x01\x02 binary without a line feed",
+        b'{"schema_version": "ZQXMARK", "kind": "stream", "events": []}',
+    ],
+)
+def test_a_capture_error_quotes_nothing_of_the_file(text):
+    with pytest.raises(Exception) as e:
+        pkg.capture_export(text)
+    assert "ZQXMARK" not in str(e.value)

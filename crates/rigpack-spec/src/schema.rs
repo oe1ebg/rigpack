@@ -257,8 +257,7 @@ fn compatible(declared: (u64, u64, u64), kit: (u64, u64, u64)) -> bool {
 pub fn check_schema_version(declared: &str, schema_name: &str, what: &str) -> Result<()> {
     let kit = schema_version(schema_name)?;
     let bad = |why: String| Error::Spec(format!("{what}: {why}"));
-    let d = parse_semver(declared)
-        .ok_or_else(|| bad(format!("schema_version {declared:?} is not x.y.z")))?;
+    let d = parse_semver(declared).ok_or_else(|| bad("schema_version is not x.y.z".to_string()))?;
     let k = parse_semver(kit)
         .ok_or_else(|| Error::Spec(format!("{schema_name}: bad x-schema-version {kit:?}")))?;
     if compatible(d, k) {

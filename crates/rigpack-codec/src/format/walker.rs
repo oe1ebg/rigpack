@@ -614,7 +614,7 @@ impl Codec<'_> {
                 .ok_or_else(|| at.err(format!("{}: the value is out of range", f.key)));
         }
         let n = self.scaled(f, raw, at)?;
-        int_value(n).ok_or_else(|| at.err(format!("{}: the value {n} is out of range", f.key)))
+        int_value(n).ok_or_else(|| at.err(format!("{}: the value is out of range", f.key)))
     }
 
     /// Text field, decoded strictly; bytes that are not text of the encoding stay `{"hex": ...}`.

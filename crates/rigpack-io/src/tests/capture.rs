@@ -156,3 +156,27 @@ fn bad_capture_lines_are_refused_naming_the_event() {
     let t = parse_capture("1 send 00\n2 disconnect\n", Kind::Stream).unwrap();
     assert_eq!(t.events, vec![Event::Send(vec![0]), Event::Disconnect]);
 }
+
+#[test]
+fn a_bad_capture_line_names_its_physical_line_and_never_quotes_it() {
+    use crate::capture::parse_capture;
+    for (text, line, fault) in [
+        ("# c\n\nZQXMARK\n", 3, "no time"),
+        ("# c\n\n5\n", 3, "no event"),
+        ("# c\n5 ZQXMARK\n", 2, "unknown event"),
+        ("\n\n5 send ZQXMARK\n", 3, "bad hex"),
+        ("5 control {ZQXMARK\n", 1, "bad control"),
+    ] {
+        let e = parse_capture(text, Kind::Stream).unwrap_err().to_string();
+        assert!(e.contains(&format!("capture line {line}: ")), "{e}");
+        assert!(e.contains(fault), "{e}");
+        assert!(!e.contains("ZQXMARK"), "{e}");
+    }
+    let e = parse_capture(
+        "1 control {\"kind\":\"line\",\"parity\":\"none\",\"rate\":97531864209,\"data_bits\":8,\"stop_bits\":1}\n",
+        Kind::Stream,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(!e.contains("97531864209"), "{e}");
+}

@@ -291,3 +291,11 @@ def test_build_returns_the_rewritten_note_of_a_wrong_load_length_in_both_forms()
     clean = rk.export(data, lossless=True)
     assert rk.build(clean, data)["notes"] == []
 
+
+
+def test_a_yaml_error_quotes_no_number_or_key():
+    mark = "97531864209753186420975318642097531864209"
+    for text in (f"radio: x\nn: {mark}\n", f"radio: x\n{mark}: 1\n{mark}: 2\n"):
+        with pytest.raises(Exception) as e:
+            rk.document_from_yaml(text)
+        assert mark not in str(e.value)
