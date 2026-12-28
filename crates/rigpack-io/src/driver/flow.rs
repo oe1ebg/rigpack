@@ -1202,7 +1202,17 @@ pub(crate) fn read<'a>(
         .and_then(|()| check_minimum((pack.minimum)(), &identity.firmware, false))
         // P43: a forbidden read allowance of the expected model is refused before any line opens
         .and_then(|()| check_access(&pack, &identity.model, AccessPath::Read, false))
-        .and_then(|()| read_rule(pack.protocol, mode));
+        .and_then(|()| read_rule(pack.protocol, mode))
+        // R8.10: the sans-IO prepared machine is built once before any line opens, so a mismatch between the
+        // pack's prepared hooks and its declaration is a pack error with no frame and no backup
+        .and_then(|rule| match rule {
+            ReadRule::Prepared | ReadRule::PreparedAnnounced { .. } => {
+                rule.factory(&pack)(&identity)
+                    .map(|_| rule)
+                    .map_err(DriverError::Pack)
+            }
+            _ => Ok(rule),
+        });
     and(checked, move |rule| {
         backup_dir(&options).then(move |dir| {
             let id = identity.clone();

@@ -5,6 +5,9 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 Not yet released:
 
 - **proto:** the prepared read runs the `connect_step` and `discard_ms` of protocol schema 1.3.0. The connect frame comes first, once, with its own timeout; a failed connect step sends no enter and no leave frame. `discard_ms` is the longest time of a window that drops received bytes before the first frame, on serial and USB packet links. `PreparedHooks` has the provided methods `connect_frame` and `connect_answer`; the machine compares the hooks with the declaration in both directions.
+- **cli:** a product subcommand that opens a radio takes Ctrl-C and sends the leave frame. A product must opt in:
+  declare `Extension::opens_radio`, implement `run_radio` and use an interruptible driver entry with `RadioIo::interrupt`.
+  The Ctrl-C check also finds the subcommand when `--json` stands before it. Commands that do not opt in are unchanged.
 
 - **cli:** `report` writes one support report file for a pack developer, from a radio file or from one read-only
   session with a radio (schema `support_report`): versions, identity, public device-info entries, check findings
