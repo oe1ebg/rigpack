@@ -14,7 +14,10 @@ use std::path::PathBuf;
 use rigpack_io::{Driver, DriverError, DriverOptions, FakeOpener, Report, Transcript};
 use rigpack_proto::{DriverPack, GatePath};
 
-use super::doubles::{TcReadWriteForbidden, TcStatusUnknown, TcStatusUnverified, TcWriteForbidden};
+use super::doubles::{
+    TcAccessLess, TcAccessMore, TcReadWriteForbidden, TcStatusUnknown, TcStatusUnverified,
+    TcWriteForbidden,
+};
 use super::driver::{all_scenarios, Counted};
 use super::root;
 
@@ -88,6 +91,21 @@ fn a_forbidden_write_is_refused_before_any_line_opens_with_and_without_the_flag_
     let (r, opener) = write::<TcReadWriteForbidden>("forbidden-both", true, true);
     assert_eq!(refused(&r).0, "model-write-not-allowed");
     assert_eq!(opener.attempts(), 0);
+}
+
+#[test]
+fn a_hook_that_allows_more_or_less_than_the_dictionary_is_refused_before_any_line_opens() {
+    for live in [false, true] {
+        for (r, opener) in [
+            write::<TcAccessMore>("access-more", live, true),
+            write::<TcAccessLess>("access-less", live, true),
+        ] {
+            let (code, text) = refused(&r);
+            assert_eq!(code, "pack", "{live}");
+            assert!(text.contains("model_access"), "{text}");
+            assert_eq!(opener.attempts(), 0, "{live}");
+        }
+    }
 }
 
 #[test]

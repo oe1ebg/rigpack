@@ -62,7 +62,8 @@ use super::link::LinkOpener;
 use super::live::LivePlan;
 use super::live_declared::interrupted;
 use super::rules::{
-    check_id, check_keys, check_link_opt_in, check_model, identity_of, live_sessions, packet_size,
+    check_declarations, check_id, check_keys, check_link_opt_in, check_model, identity_of,
+    live_sessions, packet_size,
 };
 use super::session::{pump_interruptible, Lines, SizedPacketLines, StreamLines};
 use super::step::{owned_pairs, BoxFlow, Core, Event, Flow, Poll, Step};
@@ -253,6 +254,13 @@ fn check(
             error: DriverError::ImageUnknown,
         }));
     };
+    // Every declaration hook matches the protocol dictionary before any hook of the restore is read (R10.16).
+    if let Err(error) = check_declarations(pack, &identity) {
+        return Ok(Err(RestoreError {
+            step: Some(RestoreStep::Write),
+            error,
+        }));
+    }
     let (declaration, pairs) = declared(pack, &identity, pairs)?;
     let keys: Vec<String> = pairs.iter().map(|(k, _)| k.clone()).collect();
     check_keys(keys.iter().map(String::as_str))?;

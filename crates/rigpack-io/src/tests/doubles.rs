@@ -78,14 +78,86 @@ pub fn disconnected_calls() -> usize {
 
 macro_rules! same_rules {
     ($t:ty) => {
+        same_rules!($t, TcGate::PROTOCOL);
+    };
+    ($t:ty, $protocol:expr) => {
         impl GatePack for $t {
             const ID: &'static str = TcGate::ID;
-            const PROTOCOL: &'static str = TcGate::PROTOCOL;
+            const PROTOCOL: &'static str = $protocol;
             const REFINEMENTS: &'static [Refinement] = TcGate::REFINEMENTS;
             const RESOLVERS: &'static [Resolver] = TcGate::RESOLVERS;
         }
     };
 }
+/// The declaration hooks of toyclone but its model compatibility, forwarded: a double with the protocol text of
+/// toyclone must return its declarations (R10.16).
+macro_rules! tc_hooks {
+    () => {
+        fn minimum_firmware() -> Option<String> {
+            TcGate::minimum_firmware()
+        }
+        fn variants() -> rigpack_proto::VariantSet {
+            TcGate::variants()
+        }
+        fn readback(identity: &Identity) -> rigpack_proto::Readback {
+            TcGate::readback(identity)
+        }
+        fn live_set_options(identity: &Identity) -> rigpack_proto::LiveSetOptions {
+            TcGate::live_set_options(identity)
+        }
+        fn restore(identity: &Identity) -> Option<rigpack_proto::Restore> {
+            TcGate::restore(identity)
+        }
+        fn privileged_read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::privileged_read_machine(identity)
+        }
+        fn drift_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::drift_machine(identity)
+        }
+        fn verification_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
+            TcGate::verification_machine(identity)
+        }
+    };
+}
+
+#[allow(unused_imports)]
+pub(crate) use tc_hooks;
+
+/// The declaration hooks of toypacket, forwarded (R10.16).
+#[allow(unused_macros)]
+macro_rules! tp_hooks {
+    () => {
+        fn readback(identity: &Identity) -> rigpack_proto::Readback {
+            rigpack_pack_toypacket::gate::TpGate::readback(identity)
+        }
+        fn generated(identity: &Identity) -> rigpack_proto::GeneratedValues {
+            rigpack_pack_toypacket::gate::TpGate::generated(identity)
+        }
+        fn request_write(identity: &Identity) -> Option<rigpack_proto::RequestWrite> {
+            rigpack_pack_toypacket::gate::TpGate::request_write(identity)
+        }
+        fn operator_slots(identity: &Identity) -> Vec<rigpack_proto::OperatorSlot> {
+            rigpack_pack_toypacket::gate::TpGate::operator_slots(identity)
+        }
+        fn restore(identity: &Identity) -> Option<rigpack_proto::Restore> {
+            rigpack_pack_toypacket::gate::TpGate::restore(identity)
+        }
+    };
+}
+#[allow(unused_imports)]
+pub(crate) use tp_hooks;
+
+/// The model compatibility hook of toyclone, forwarded.
+macro_rules! tc_compat {
+    () => {
+        fn compat() -> rigpack_proto::CompatSet {
+            TcGate::compat()
+        }
+    };
+}
+#[allow(unused_imports)]
+pub(crate) use tc_compat;
+
 same_rules!(TcNarrowRead);
 same_rules!(TcTamperedBackup);
 same_rules!(TcSendAfterDisconnect);
@@ -100,6 +172,8 @@ impl DriverPack for TcNarrowRead {
     fn radio_owned() -> rigpack_proto::RadioOwned {
         TcGate::radio_owned()
     }
+    tc_hooks!();
+    tc_compat!();
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity)
     }
@@ -163,6 +237,8 @@ impl DriverPack for TcTamperedBackup {
     fn radio_owned() -> rigpack_proto::RadioOwned {
         TcGate::radio_owned()
     }
+    tc_hooks!();
+    tc_compat!();
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity)
     }
@@ -236,6 +312,8 @@ impl DriverPack for TcSendAfterDisconnect {
     fn radio_owned() -> rigpack_proto::RadioOwned {
         TcGate::radio_owned()
     }
+    tc_hooks!();
+    tc_compat!();
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity).map(Resend::boxed)
     }
@@ -314,6 +392,8 @@ impl DriverPack for TcBadPlan {
     fn radio_owned() -> rigpack_proto::RadioOwned {
         TcGate::radio_owned()
     }
+    tc_hooks!();
+    tc_compat!();
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity)
     }
@@ -471,6 +551,8 @@ macro_rules! pack {
             fn radio_owned() -> rigpack_proto::RadioOwned {
                 TcGate::radio_owned()
             }
+            tc_hooks!();
+            tc_compat!();
             fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
                 $read(identity)
             }
@@ -579,14 +661,57 @@ pack!(
     || TcGate::identify_machine().map(Twisted::boxed(save_backup_first))
 );
 
+/// toyclone's protocol text with `section` (a member and its comma) as its first member. `N` is the length of both.
+const fn with_member<const N: usize>(section: &str) -> [u8; N] {
+    let (s, base) = (section.as_bytes(), TcGate::PROTOCOL.as_bytes());
+    assert!(base[0] == b'{' && N == base.len() + s.len());
+    let mut out = [b'{'; N];
+    let mut i = 1;
+    while i < N {
+        out[i] = if i <= s.len() {
+            s[i - 1]
+        } else {
+            base[i - s.len()]
+        };
+        i += 1;
+    }
+    out
+}
+
+macro_rules! protocol_with_member {
+    ($(#[$doc:meta])* $name:ident, $section:expr) => {
+        $(#[$doc])*
+        const $name: &str = {
+            const TEXT: [u8; TcGate::PROTOCOL.len() + $section.len()] = with_member($section);
+            match std::str::from_utf8(&TEXT) {
+                Ok(text) => text,
+                Err(_) => panic!("the text is UTF-8"),
+            }
+        };
+    };
+}
+
+protocol_with_member!(
+    /// The dictionary of [`TcWriteForbidden`] and [`TcAccessMore`]: it forbids the write to TC1A and TC1F.
+    WRITE_FORBIDDEN,
+    r#""model_access": [{"model": "TC1A", "read": true, "write": false},
+                        {"model": "TC1F", "read": true, "write": false}],"#
+);
+protocol_with_member!(
+    /// The dictionary of [`TcReadWriteForbidden`]: it forbids both paths of TC1A.
+    READ_WRITE_FORBIDDEN,
+    r#""model_access": [{"model": "TC1A", "read": false, "write": false}],"#
+);
+
 /// A toyclone double whose model access is fixed for every model (P43, ADR 0033 approval (c)): the verification
 /// status and the two allowances. toyclone's own protocol forbids nothing, so the refusal of a forbidden path and of an
-/// unknown model is proven on these doubles, in both tiers. Everything else is toyclone's.
+/// unknown model is proven on these doubles, in both tiers. The last argument is the protocol text; two doubles have one
+/// that does not match the hook (R10.16). Everything else is toyclone's.
 macro_rules! access_double {
-    ($(#[$doc:meta])* $t:ident, $status:expr, $read:expr, $write:expr) => {
+    ($(#[$doc:meta])* $t:ident, $status:expr, $read:expr, $write:expr, $protocol:expr) => {
         $(#[$doc])*
         pub struct $t;
-        same_rules!($t);
+        same_rules!($t, $protocol);
         impl DriverPack for $t {
             fn model_access(_model: &str) -> rigpack_proto::ModelAccess {
                 rigpack_proto::ModelAccess {
@@ -601,6 +726,8 @@ macro_rules! access_double {
             fn radio_owned() -> rigpack_proto::RadioOwned {
                 TcGate::radio_owned()
             }
+            tc_hooks!();
+            tc_compat!();
             fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
                 TcGate::read_machine(identity)
             }
@@ -625,28 +752,48 @@ access_double!(
     TcWriteForbidden,
     rigpack_spec::ModelStatus::Verified,
     true,
-    false
+    false,
+    WRITE_FORBIDDEN
 );
 access_double!(
     /// A verified model whose read and write allowances are both false.
     TcReadWriteForbidden,
     rigpack_spec::ModelStatus::Verified,
     false,
-    false
+    false,
+    READ_WRITE_FORBIDDEN
 );
 access_double!(
     /// A model the pack identifies but its version dictionary does not list: the status is unknown.
     TcStatusUnknown,
     rigpack_spec::ModelStatus::Unknown,
     true,
-    true
+    true,
+    TcGate::PROTOCOL
 );
 access_double!(
     /// A model that is listed but not verified, whatever its model code says.
     TcStatusUnverified,
     rigpack_spec::ModelStatus::Unverified,
     true,
-    true
+    true,
+    TcGate::PROTOCOL
+);
+access_double!(
+    /// The dictionary forbids the write and the hook allows it: refused by the declaration check.
+    TcAccessMore,
+    rigpack_spec::ModelStatus::Verified,
+    true,
+    true,
+    WRITE_FORBIDDEN
+);
+access_double!(
+    /// The dictionary allows both paths and the hook forbids the write: refused by the declaration check.
+    TcAccessLess,
+    rigpack_spec::ModelStatus::Verified,
+    true,
+    false,
+    TcGate::PROTOCOL
 );
 
 /// A toyclone double with its own model compatibility set (P45, ADR 0033 approval (e)) and its own conversion: the
@@ -667,7 +814,8 @@ macro_rules! compat_double {
             fn radio_owned() -> rigpack_proto::RadioOwned {
                 TcGate::radio_owned()
             }
-            fn compat() -> rigpack_proto::CompatSet {
+
+                        fn compat() -> rigpack_proto::CompatSet {
                 rigpack_proto::CompatSet::new($positions, $pairs)
             }
             fn convert_image(
@@ -716,6 +864,8 @@ macro_rules! owned_double {
                 let f: fn(rigpack_proto::RadioOwned) -> rigpack_proto::RadioOwned = $hook;
                 f(TcGate::radio_owned())
             }
+            tc_hooks!();
+            tc_compat!();
             fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
                 TcGate::read_machine(identity)
             }
@@ -745,6 +895,8 @@ impl DriverPack for TcNoOwnedHook {
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
     }
+    tc_hooks!();
+    tc_compat!();
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         TcGate::read_machine(identity)
     }
@@ -762,6 +914,8 @@ impl DriverPack for TcNoOwnedHook {
     }
 }
 
+/// `d` with `f` applied to its sets and kinds, resolved again against toyclone's spec: the declaration of a hook that
+/// resolves what it builds (R10.18).
 fn redeclared(
     d: rigpack_proto::RadioOwned,
     f: impl FnOnce(&mut Vec<rigpack_proto::OwnedSet>, &mut Vec<rigpack_proto::KindParts>),
@@ -770,6 +924,21 @@ fn redeclared(
     let mut kinds = d.kinds().to_vec();
     f(&mut sets, &mut kinds);
     rigpack_proto::RadioOwned::new(sets, kinds)
+        .resolve(rigpack_pack_toyclone::toyclone_spec())
+        .expect("the changed declaration resolves against toyclone's spec")
+}
+
+/// `marker` with its value replaced.
+fn with_value(marker: &rigpack_proto::Marker, value: Vec<u8>) -> rigpack_proto::Marker {
+    rigpack_proto::Marker::new(marker.source(), marker.field(), value)
+}
+
+/// `marker` with its source replaced.
+fn with_source(
+    marker: &rigpack_proto::Marker,
+    source: rigpack_proto::MarkerSource,
+) -> rigpack_proto::Marker {
+    rigpack_proto::Marker::new(source, marker.field(), marker.value().to_vec())
 }
 
 owned_double!(
@@ -778,13 +947,15 @@ owned_double!(
     |d| d
 );
 owned_double!(
-    /// The hook returns toyclone's declaration with every resolved marker position left out: the same declaration.
+    /// The hook returns toyclone's declaration with markers built in code and never resolved (R10.18).
     TcOwnedUnresolved,
-    |d| redeclared(d, |sets, _| {
+    |d| {
+        let mut sets = d.sets().to_vec();
         for m in sets.iter_mut().flat_map(|s| s.markers.iter_mut()) {
-            m.at = None;
+            *m = with_value(m, m.value().to_vec());
         }
-    })
+        rigpack_proto::RadioOwned::new(sets, d.kinds().to_vec())
+    }
 );
 owned_double!(
     /// The hook returns an extra set that the dictionary does not declare.
@@ -818,13 +989,14 @@ owned_double!(
 owned_double!(
     /// The hook returns a marker with a changed value.
     TcOwnedChangedMarker,
-    |d| redeclared(d, |sets, _| sets[0].markers[0].value = vec![0x01, 0x02])
+    |d| redeclared(d, |sets, _| sets[0].markers[0] =
+        with_value(&sets[0].markers[0], vec![0x01, 0x02]))
 );
 owned_double!(
     /// The hook returns a marker that reads another source.
     TcOwnedChangedSource,
-    |d| redeclared(d, |sets, _| sets[0].markers[0].source =
-        rigpack_proto::MarkerSource::Image)
+    |d| redeclared(d, |sets, _| sets[0].markers[0] =
+        with_source(&sets[0].markers[0], rigpack_proto::MarkerSource::Image))
 );
 owned_double!(
     /// The hook leaves out the write kind that the dictionary declares.

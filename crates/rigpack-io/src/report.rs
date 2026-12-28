@@ -118,9 +118,9 @@ pub fn preserve_plan_json(p: &PlannedPreserve) -> Value {
             json!({
                 "id": s.id,
                 "markers": s.markers.iter().map(|m| json!({
-                    "source": m.source.name(),
-                    "field": m.field,
-                    "value": hex_of(&m.value),
+                    "source": m.source().name(),
+                    "field": m.field(),
+                    "value": hex_of(m.value()),
                 })).collect::<Vec<_>>(),
                 "ranges": ranges,
                 "merges": merges,

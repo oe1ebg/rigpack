@@ -1,5 +1,5 @@
 //! The operator values of a write in the driver (SPEC G3, R10; schema 0.3.27, capability P52, ADR 0033 WP20) against
-//! the toyclone fake radio. The slot is toypacket's made-up `tp_unit_id` (uint 1 to 9999, required), put on toyclone
+//! the toyclone fake radio. The slot is the made-up `tp_unit_id` (uint 1 to 9999, required), put on toyclone
 //! identities by the test's pack table. The driver checks the supplied values against the slots of the image's
 //! identity before any line opens (a dry run too), and again for the identity the write session runs under, before
 //! the backup is saved and before any write-path frame. The checked values reach only the write factory; the
@@ -15,7 +15,7 @@ use rigpack_pack_toyclone::gate::TcGate;
 use rigpack_pack_toypacket::gate::TpGate;
 use rigpack_pack_toypacket::proto::{cmd, message, mode};
 use rigpack_proto::{
-    Action, ApprovedImage, DriverPack, GatePath, Identity, Machine, OperatorSlot, OperatorValues,
+    Action, ApprovedImage, GatePack, GatePath, Identity, Machine, OperatorSlot, OperatorValues,
     ProtoError,
 };
 use serde_json::{json, Value};
@@ -39,25 +39,79 @@ fn stamped() -> Identity {
     }
 }
 
+/// The toyclone models.
+const MODELS: [&str; 6] = ["TC1A", "TC1B", "TC1C", "TC1D", "TC1E", "TC1F"];
+
+/// `base` (a toyclone `protocol.json`) with a made-up write rule `wr_unit` of the made-up layout `tc_unit` and the
+/// slot `tp_unit_id` (uint 1 to 9999, required) on `models`: the dictionary that a pack whose slot hook returns that
+/// slot carries (R10.16). Only the test's text has them; the gate is built from the pack's own protocol.
+fn with_unit_slot(base: &str, models: &[&str]) -> &'static str {
+    super::declared_tests::protocol_with(base, |o| {
+        let layouts = o["frame_layouts"].as_array_mut().unwrap();
+        if !layouts.iter().any(|l| l["key"] == "tc_unit") {
+            layouts.push(json!({"key": "tc_unit", "kind": "binary",
+                "fields": [{"name": "tag", "offset": 0, "width": 1},
+                           {"name": "unit", "offset": 1, "width": 2, "byte_order": "be"}],
+                "doc": "Made up.", "evidence": "?", "source": ["capture"]}));
+        }
+        let rules = o["write_set"].as_array_mut().unwrap();
+        if !rules.iter().any(|r| r["id"] == "wr_unit") {
+            rules.push(json!({"id": "wr_unit",
+                "match": {"kind": "structured", "layout": "tc_unit", "where": [{"field": "tag", "equals": 85}]},
+                "doc": "Made up.", "evidence": "?", "source": ["capture"]}));
+        }
+        o.insert("operator_values".into(), json!([{"key": "tp_unit_id", "models": models,
+            "step": "write_block", "rule": "wr_unit", "layout": "tc_unit", "field": "unit", "type": "uint",
+            "min": 1, "max": 9999, "required": true,
+            "doc": "Made up. The unit number the operator supplies for one write.",
+            "evidence": "?", "source": ["capture"]}]));
+    })
+}
+
+thread_local! {
+    static EVERY: &'static str = with_unit_slot(TcGate::PROTOCOL, &MODELS);
+    static ONLY_TC1A: &'static str = with_unit_slot(TcGate::PROTOCOL, &["TC1A"]);
+    static ONLY_TC1E: &'static str = with_unit_slot(TcGate::PROTOCOL, &["TC1E"]);
+}
+
+fn slots_in(text: &str, identity: &Identity) -> Vec<OperatorSlot> {
+    super::rules::protocol_of(text)
+        .expect("the test's protocol text loads")
+        .operator_values()
+        .for_identity(identity)
+}
+
 /// The made-up slot `tp_unit_id`, for every identity.
-fn slots(_: &Identity) -> Vec<OperatorSlot> {
-    TpGate::operator_slots(&stamped())
+fn slots(identity: &Identity) -> Vec<OperatorSlot> {
+    EVERY.with(|t| slots_in(t, identity))
 }
 
 /// The slot only for the toyclone model TC1A.
 fn slots_of_tc1a(identity: &Identity) -> Vec<OperatorSlot> {
-    match identity.model.as_str() {
-        "TC1A" => slots(identity),
-        _ => Vec::new(),
-    }
+    ONLY_TC1A.with(|t| slots_in(t, identity))
 }
 
 /// The slot only for the toyclone model TC1E.
 fn slots_of_tc1e(identity: &Identity) -> Vec<OperatorSlot> {
-    match identity.model.as_str() {
-        "TC1E" => slots(identity),
-        _ => Vec::new(),
-    }
+    ONLY_TC1E.with(|t| slots_in(t, identity))
+}
+
+/// `p` with the slot hook `slots_of` and the protocol text that declares its slot.
+fn with_slots(mut p: PackFns, slots_of: fn(&Identity) -> Vec<OperatorSlot>) -> PackFns {
+    let models: Vec<&str> = MODELS
+        .into_iter()
+        .filter(|m| {
+            !slots_of(&Identity {
+                model: m.to_string(),
+                firmware: "1.01".into(),
+                size: SIZE_A,
+            })
+            .is_empty()
+        })
+        .collect();
+    p.operator_slots = slots_of;
+    p.protocol = with_unit_slot(p.protocol, &models);
+    p
 }
 
 thread_local! {
@@ -92,8 +146,7 @@ fn no_approve(_: &[u8], _: Vec<u8>) -> Result<ApprovedImage, DriverError> {
 
 /// The toyclone table with the slot on every identity and the recording write factory.
 fn pack() -> PackFns {
-    let mut pack = Driver::<TcGate>::fns();
-    pack.operator_slots = slots;
+    let mut pack = with_slots(Driver::<TcGate>::fns(), slots);
     pack.write = recording_write;
     pack
 }
@@ -269,8 +322,10 @@ fn a_radio_identity_whose_slots_differ_is_refused_before_the_backup_save_and_any
             "operator-value-unknown",
         ),
     ] {
-        let mut p = Driver::<TcPairAsIs>::fns();
-        p.operator_slots = slots_of;
+        // R10.17: the protocol text declares the double's pair for the TC1A and TC1E identities of the test
+        let ids = ["TC1A", "TC1E"].map(super::declared_tests::tc);
+        let pairs = super::declared_tests::matching(Driver::<TcPairAsIs>::fns(), &ids);
+        let mut p = with_slots(pairs, slots_of);
         p.write = no_write;
         p.approve = no_approve;
         let mut img = image("TC1E", "1.01", SIZE_A);
@@ -416,7 +471,9 @@ fn restoring(mut p: PackFns) -> PackFns {
     p.live_set_options = declared.live_set_options;
     p.live_get = declared.live_get;
     p.live_set = declared.live_set;
-    p
+    // R10.17: the protocol text declares the restore and live-set options of the TC1A and TC1E images of the tests
+    let ids = ["TC1A", "TC1E"].map(super::declared_tests::tc);
+    super::declared_tests::matching(p, &ids)
 }
 
 fn restore_to(
@@ -681,8 +738,7 @@ fn a_restore_to_a_radio_identity_whose_slots_differ_is_refused_before_the_backup
             "operator-value-unknown",
         ),
     ] {
-        let mut p = restoring(Driver::<TcPairAsIs>::fns());
-        p.operator_slots = slots_of;
+        let mut p = with_slots(restoring(Driver::<TcPairAsIs>::fns()), slots_of);
         p.write = no_write;
         p.approve = no_approve;
         let mut img = image("TC1E", "1.01", SIZE_A);

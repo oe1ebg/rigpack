@@ -429,6 +429,73 @@ fn the_public_entry_runs_an_announced_read() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+thread_local! {
+    /// The narrowed bounds of every read-path gate that [`recording_read_gate`] built on this thread.
+    static NARROWED: std::cell::RefCell<Vec<Vec<(&'static str, u64)>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A gate that keeps none of its inputs: the session core rebuilds it narrowed through the pack's gate function.
+struct Inputless(GateFn);
+
+impl super::exchange::PathGate for Inputless {
+    fn actions(
+        &self,
+        actions: Vec<rigpack_proto::Action>,
+    ) -> Result<Vec<rigpack_proto::GatedAction>, rigpack_proto::Refusal> {
+        self.0.actions(actions)
+    }
+
+    fn vendor(
+        &self,
+        request: &rigpack_proto::VendorRequest,
+    ) -> Result<rigpack_proto::GatedVendorRequest, rigpack_proto::Refusal> {
+        self.0.vendor(request)
+    }
+}
+
+/// [`tc_read_gate`] that keeps the narrowed bounds it was built with.
+fn recording_read_gate(
+    path: GatePath,
+    identity: &Identity,
+    narrowed: &[(&'static str, u64)],
+) -> Result<GateFn, ProtoError> {
+    NARROWED.with(|n| n.borrow_mut().push(narrowed.to_vec()));
+    tc_read_gate(path, identity, narrowed).map(|g| Box::new(Inputless(g)) as GateFn)
+}
+
+#[test]
+fn an_announced_read_narrows_the_read_gate_to_the_size_the_answer_announces() {
+    // R10.22: the size answer reports `image_length`; the wrapper of the mode `prepared-announced` hands it on, and
+    // the session core rebuilds the read gate with the smaller bound before the first block read.
+    const SMALL: usize = 1024;
+    NARROWED.with(|n| n.borrow_mut().clear());
+    let dir = folder("bound-announced");
+    let line = Line::new(
+        FakeRadio::new(held())
+            .with_prepare_delay(10)
+            .with_prepare_size(SMALL as u16),
+    );
+    let pack = read_only(Driver::<TcGate>::fns(), recording_read_gate);
+    // the end of the run is not the point here: the gate a block read meets is
+    let _ = read_mode(pack, &dir, &line, tc1a(), ReadMode::PreparedAnnounced);
+    let built = NARROWED.with(|n| n.borrow().clone());
+    assert_eq!(
+        built.first(),
+        Some(&Vec::new()),
+        "the session starts unnarrowed"
+    );
+    assert!(
+        built.contains(&vec![("image_length", SMALL as u64)]),
+        "{built:?}"
+    );
+    assert!(
+        line.entries().len() > 1,
+        "a block read followed the narrowing"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn an_announced_size_outside_the_declared_limits_ends_at_the_size_step_before_any_block_read() {
     // toyclone declares min_size 256 and max_size 1734
@@ -1583,10 +1650,11 @@ fn a_refused_enter_answer_sends_no_leave() {
 }
 
 /// A machine whose answer to every call differs from the default of [`Machine`]. The repeat and the events are there to
-/// be taken once.
+/// be taken once, and so is the answer bound.
 struct Telling {
     repeat: Option<rigpack_proto::Repeat>,
     events: Vec<rigpack_proto::events::Event>,
+    bound: Option<(&'static str, u64)>,
 }
 
 impl Machine for Telling {
@@ -1616,6 +1684,9 @@ impl Machine for Telling {
     }
     fn pause_before_send(&mut self) -> Millis {
         6
+    }
+    fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
+        self.bound.take()
     }
     fn take_repeat(&mut self) -> Option<rigpack_proto::Repeat> {
         self.repeat.take()
@@ -1669,6 +1740,7 @@ fn the_announcing_wrapper_hands_every_call_on_unchanged() {
                 frame: b"event".to_vec(),
                 at: 9,
             }],
+            bound: Some(("image_length", 64)),
         })
     };
     let cell = super::flow::AnnouncedCell::default();
@@ -1688,6 +1760,9 @@ fn the_announcing_wrapper_hands_every_call_on_unchanged() {
     assert_eq!(wrapped.take_repeat(), None);
     same(&wrapped.take_events(), &plain.take_events());
     assert!(wrapped.take_events().is_empty());
+    // the answer bound reaches the driver through the wrapper, once (R10.22)
+    same(&wrapped.take_answer_bound(), &plain.take_answer_bound());
+    assert_eq!(wrapped.take_answer_bound(), None);
     same(&wrapped.mode(), &plain.mode());
     same(&wrapped.leave_frame(), &plain.leave_frame());
     assert!(wrapped.accepts_leave_answer(LEFT));

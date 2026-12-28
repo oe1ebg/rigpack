@@ -13,7 +13,7 @@ use rigpack_codec::{embed_spec, Detected, Document, FieldType, ImportOptions, Pa
 use rigpack_proto::{
     ApprovedImage, DeviceInfoDecl, DiagnosticDecl, DriverPack, FileDecl, FileName, GatePack,
     GeneratedValues, Identity, Machine, ModelAccess, OperatorSlot, OperatorValues, ProtoError,
-    Readback, RecordDecl, Refinement, RequestWrite, Resolver, Session,
+    Readback, RecordDecl, Refinement, RequestWrite, Resolver, Restore, Session,
 };
 use rigpack_spec::{Error, Region, Result, Spec};
 
@@ -90,6 +90,10 @@ impl DriverPack for TpBleGate {
 
     fn grown_identity(image: &[u8]) -> Option<Identity> {
         <TpGate as DriverPack>::grown_identity(image)
+    }
+
+    fn restore(identity: &Identity) -> Option<Restore> {
+        <TpGate as DriverPack>::restore(identity)
     }
 
     fn request_write(identity: &Identity) -> Option<RequestWrite> {

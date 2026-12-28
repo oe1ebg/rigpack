@@ -21,8 +21,8 @@ use super::live::{LiveOutcome, LivePlan, LiveReport, LiveSet, LiveValues};
 use super::live_declared;
 use super::readback;
 use super::rules::{
-    backup_files, block_plan_of, check_access, check_backup, check_compat, check_id, check_keys,
-    check_link_opt_in, check_minimum, check_model, check_radio_owned, check_size,
+    backup_files, block_plan_of, check_access, check_backup, check_compat, check_declarations,
+    check_id, check_keys, check_link_opt_in, check_minimum, check_model, check_size,
     check_write_allowance, compare_live, compat_image, declared_rates, drift_of, gate_requests,
     identity_of, image_of, live_record, live_sessions, missing, missing_access, overlay,
     packet_size, payload_files, plan, plan_drift, preserve_image, protocol_of, read_rule,
@@ -500,6 +500,9 @@ impl rigpack_proto::Machine for Announcing {
     fn take_repeat(&mut self) -> Option<rigpack_proto::Repeat> {
         self.inner.take_repeat()
     }
+    fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
+        self.inner.take_answer_bound()
+    }
     fn take_events(&mut self) -> Vec<rigpack_proto::events::Event> {
         self.inner.take_events()
     }
@@ -798,10 +801,10 @@ pub(crate) fn write_guarded<'a>(
     ask_after: bool,
 ) -> BoxFlow<'a, Report> {
     let checked = check_id(pack.id).and_then(|()| {
-        // R10.16: the pack's radio-owned hook must return its dictionary's declaration, before any line opens and in
-        // a dry run too; a restore's write step runs it here as well
-        check_radio_owned(&pack)?;
         let identity = (pack.identity)(&image).ok_or(DriverError::ImageUnknown)?;
+        // R10.16: every declaration hook of the pack must return its dictionary's declaration for the image's
+        // identity, before any line opens and in a dry run too; a restore's write step runs it here as well
+        check_declarations(&pack, &identity)?;
         if image.len() != identity.size {
             return Err(DriverError::ImageSizePlan {
                 model: identity.model,
@@ -968,6 +971,11 @@ impl Live {
                     ((pack.identity)(&backup), &backup),
                 )
                 .and_then(|(radio, decision)| {
+                    // R10.16: a radio of another identity than the image's (a variant or a convertible model) gets the
+                    // declaration check for its own identity, before the backup is saved
+                    if radio != identity {
+                        check_declarations(&pack, &radio)?;
+                    }
                     // the backup identity is known here: the radio's model, then the image's
                     [&radio.model, &identity.model]
                         .into_iter()
@@ -1520,6 +1528,9 @@ fn live_set_on<'a>(
     let keys: Vec<String> = pairs.iter().map(|(k, _)| k.clone()).collect();
     let declared = (pack.live_set_options)(&identity);
     let checked = check_id(pack.id)
+        // R10.16: every declaration hook against the dictionary for the run's identity, before anything is opened and
+        // in a dry run too
+        .and_then(|()| check_declarations(&pack, &identity))
         .and_then(|()| check_minimum((pack.minimum)(), &identity.firmware, true))
         // P43: a forbidden write allowance is refused before any line opens, flag or not
         .and_then(|()| check_write_allowance(&pack, &identity.model))

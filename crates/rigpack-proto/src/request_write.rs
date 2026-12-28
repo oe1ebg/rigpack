@@ -301,6 +301,19 @@ pub struct RequestWrite {
 }
 
 impl RequestWrite {
+    /// Whether `other` makes the same declaration as `self`: key, sequence, request step, both frames, payload offset
+    /// and zero-count rule. The layouts that the declaration resolves its fields against are left out. The driver
+    /// compares a pack's hook with its dictionary with this (R10.16).
+    pub fn same_declaration(&self, other: &RequestWrite) -> bool {
+        self.key == other.key
+            && self.sequence == other.sequence
+            && self.request_step == other.request_step
+            && self.request == other.request
+            && self.data == other.data
+            && self.payload_offset == other.payload_offset
+            && self.zero_count == other.zero_count
+    }
+
     /// The radio's request decoded by the declared layout, or `None` when the frame does not parse as one.
     pub fn decode_request(&self, frame: &[u8]) -> Option<Request> {
         let d = &self.request;
