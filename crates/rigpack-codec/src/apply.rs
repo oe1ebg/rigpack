@@ -268,6 +268,25 @@ fn eq_masked(a: &Value, b: &Value, skip: &BTreeSet<String>) -> bool {
     }
 }
 
+/// Whether the value `cfg` of the configuration equals the value `base` of the base: a marker of the configuration
+/// matches only a marker of the base. A clear value never matches a marker of the base.
+fn eq_config(base: &Value, cfg: &Value) -> bool {
+    if secrets::is_marker(base) || secrets::is_marker(cfg) {
+        return secrets::is_marker(base) && secrets::is_marker(cfg);
+    }
+    match (base, cfg) {
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, p)| y.get(k).is_some_and(|q| eq_config(p, q)))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| eq_config(p, q))
+        }
+        _ => base == cfg,
+    }
+}
+
 impl<'a> Ctx<'a> {
     fn note(&mut self, code: &str, path: &[String], text: &str) {
         self.notes
@@ -904,7 +923,7 @@ impl<'a> Ctx<'a> {
                 if o == v
                     || (!secrets::is_marker(o)
                         && !secrets::markers(o).is_empty()
-                        && eq_masked(o, v, &BTreeSet::new()))
+                        && eq_config(o, v))
                 {
                     continue;
                 }
@@ -1535,6 +1554,8 @@ impl Kit {
         }
         // a key of an entry that a condition locks is not set, unless the value is the default
         for l in cx.locks.iter().filter(|l| l.entry.is_some()) {
+            // the entry of the base that the entry of the result came from, when there is one
+            let mut origin: Option<&Value> = None;
             let (path, id_key) = match &l.entry {
                 Some((tkey, id, pos)) => {
                     let Some(t) = spec.table(tkey) else { continue };
@@ -1542,6 +1563,9 @@ impl Kit {
                     let Some(at) = cx.place(&engine.doc, t, &ik, *id, *pos) else {
                         continue;
                     };
+                    origin = cx
+                        .base_position(t, at)
+                        .and_then(|bp| get(&before, &split(&t.path))?.as_array()?.get(bp));
                     let mut p = split(&t.path);
                     p.push(at.to_string());
                     (p, ik)
@@ -1558,12 +1582,19 @@ impl Kit {
                 let Some(b) = crate::dependencies::blocked_by(spec, &l.record, k, next) else {
                     continue;
                 };
-                let default = spec
-                    .fields_of(&l.record)
-                    .find(|f| f.doc_key.as_deref() == Some(k.as_str()))
-                    .and_then(|f| f.default.as_ref());
-                if default.is_some() && default == next.get(k) {
-                    continue;
+                // an entry of the base keeps its value; a new entry may hold the default
+                if let Some(o) = origin {
+                    if o.get(k) == next.get(k) {
+                        continue;
+                    }
+                } else {
+                    let default = spec
+                        .fields_of(&l.record)
+                        .find(|f| f.doc_key.as_deref() == Some(k.as_str()))
+                        .and_then(|f| f.default.as_ref());
+                    if default.is_some() && default == next.get(k) {
+                        continue;
+                    }
                 }
                 return Err(refuse(format!(
                     "the key {}.{k} is locked: the condition on {} does not hold",
