@@ -485,6 +485,50 @@ fn a_new_entry_may_hold_the_default_of_a_locked_key_and_no_other_value() {
     assert!(e.to_string().contains("mode"), "{e}");
 }
 
+/// A slot table of the mini pack, whose `mode` is editable only while the `freq` of the row is 1000. The slot 3 is
+/// free and keeps leftover values (freq 4000, mode `b`); the run fills it with the frequency 5000 and the mode `mode`.
+fn locked_fill_free_slot(mode: &str) -> Result<ApplyOutcome> {
+    use crate::testkit::mini;
+    let kit = mini::kit(vec![mini::locked_pack_by("secslot", "slot")]);
+    let img = mini::secret_image(
+        "M1",
+        [
+            (1000, 0, b'a'),
+            (2000, 1, b'b'),
+            (3000, 0, b'c'),
+            (4000, 1, 0xFF),
+        ],
+    );
+    let p = kit.parse(&img).unwrap();
+    let mut cfg = kit
+        .export(
+            &p,
+            ExportOptions {
+                mode: ExportMode::Plain,
+            },
+            &Default::default(),
+        )
+        .unwrap();
+    assert_eq!(cfg["rows"].as_array().unwrap().len(), 3, "{cfg}");
+    cfg["rows"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"index": 3, "freq": 5000, "mode": mode, "tag": "z"}));
+    kit.apply(&p, &cfg, &ApplyOptions::default())
+}
+
+#[test]
+fn a_free_slot_has_no_origin_for_a_locked_key() {
+    // the leftover mode of the free slot is `b`: it does not count as the value of an origin, so `b` is refused
+    let e = locked_fill_free_slot("b").expect_err("a locked key of a filled free slot");
+    assert!(e.to_string().contains("mode"), "{e}");
+    // the default of the key is allowed
+    assert!(matches!(
+        locked_fill_free_slot("a").unwrap(),
+        ApplyOutcome::Applied { .. }
+    ));
+}
+
 #[test]
 fn a_locked_value_that_equals_the_value_of_its_origin_is_no_change() {
     // the locked tone of channel 1 is named with the value of the base while another key changes

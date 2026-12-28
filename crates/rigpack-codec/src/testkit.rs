@@ -756,6 +756,16 @@ pub mod mini {
         fn codec(&self) -> Codec<'static> {
             Codec::new(self.spec, FieldTypes::new(&[]))
         }
+
+        /// The document key of the liveness list, when the spec has a slot table with one: the rows then keep their
+        /// places, and a place whose last byte is 0xFF is free.
+        fn live_key(&self) -> Option<&'static str> {
+            self.spec
+                .tables
+                .iter()
+                .find(|t| t.identity == rigpack_spec::Identity::Slot)
+                .and_then(|t| t.live.as_deref())
+        }
     }
 
     impl Format for MiniFormat {
@@ -796,6 +806,8 @@ pub mod mini {
             }
             doc.insert(section.into(), header);
             let mut rows = Vec::new();
+            let mut live = Vec::new();
+            let live_key = self.live_key();
             for i in 0..4 {
                 let mut row = Map::new();
                 let at = 10 + 4 * i;
@@ -806,7 +818,12 @@ pub mod mini {
                     &mut row,
                 )?;
                 // a row whose last byte is 0xFF is an empty place: it is not an entry
-                if bytes[at + 3] == 0xFF {
+                let free = bytes[at + 3] == 0xFF;
+                if live_key.is_some() {
+                    if !free {
+                        live.push(Value::from(i));
+                    }
+                } else if free {
                     continue;
                 }
                 row.insert("index".into(), rows.len().into());
@@ -825,6 +842,9 @@ pub mod mini {
                 rows.push(row);
             }
             doc.insert("rows".into(), Value::Array(rows));
+            if let Some(k) = live_key {
+                doc.insert(k.into(), Value::Array(live));
+            }
             let tail = &bytes[26..30];
             let entry = unknown_entry("tail", 26, tail, tail.iter().all(|&b| b == 0));
             Ok(decoded_parse(
@@ -871,9 +891,24 @@ pub mod mini {
             for (i, r) in rows.iter().enumerate() {
                 c.encode_record("mini.row", r, &mut buf, 10 + 4 * i, self.rows)?;
             }
-            // the places after the last entry are empty
-            for i in rows.len()..4 {
-                buf[10 + 4 * i + 3] = 0xFF;
+            match self.live_key() {
+                // a slot table keeps its places: the places that the liveness list leaves out are free
+                Some(k) => {
+                    let live: Vec<i64> = doc
+                        .get(k)
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+                        .unwrap_or_default();
+                    for i in (0..4).filter(|i| !live.contains(&(*i as i64))) {
+                        buf[10 + 4 * i + 3] = 0xFF;
+                    }
+                }
+                // the places after the last entry are empty
+                None => {
+                    for i in rows.len()..4 {
+                        buf[10 + 4 * i + 3] = 0xFF;
+                    }
+                }
             }
             apply_unknown_hex(&mut buf, doc.get("unknown_hex"), 0)?;
             Ok(buf)
@@ -1023,6 +1058,11 @@ pub mod mini {
     /// [`secret_pack_by`] with a rule: the `mode` of a row is editable only while its `freq` is 1000.
     pub fn locked_pack_by(id: &'static str, identity: &str) -> &'static MiniPack {
         let files = edit(secret_files_by(identity), "fields.json", |f| {
+            // a slot table keeps its places; the document lists the used ones in `live`
+            if identity == "slot" {
+                f["schema_version"] = json!("1.2.0");
+                f["tables"][0]["live"] = json!("live");
+            }
             f["dependencies"] = json!([{
                 "key": "mini.mode_needs_freq", "record": "mini.row", "field": "mini.row.mode",
                 "condition": {"field": "mini.row.freq", "op": "eq", "value": 1000},
