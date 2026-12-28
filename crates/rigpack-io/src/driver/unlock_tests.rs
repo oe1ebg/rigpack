@@ -1648,3 +1648,561 @@ fn a_read_of_a_radio_that_echoes_the_phrase_succeeds_and_its_transcript_holds_no
         assert_eq!(b.radio.borrow().unlock_frames(), 1, "{echo:?}");
     }
 }
+
+// ------------------------------------------------------------------ a bound an accepted answer narrows (R10.22)
+
+/// A session machine that sends its scripted batches one per event (an answer or a timeout) and reports `report`
+/// as the bound an accepted answer announced after its first event.
+struct Announcing {
+    batches: std::collections::VecDeque<Vec<rigpack_proto::Action>>,
+    report: Option<(&'static str, u64)>,
+    pending: Option<(&'static str, u64)>,
+}
+
+impl Announcing {
+    fn new(batches: Vec<Vec<rigpack_proto::Action>>, report: (&'static str, u64)) -> Announcing {
+        Announcing {
+            batches: batches.into(),
+            report: Some(report),
+            pending: None,
+        }
+    }
+
+    fn next(&mut self) -> Vec<rigpack_proto::Action> {
+        self.pending = self.report.take();
+        self.batches.pop_front().unwrap_or_else(|| {
+            vec![rigpack_proto::Action::Done(
+                rigpack_proto::Outcome::Completed,
+            )]
+        })
+    }
+}
+
+impl rigpack_proto::Machine for Announcing {
+    fn start(&mut self, _: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        self.batches.pop_front().unwrap_or_default()
+    }
+
+    fn feed(&mut self, _: &[u8], _: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        self.next()
+    }
+
+    fn tick(&mut self, _: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        self.next()
+    }
+
+    fn disconnected(&mut self) -> Vec<rigpack_proto::Action> {
+        Vec::new()
+    }
+
+    fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
+        self.pending.take()
+    }
+}
+
+/// A block read of the toypacket protocol.
+fn block_read(address: u16, length: u16) -> Vec<u8> {
+    use rigpack_pack_toypacket::proto::{cmd, message, mode};
+    message(cmd::READ, mode::NORMAL, address, length, &[])
+}
+
+/// A batch that sends `frames` and waits for an answer.
+fn sends(frames: &[Vec<u8>]) -> Vec<rigpack_proto::Action> {
+    frames
+        .iter()
+        .map(|f| rigpack_proto::Action::Send(f.clone()))
+        .chain([rigpack_proto::Action::Wait(1_000_000)])
+        .collect()
+}
+
+/// One session of `machine` on the locked radio: on the read path, with the good secret when `secret` is set (it then
+/// unlocks), or on the write path with `digest` (no unlock covers it).
+fn bound_session(
+    machine: Announcing,
+    digest: Option<String>,
+    secret: bool,
+) -> (Result<super::SessionEnd, DriverError>, RadioLink) {
+    bound_session_of(Driver::<TpGate>::fns(), machine, digest, secret)
+}
+
+/// [`bound_session`] with the pack functions `pack`.
+fn bound_session_of(
+    pack: super::PackFns,
+    machine: Announcing,
+    digest: Option<String>,
+    secret: bool,
+) -> (Result<super::SessionEnd, DriverError>, RadioLink) {
+    use super::step::{Core, Output};
+    let mut link = RadioLink {
+        radio: PacketRadio::new(locked_image(), Who::Normal).locked(LOCK_PHRASE),
+        now: 0,
+        pending: Default::default(),
+        event: None,
+        sent: Vec::new(),
+    };
+    let admitted = admitted(GOOD).filter(|_| secret);
+    let end = unlock::scoped(admitted, || {
+        let mut core = Core::new(super::flow::session_on(
+            pack,
+            "read",
+            digest,
+            locked_identity(),
+            super::exchange::Held::Owned(Box::new(machine)),
+            super::served::Serving::Off,
+        ));
+        let mut output = core.start();
+        loop {
+            match output {
+                Output::Step(step) => output = core.step(link.answer(step)),
+                Output::End(result) => return result,
+            }
+        }
+    });
+    (end, link)
+}
+
+fn on_image_length(e: &DriverError) -> bool {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    matches!(
+        e,
+        DriverError::GateRefused {
+            path: rigpack_proto::GatePath::Read,
+            refusal: rigpack_proto::Refusal::BoundExceeded { bound, .. },
+        } if bound == IMAGE_LENGTH
+    )
+}
+
+#[test]
+fn an_unlocking_read_session_that_narrows_refuses_a_read_past_the_bound_and_still_relocks() {
+    use rigpack_pack_toypacket::proto::{IMAGE_LENGTH, RELOCK_SYNC, UNLOCK_SYNC};
+    let batches = vec![
+        sends(&[block_read(0, 32)]),
+        sends(&[block_read(32, 32)]),
+        sends(&[block_read(64, 32)]),
+    ];
+    let (end, link) = bound_session(Announcing::new(batches, (IMAGE_LENGTH, 64)), None, true);
+    let e = end.unwrap_err();
+    assert!(on_image_length(&e), "{e:?}");
+    // the read up to the narrowed bound went out, the one past it did not
+    assert!(link.sent.contains(&block_read(32, 32)));
+    assert!(!link.sent.contains(&block_read(64, 32)));
+    // the gate rebuilt with the secret marker still admits the session's re-lock frame, once
+    assert_eq!(sent_with(&link, UNLOCK_SYNC), 1);
+    assert_eq!(sent_with(&link, RELOCK_SYNC), 1);
+    assert_eq!(link.radio.relocks(), 1);
+}
+
+#[test]
+fn a_narrowing_gates_the_whole_batch_it_arrives_with_and_a_larger_value_changes_nothing() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    let batch = [block_read(32, 16), block_read(48, 16), block_read(56, 16)];
+    let batches = vec![sends(&[block_read(0, 32)]), sends(&batch)];
+    let (end, link) = bound_session(
+        Announcing::new(batches.clone(), (IMAGE_LENGTH, 64)),
+        None,
+        false,
+    );
+    assert!(on_image_length(&end.unwrap_err()));
+    // the last frame ends past 64: no frame of that batch is sent
+    assert!(batch.iter().all(|f| !link.sent.contains(f)));
+    // a value above the static bound changes nothing: the same batch goes out in full
+    let (end, link) = bound_session(
+        Announcing::new(batches, (IMAGE_LENGTH, 100_000)),
+        None,
+        false,
+    );
+    assert_eq!(end.unwrap().outcome, Ok(rigpack_proto::Outcome::Completed));
+    assert!(batch.iter().all(|f| link.sent.contains(f)));
+}
+
+#[test]
+fn a_write_path_session_ignores_the_bound_its_machine_reports() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    let batches = vec![sends(&[block_read(0, 32)]), sends(&[block_read(64, 32)])];
+    let machine = Announcing::new(batches, (IMAGE_LENGTH, 64));
+    let (end, link) = bound_session(machine, Some("0".repeat(64)), false);
+    assert_eq!(end.unwrap().outcome, Ok(rigpack_proto::Outcome::Completed));
+    assert!(link.sent.contains(&block_read(64, 32)));
+}
+
+/// A read gate that wraps the pack's gate and keeps none of its inputs, as a test wrapper does: it has no narrowed
+/// form of its own.
+struct Plain(super::GateFn);
+
+impl super::exchange::PathGate for Plain {
+    fn actions(
+        &self,
+        actions: Vec<rigpack_proto::Action>,
+    ) -> Result<Vec<rigpack_proto::GatedAction>, rigpack_proto::Refusal> {
+        self.0.actions(actions)
+    }
+
+    fn vendor(
+        &self,
+        request: &rigpack_proto::VendorRequest,
+    ) -> Result<rigpack_proto::GatedVendorRequest, rigpack_proto::Refusal> {
+        self.0.vendor(request)
+    }
+}
+
+fn plain_gate(
+    path: GatePath,
+    identity: &Identity,
+    narrowed: &[(&'static str, u64)],
+) -> Result<super::GateFn, rigpack_proto::ProtoError> {
+    (Driver::<TpGate>::fns().gate)(path, identity, narrowed)
+        .map(|g| Box::new(Plain(g)) as super::GateFn)
+}
+
+/// The pack's gate wrapped in [`Plain`], which cannot be built narrowed.
+fn unnarrowable_gate(
+    path: GatePath,
+    identity: &Identity,
+    narrowed: &[(&'static str, u64)],
+) -> Result<super::GateFn, rigpack_proto::ProtoError> {
+    if !narrowed.is_empty() {
+        return Err(rigpack_proto::ProtoError::Spec {
+            step: "gate".into(),
+            message: "made-up refusal of a narrowed gate".into(),
+        });
+    }
+    plain_gate(path, identity, narrowed)
+}
+
+#[test]
+fn a_gate_without_its_inputs_narrows_through_the_packs_plain_read_gate() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    let batches = vec![
+        sends(&[block_read(0, 32)]),
+        sends(&[block_read(32, 32)]),
+        sends(&[block_read(64, 32)]),
+    ];
+    let pack = super::PackFns {
+        gate: plain_gate,
+        ..Driver::<TpGate>::fns()
+    };
+    let (end, link) = bound_session_of(
+        pack,
+        Announcing::new(batches, (IMAGE_LENGTH, 64)),
+        None,
+        false,
+    );
+    let e = end.unwrap_err();
+    assert!(on_image_length(&e), "{e:?}");
+    assert!(link.sent.contains(&block_read(32, 32)));
+    assert!(!link.sent.contains(&block_read(64, 32)));
+}
+
+#[test]
+fn a_narrowed_gate_the_pack_cannot_build_ends_the_session_before_the_next_batch() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    let batches = vec![sends(&[block_read(0, 32)]), sends(&[block_read(32, 32)])];
+    let pack = super::PackFns {
+        gate: unnarrowable_gate,
+        ..Driver::<TpGate>::fns()
+    };
+    let (end, link) = bound_session_of(
+        pack,
+        Announcing::new(batches, (IMAGE_LENGTH, 64)),
+        None,
+        false,
+    );
+    let e = end.unwrap_err();
+    assert!(matches!(e, DriverError::Pack(_)), "{e:?}");
+    assert!(link.sent.contains(&block_read(0, 32)));
+    assert!(!link.sent.contains(&block_read(32, 32)));
+}
+
+/// A write frame of the toypacket protocol: every read-path gate refuses it.
+fn write_frame() -> Vec<u8> {
+    use rigpack_pack_toypacket::proto::{cmd, message, mode};
+    message(cmd::WRITE, mode::NORMAL, 0, 16, &[0; 16])
+}
+
+#[test]
+fn a_frame_a_read_session_refuses_before_a_reported_bound_stays_refused_after_it() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    // the plain read session and the marked (unlocking) read session
+    for secret in [false, true] {
+        let batches = vec![sends(&[block_read(0, 16)]), sends(&[write_frame()])];
+        let (end, link) = bound_session(Announcing::new(batches, (IMAGE_LENGTH, 64)), None, secret);
+        let e = end.unwrap_err();
+        assert!(
+            matches!(
+                e,
+                DriverError::GateRefused {
+                    path: GatePath::Read,
+                    refusal: rigpack_proto::Refusal::NotAdmitted { .. },
+                }
+            ),
+            "{secret}: {e:?}"
+        );
+        assert!(link.sent.contains(&block_read(0, 16)), "{secret}");
+        assert!(!link.sent.contains(&write_frame()), "{secret}");
+    }
+}
+
+// ------------------------------------------------------------------ identify and the probes keep their gate (R10.22)
+
+/// Run `core` on `link` to its end.
+fn drive<T>(mut core: super::step::Core<'_, T>, link: &mut RadioLink) -> Result<T, DriverError> {
+    use super::step::Output;
+    let mut output = core.start();
+    loop {
+        match output {
+            Output::Step(step) => output = core.step(link.answer(step)),
+            Output::End(result) => return result,
+        }
+    }
+}
+
+fn plain_link() -> RadioLink {
+    RadioLink {
+        radio: PacketRadio::new(locked_image(), Who::Normal),
+        now: 0,
+        pending: Default::default(),
+        event: None,
+        sent: Vec::new(),
+    }
+}
+
+thread_local! {
+    /// The bound the made-up identify machine of [`announcing_identify`] reports after its first answer.
+    static IDENTIFY_REPORT: std::cell::Cell<Option<(&'static str, u64)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// A made-up identify machine: the ident frame, then a block read, with the report of [`IDENTIFY_REPORT`].
+fn announcing_identify() -> Result<Box<dyn rigpack_proto::Machine>, rigpack_proto::ProtoError> {
+    let batches = vec![sends(&[ident_frame()]), sends(&[block_read(0, 32)])];
+    Ok(Box::new(Announcing {
+        batches: batches.into(),
+        report: IDENTIFY_REPORT.get(),
+        pending: None,
+    }))
+}
+
+/// An identify run of [`announcing_identify`] with `report`.
+fn identify_with(
+    report: Option<(&'static str, u64)>,
+) -> (Result<Identity, DriverError>, RadioLink) {
+    IDENTIFY_REPORT.set(report);
+    let pack = super::PackFns {
+        identify: announcing_identify,
+        ..Driver::<TpGate>::fns()
+    };
+    let mut link = plain_link();
+    let end = drive(
+        super::step::Core::new(super::flow::identify(pack, None)),
+        &mut link,
+    );
+    (end, link)
+}
+
+#[test]
+fn identify_keeps_the_empty_session_gate_when_its_machine_reports_a_bound() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    // without a report and with one below the static bound: the empty session refuses the block read, unsent
+    for report in [None, Some((IMAGE_LENGTH, 64))] {
+        let (end, link) = identify_with(report);
+        let e = end.unwrap_err();
+        assert!(
+            matches!(
+                e,
+                DriverError::GateRefused {
+                    path: GatePath::Read,
+                    ..
+                }
+            ),
+            "{report:?}: {e:?}"
+        );
+        assert!(link.sent.contains(&ident_frame()), "{report:?}");
+        assert!(!link.sent.contains(&block_read(0, 32)), "{report:?}");
+    }
+    // the pack's read gate under the reported bound admits that block read: a rebuild into it would widen the gate
+    let pack = Driver::<TpGate>::fns();
+    for identity in [super::flow::nobody(), locked_identity()] {
+        let gate = (pack.gate)(GatePath::Read, &identity, &[(IMAGE_LENGTH, 64)]).unwrap();
+        let admitted = gate.actions(vec![rigpack_proto::Action::Send(block_read(0, 32))]);
+        assert!(admitted.is_ok(), "{admitted:?}");
+    }
+}
+
+#[test]
+fn the_empty_session_gate_rebuilds_as_the_empty_session_gate() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    let pack = Driver::<TpGate>::fns();
+    let empty = (pack.probe_gate)().unwrap();
+    let rebuilt = empty
+        .narrowed(&[(IMAGE_LENGTH, 64)], None)
+        .expect("the empty-session gate knows its inputs")
+        .unwrap();
+    for frame in [ident_frame(), block_read(0, 32), write_frame()] {
+        let send = || vec![rigpack_proto::Action::Send(frame.clone())];
+        assert_eq!(
+            empty.actions(send()).is_ok(),
+            rebuilt.actions(send()).is_ok(),
+            "{frame:02x?}"
+        );
+    }
+}
+
+/// A gate that keeps none of its inputs and admits every frame the pack's read gate of [`locked_identity`] admits.
+struct Wide(super::GateFn);
+
+impl super::exchange::PathGate for Wide {
+    fn actions(
+        &self,
+        actions: Vec<rigpack_proto::Action>,
+    ) -> Result<Vec<rigpack_proto::GatedAction>, rigpack_proto::Refusal> {
+        self.0.actions(actions)
+    }
+
+    fn vendor(
+        &self,
+        request: &rigpack_proto::VendorRequest,
+    ) -> Result<rigpack_proto::GatedVendorRequest, rigpack_proto::Refusal> {
+        self.0.vendor(request)
+    }
+}
+
+/// One session of `machine` on a plain radio behind `gate`, as a probe of the rate search when `probe` is set.
+fn session_behind(
+    machine: Announcing,
+    gate: super::GateFn,
+    probe: bool,
+) -> (Result<super::SessionEnd, DriverError>, RadioLink) {
+    let mut link = plain_link();
+    let flow = super::flow::exchange(
+        Driver::<TpGate>::fns(),
+        "probe",
+        GatePath::Read,
+        String::new(),
+        locked_identity(),
+        super::exchange::Held::Owned(Box::new(machine)),
+        gate,
+        probe,
+        None,
+    );
+    let end = drive(super::step::Core::new(flow), &mut link);
+    (end, link)
+}
+
+#[test]
+fn a_probe_of_the_rate_search_ignores_the_bound_its_machine_reports() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    let batches = || vec![sends(&[ident_frame()]), sends(&[block_read(64, 32)])];
+    let gate = || (Driver::<TpGate>::fns().gate)(GatePath::Read, &locked_identity(), &[]).unwrap();
+    // a probe: the report changes nothing, the read past 64 goes out as without it
+    for report in [(IMAGE_LENGTH, 100_000), (IMAGE_LENGTH, 64)] {
+        let (end, link) = session_behind(Announcing::new(batches(), report), gate(), true);
+        assert_eq!(
+            end.unwrap().outcome,
+            Ok(rigpack_proto::Outcome::Completed),
+            "{report:?}"
+        );
+        assert!(link.sent.contains(&block_read(64, 32)), "{report:?}");
+    }
+    // the same session that is no probe narrows: the probe rule alone keeps the probe's gate as built
+    let (end, link) = session_behind(
+        Announcing::new(batches(), (IMAGE_LENGTH, 64)),
+        gate(),
+        false,
+    );
+    assert!(on_image_length(&end.unwrap_err()));
+    assert!(!link.sent.contains(&block_read(64, 32)));
+}
+
+#[test]
+fn a_gate_without_its_inputs_never_gets_wider_than_it_was() {
+    use rigpack_pack_toypacket::proto::IMAGE_LENGTH;
+    // the empty-session gate wrapped so that it keeps none of its inputs: the rebuild admits only what it admits too
+    let batches = vec![sends(&[ident_frame()]), sends(&[block_read(0, 32)])];
+    let gate = Box::new(Wide((Driver::<TpGate>::fns().probe_gate)().unwrap())) as super::GateFn;
+    let (end, link) = session_behind(Announcing::new(batches, (IMAGE_LENGTH, 64)), gate, false);
+    let e = end.unwrap_err();
+    assert!(
+        matches!(
+            e,
+            DriverError::GateRefused {
+                path: GatePath::Read,
+                ..
+            }
+        ),
+        "{e:?}"
+    );
+    assert!(link.sent.contains(&ident_frame()));
+    assert!(!link.sent.contains(&block_read(0, 32)));
+}
+
+// ------------------------------------------------------------------ an uncertain enter outcome (R10.23)
+
+/// A read-path session machine whose start sends its enter frame (the ident frame here) and reports its mode entering;
+/// it takes the answer as one that fails its check and stays entering.
+struct Entering {
+    started: bool,
+}
+
+impl rigpack_proto::Machine for Entering {
+    fn start(&mut self, now: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        self.started = true;
+        vec![
+            rigpack_proto::Action::Send(ident_frame()),
+            rigpack_proto::Action::Wait(now + 200),
+        ]
+    }
+
+    fn feed(&mut self, _: &[u8], _: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        vec![rigpack_proto::Action::Failed(rigpack_proto::Failure {
+            reason: rigpack_proto::Reason::Checksum,
+            step: "enter".to_string(),
+            address: None,
+            key: None,
+        })]
+    }
+
+    fn tick(&mut self, now: rigpack_proto::Millis) -> Vec<rigpack_proto::Action> {
+        self.feed(&[], now)
+    }
+
+    fn disconnected(&mut self) -> Vec<rigpack_proto::Action> {
+        Vec::new()
+    }
+
+    fn mode(&self) -> rigpack_proto::Mode {
+        match self.started {
+            true => rigpack_proto::Mode::Entering,
+            false => rigpack_proto::Mode::NotEntered,
+        }
+    }
+
+    fn leave_frame(&self) -> Option<rigpack_proto::LeaveFrame> {
+        use rigpack_pack_toypacket::proto::{cmd, message, mode};
+        Some(rigpack_proto::LeaveFrame {
+            frame: message(cmd::LEAVE, mode::NORMAL, 0, 0, &[]),
+            step: "leave".to_string(),
+            timeout_ms: 100,
+        })
+    }
+}
+
+#[test]
+fn an_uncertain_enter_outcome_relocks_once_and_then_sends_one_leave_frame() {
+    use rigpack_pack_toypacket::proto::{cmd, message, mode, RELOCK_SYNC, UNLOCK_SYNC};
+    let (end, link) = unlocked_session(Box::new(Entering { started: false }), None);
+    let end = end.unwrap();
+    assert_eq!(
+        end.outcome.unwrap_err().reason,
+        rigpack_proto::Reason::Checksum
+    );
+    assert!(end.leave.is_some(), "{:?}", end.leave);
+    // the unlock, the enter frame, the re-lock, then the leave frame: each once, in this order
+    let leave = message(cmd::LEAVE, mode::NORMAL, 0, 0, &[]);
+    assert_eq!(link.sent.len(), 4, "{:?}", link.sent);
+    assert_eq!(link.sent[0].first(), Some(&UNLOCK_SYNC));
+    assert_eq!(link.sent[1], ident_frame());
+    assert_eq!(link.sent[2].first(), Some(&RELOCK_SYNC));
+    assert_eq!(link.sent[3], leave);
+    assert_eq!(link.radio.unlock_frames(), 1);
+    assert_eq!(link.radio.relocks(), 1);
+}

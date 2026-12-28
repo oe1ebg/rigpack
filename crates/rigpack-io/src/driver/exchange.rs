@@ -11,6 +11,13 @@
 //! * On the write path every admitted frame is shown to the pack's `announced` hook in batch order. An announced bound
 //!   narrows the gate of the rest of the session (the rest of the batch included); a value above the bound in force,
 //!   or a bound the static session lacks, ends the session before that frame is emitted (`announced-bound`).
+//! * On a read path (not a probe of the rate search) the bound that the machine reports for an answer it accepted
+//!   ([`Machine::take_answer_bound`], R10.22, ADR 0055) narrows the gate before its batch is gated: the bound becomes
+//!   the smaller of the bound in force and the value, and the rebuilt gate gates the whole batch and the rest of the
+//!   session. A session gate is rebuilt from the pack's static session with the target, the opt-ins, the subscription
+//!   and the secret marker kept; the empty-session gate of identify and of a restart probe is rebuilt as the
+//!   empty-session gate. A larger value or a bound the static session lacks changes nothing and is no error; a report
+//!   never widens a gate. The write path ignores the report.
 //! * A `SaveBackup` must have the saved backup's SHA-256 (`backup-digest`); a read path has none.
 //! * A disconnect ends the session: the machine is asked once for its failure and no further frame is emitted. The
 //!   write path ends with `write-disconnected`; on a read path a machine that answers with frames ends it with
@@ -40,7 +47,10 @@
 //!   answer the machine accepts ([`Machine::accepts_leave_answer`]), and unanswered otherwise. It is never repeated
 //!   and never retried, and its outcome never changes the code of the error: a machine failure keeps its outcome, and
 //!   an error is wrapped in [`DriverError::Left`]. A machine with no mode, or one that never entered it, sends nothing
-//!   more. A machine that is leaving or has left its mode counts as left only once the core handed its own leave
+//!   more. A machine whose mode is entering ([`Mode::Entering`]: its enter frame is out and its answer was not
+//!   taken) counts as entered once the core handed one of its frames to the link while it reported that mode (R10.23):
+//!   then it gets the leave above, without subscribe or cancel frames; a gate-refused or unsent enter frame gets
+//!   none. A machine that is leaving or has left its mode counts as left only once the core handed its own leave
 //!   frame to the link (R10.19): then nothing more is sent, also when the link failed that send or its answer is
 //!   missing. When the session ends while that frame is still unsent (gated and waiting behind a progress, say, or in
 //!   a batch held back for a re-lock or for cancel frames), the core sends the declared leave frame once by the leave
@@ -87,8 +97,8 @@ use std::collections::VecDeque;
 
 use rigpack_proto::{
     Action, Failure, Gate, GatePack, GatePath, GatedAction, GatedVendorRequest, Identity, Machine,
-    Millis, Mode, Outcome, PurgeDecl, Reason, Refusal, Repeat, StepFrame, TransportSettings,
-    VendorRequest,
+    Millis, Mode, Outcome, ProtoError, PurgeDecl, Reason, Refusal, Repeat, SecretValue, StepFrame,
+    TransportSettings, VendorRequest,
 };
 
 use super::rules::{check_digest, gate_requests};
@@ -108,6 +118,17 @@ pub(crate) trait PathGate {
     fn actions(&self, actions: Vec<Action>) -> Result<Vec<GatedAction>, Refusal>;
     /// [`Gate::check_vendor`].
     fn vendor(&self, request: &VendorRequest) -> Result<GatedVendorRequest, Refusal>;
+    /// This read-path gate rebuilt with its bounds lowered by `narrowed` and every other input kept (R10.22, ADR 0055):
+    /// a session gate from the pack's static session with its target, opt-ins, subscription and the per-run secret
+    /// marker given as `secret`; the empty-session gate as the empty-session gate again. `None` for a gate that does not
+    /// know its inputs; the session core then admits only what both this gate and the pack's narrowed read gate admit.
+    fn narrowed(
+        &self,
+        _narrowed: &[(&'static str, u64)],
+        _secret: Option<&SecretValue>,
+    ) -> Option<Result<GateFn, ProtoError>> {
+        None
+    }
 }
 
 impl<P: GatePack> PathGate for Gate<P> {
@@ -123,7 +144,41 @@ impl<P: GatePack> PathGate for Gate<P> {
 /// The gate of one path of a pack.
 pub(crate) type GateFn = Box<dyn PathGate>;
 
-/// The session bounds a write session narrowed: name and value in force.
+/// Two gates of one path as one: a batch or a vendor request passes only when the kept gate admits it and the narrowed
+/// gate admits it too; the narrowed gate's decision is the one emitted. A rebuild of a gate that does not know its inputs
+/// is this, so that a reported bound never widens it (R10.22).
+struct Both {
+    kept: GateFn,
+    narrowed: GateFn,
+}
+
+impl PathGate for Both {
+    fn actions(&self, actions: Vec<Action>) -> Result<Vec<GatedAction>, Refusal> {
+        self.kept.actions(actions.clone())?;
+        self.narrowed.actions(actions)
+    }
+
+    fn vendor(&self, request: &VendorRequest) -> Result<GatedVendorRequest, Refusal> {
+        self.kept.vendor(request)?;
+        self.narrowed.vendor(request)
+    }
+}
+
+/// A gate that admits nothing: it holds the place of a session's gate only while the core rebuilds it.
+struct Closed(GatePath);
+
+impl PathGate for Closed {
+    fn actions(&self, _actions: Vec<Action>) -> Result<Vec<GatedAction>, Refusal> {
+        Err(Refusal::NotAdmitted { path: self.0 })
+    }
+
+    fn vendor(&self, _request: &VendorRequest) -> Result<GatedVendorRequest, Refusal> {
+        Err(Refusal::NotAdmitted { path: self.0 })
+    }
+}
+
+/// The session bounds a session narrowed: name and value in force (a write session by its announced frames, a read
+/// session by its machine's accepted answers, R10.22).
 pub(crate) type Narrowed = Vec<(&'static str, u64)>;
 
 /// The machine of a session: built by the core, or lent by the caller of [`super::run_session`].
@@ -339,6 +394,9 @@ pub(crate) struct Exchange<'a> {
     /// The machine's own leave frame was handed to the link once. It stays set: a machine that repeats the frame gets
     /// none from the core.
     own_leave_sent: bool,
+    /// A frame of the session's machine was handed to the link while the machine reported its mode entering (R10.23):
+    /// the radio may be in its mode, so an ending while it is still entering takes the leave. It stays set.
+    entering_sent: bool,
 }
 
 impl<'a> Exchange<'a> {
@@ -384,6 +442,7 @@ impl<'a> Exchange<'a> {
             leave_entered: false,
             own_leave_unsent: false,
             own_leave_sent: false,
+            entering_sent: false,
         }
     }
 
@@ -575,6 +634,11 @@ impl<'a> Exchange<'a> {
     /// A new batch of the machine, produced at `now`: the probe rule, then the gate of the whole batch, then its
     /// steps. A batch with a frame takes the machine's declared pause and repeat along (schema 0.3.9).
     fn batch(&mut self, actions: Vec<Action>, now: Millis) -> Poll<SessionEnd> {
+        // the bound an accepted answer of this batch's event announced narrows the gate before anything of it is
+        // gated (R10.22)
+        if let Err(e) = self.narrow_by_answer() {
+            return Poll::Ready(Err(e));
+        }
         // a batch of the session's machine comes only once the earlier one was handed over in full; while a re-lock
         // runs, the held batch keeps its mark
         if matches!(self.cred, Cred::Off | Cred::Open) {
@@ -683,6 +747,75 @@ impl<'a> Exchange<'a> {
         }
     }
 
+    /// The bound in force of `bound`: the value this session narrowed it to, else the static session's value. `None`
+    /// when the static session lacks the bound.
+    fn bound_in_force(&self, bound: &str) -> Option<u64> {
+        self.narrowed
+            .iter()
+            .find(|(name, _)| *name == bound)
+            .map(|&(_, v)| v)
+            .or_else(|| {
+                (self.setup.pack.bounds)(&self.setup.identity)
+                    .into_iter()
+                    .find(|(name, _)| name == bound)
+                    .map(|(_, v)| v)
+            })
+    }
+
+    /// Narrow the gate of a read-path session by the bound that an accepted answer of its machine announced (R10.22,
+    /// ADR 0055). The bound becomes the smaller of the bound in force and the value: a larger value, or a bound the
+    /// static session lacks, changes nothing and is no error. The gate is rebuilt with every other input kept
+    /// ([`PathGate::narrowed`]) and gates the rest of the batch and every later frame of the session: a session gate
+    /// keeps its target, opt-ins, subscription and secret marker; the empty-session gate of identify and of a restart
+    /// probe stays the empty-session gate. A gate that does not know its inputs only gets narrower: the rebuild admits
+    /// what it and the pack's narrowed read gate both admit. A write-path session ignores the report (only its
+    /// announced frames narrow it), and so does a probe of the rate search.
+    fn narrow_by_answer(&mut self) -> Result<(), DriverError> {
+        let Some((bound, value)) = self.setup.machine.get().take_answer_bound() else {
+            return Ok(());
+        };
+        if self.setup.path != GatePath::Read || self.setup.probe {
+            return Ok(());
+        }
+        match self.bound_in_force(bound) {
+            Some(limit) if value < limit => {}
+            _ => return Ok(()),
+        }
+        self.narrowed.retain(|(name, _)| *name != bound);
+        self.narrowed.push((bound, value));
+        let pack = self.setup.pack;
+        let identity = &self.setup.identity;
+        let unlock = self.setup.unlock.as_ref();
+        let rebuilt = self
+            .setup
+            .gate
+            .narrowed(&self.narrowed, unlock.map(|u| &*u.secret));
+        let joined = rebuilt.is_none();
+        let narrowed = match rebuilt {
+            Some(gate) => gate.map_err(DriverError::Pack),
+            // a gate without its inputs: the pack's narrowed read gate, and the gate in force kept besides it
+            None => super::unlock::session_gate(
+                &pack,
+                GatePath::Read,
+                identity,
+                None,
+                &self.narrowed,
+                self.setup.subscribe,
+                unlock,
+                || (pack.gate)(GatePath::Read, identity, &self.narrowed),
+            ),
+        }?;
+        self.setup.gate = match joined {
+            true => {
+                let kept =
+                    std::mem::replace(&mut self.setup.gate, Box::new(Closed(GatePath::Read)));
+                Box::new(Both { kept, narrowed })
+            }
+            false => narrowed,
+        };
+        Ok(())
+    }
+
     /// Narrow the write gate when `gated` is a frame that announces a session bound. The announced value must not
     /// exceed the bound in force, and the static session must have the bound.
     fn narrow(&mut self, gated: &GatedAction) -> Result<(), DriverError> {
@@ -694,18 +827,7 @@ impl<'a> Exchange<'a> {
         let Some((bound, value)) = announced else {
             return Ok(());
         };
-        let limit = self
-            .narrowed
-            .iter()
-            .find(|(name, _)| *name == bound)
-            .map(|&(_, v)| v)
-            .or_else(|| {
-                (pack.bounds)(&self.setup.identity)
-                    .into_iter()
-                    .find(|(name, _)| name == bound)
-                    .map(|(_, v)| v)
-            });
-        match limit {
+        match self.bound_in_force(bound) {
             Some(limit) if value <= limit => {
                 self.narrowed.retain(|(name, _)| *name != bound);
                 self.narrowed.push((bound, value));
@@ -781,6 +903,12 @@ impl<'a> Exchange<'a> {
                         // handed to the link: from here a leaving or left mode counts, also when the send fails
                         self.own_leave_unsent = false;
                         self.own_leave_sent = true;
+                    }
+                    if matches!(self.cred, Cred::Off | Cred::Open)
+                        && self.setup.machine.get().mode() == Mode::Entering
+                    {
+                        // handed to the link while entering: the radio may be in its mode, also when the send fails
+                        self.entering_sent = true;
                     }
                     self.state = State::Sending;
                     return Poll::Emit(Step::Send {
@@ -1058,16 +1186,19 @@ impl<'a> Exchange<'a> {
     }
 
     /// The session ends by `ending`. Nothing else of the batch is emitted. When the machine's mode is entered, or it
-    /// is leaving or has left while its own leave frame is still unsent (R10.19), a subscribing session first sends
-    /// the cancel frames still due ([`Exchange::side_next`]); then a due re-lock runs
-    /// ([`Exchange::relock_then_leave`]); then the machine's leave frame goes through the gate of the session's path and
-    /// is sent once. Otherwise only a due re-lock runs and the session ends.
+    /// is entering and one of its frames was handed to the link in that mode (R10.23), or it is leaving or has left
+    /// while its own leave frame is still unsent (R10.19), a subscribing session first sends the cancel frames still
+    /// due ([`Exchange::side_next`]; none while entering); then a due re-lock runs ([`Exchange::relock_then_leave`]);
+    /// then the machine's leave frame goes through the gate of the session's path and is sent once. Otherwise only a
+    /// due re-lock runs and the session ends.
     fn leave(&mut self, ending: Ending) -> Poll<SessionEnd> {
         let machine = self.setup.machine.get();
         let mode = self.mode_before.take().unwrap_or_else(|| machine.mode());
         let unsent = std::mem::take(&mut self.own_leave_unsent);
         self.leave_entered = match mode {
             Mode::Entered => true,
+            // an uncertain enter outcome counts as entered once a frame was handed to the link in it (R10.23)
+            Mode::Entering => self.entering_sent,
             Mode::Leaving | Mode::Left => unsent,
             Mode::None | Mode::NotEntered => false,
         };
@@ -1079,7 +1210,12 @@ impl<'a> Exchange<'a> {
         if !self.leave_entered {
             return self.relock_then_leave(ending);
         }
-        self.sides = std::mem::take(&mut self.cancels).into();
+        // a machine that is still entering never subscribed, so it gets no cancel frame
+        let cancels = std::mem::take(&mut self.cancels);
+        self.sides = match mode {
+            Mode::Entering => VecDeque::new(),
+            _ => cancels.into(),
+        };
         self.resume = Some(Resume::Leave(ending));
         self.side_next()
     }
@@ -1390,6 +1526,63 @@ impl Exchange<'_> {
                 self.broken = true;
                 Poll::Ready(Err(unexpected(event)))
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    //! The gates the core rebuilds a read session with (R10.22): a request passes the joined gates only when both
+    //! admit it, and the place holder admits nothing.
+
+    use rigpack_pack_toyclone::gate::TcGate;
+    use rigpack_proto::{Action, Gate, GatePath, Session, VendorRequest};
+
+    use super::{Both, Closed, GateFn, PathGate};
+
+    /// A line-rate request of the toy bridge, which every path admits without an opt-in.
+    fn rate() -> VendorRequest {
+        VendorRequest::out(0x31, 96, 0, Vec::new())
+    }
+
+    /// A status request of the toy bridge, which only its opt-in admits.
+    fn status() -> VendorRequest {
+        VendorRequest::read(0x34, 0, 0, 1)
+    }
+
+    fn ident() -> Vec<Action> {
+        vec![Action::Send(b"TC?\r\n".to_vec())]
+    }
+
+    fn empty() -> GateFn {
+        Box::new(Gate::<TcGate>::new(GatePath::Read, &Session::default()).unwrap())
+    }
+
+    fn closed() -> GateFn {
+        Box::new(Closed(GatePath::Read))
+    }
+
+    #[test]
+    fn joined_gates_admit_only_what_both_admit() {
+        let both = Both {
+            kept: empty(),
+            narrowed: empty(),
+        };
+        assert!(both.actions(ident()).is_ok());
+        assert!(both.vendor(&rate()).is_ok());
+        assert!(both.vendor(&status()).is_err());
+        for both in [
+            Both {
+                kept: closed(),
+                narrowed: empty(),
+            },
+            Both {
+                kept: empty(),
+                narrowed: closed(),
+            },
+        ] {
+            assert!(both.actions(ident()).is_err());
+            assert!(both.vendor(&rate()).is_err());
         }
     }
 }

@@ -646,11 +646,18 @@ with one.
 `prepared_read` (P41) takes the total size of a read from the answer to a prepare step: `prepare_step`, `wait_ms` (the
 declared wait for that answer, at least 1), `size_offset`, `size_width`, `size_byte_order`, `min_size`, `max_size`,
 `block_step` and `block_size`. The loader refuses a `wait_ms` of 0, a zero size limit and a `min_size` above `max_size`.
-With schema 1.1.0 it also takes `enter_step` and `leave_step` (declared together: the mode before the prepare frame and after the last block) and `block_retry` (`limit` 1 to 8, `window_ms` above 0, optional `pause_ms`; it repeats a block read that failed with `timeout`, `short-answer` or `checksum`, never the enter, prepare or leave step). The loader refuses a step name that names no step, a bad retry, and any of these members under a `schema_version` below 1.1.0. The pack's `PreparedHooks` supplies `enter_frame`, `enter_answer`, `leave_frame` and `leave_answer` for a declared mode; a machine without them is refused when it is built. With an enter step the wait for the prepare answer starts at the prepare frame, `Machine::mode` follows the run, and the session core sends the leave frame once after a failure, an interrupt or a disconnect that comes after the enter answer. The progress of the last block follows the machine's own leave frame, so an interrupt there finds the leave frame sent.
+With schema 1.1.0 it also takes `enter_step` and `leave_step` (declared together: the mode before the prepare frame and after the last block) and `block_retry` (`limit` 1 to 8, `window_ms` above 0, optional `pause_ms`; it repeats a block read that failed with `timeout`, `short-answer` or `checksum`, never the enter, prepare or leave step). The loader refuses a step name that names no step, a bad retry, and any of these members under a `schema_version` below 1.1.0. The pack's `PreparedHooks` supplies `enter_frame`, `enter_answer`, `leave_frame` and `leave_answer` for a declared mode; a machine without them is refused when it is built. With an enter step the wait for the prepare answer starts at the prepare frame, `Machine::mode` follows the run, and the session core sends the leave frame once after a failure, an interrupt or a disconnect that comes after the enter frame was handed to the link, except after a clear refusal (`enter_answer` returns `AnswerError::Nak`; R10.23). So the declared leave frame must be harmless to a radio that never entered the mode. The progress of the last block follows the machine's own leave frame, so an interrupt there finds the leave frame sent.
+Schema 1.3.0 also admits `connect_step` (a step before the enter step) and `discard_ms` (1 to 1000, a window that drops old
+bytes before the first frame, on a serial or a USB packet link). The loader refuses both, because the kit does not run them
+yet (issue 492).
 The machine (`PreparedRead`) sends the prepare frame and no block read before the answer; a missing answer, or one after
 the wait, is a `timeout` at the prepare step, a size outside the limits is an `unexpected-answer` at the step
 `prepared_read.size`. The size is never taken from a data block. The read mode `prepared` (`ReadMode::Prepared`) runs the
 pack's `DriverPack::prepared_machine`; its default is a pack error. The read mode `prepared-announced` (`ReadMode::PreparedAnnounced`, R8.11) runs the same machine; the expected size is the size that the prepare answer announces (inside `min_size` and `max_size`), not the size of the caller's identity. The driver compares the image length with the announced size itself; the model is still compared.
+`PreparedHooks::size_bound` (default none) names the session bound that the accepted prepare answer narrows (R10.22,
+ADR 0055): the machine reports the size under that name, and the session core gates the rest of the read session with the
+bound at the smaller of the bound in force and the size. The bound must be one that the pack's static session holds; the
+bound is named in code, never in `protocol.json`. The gate uses the reported size as the highest end address, so the block addresses of a prepared read must start at 0. toyclone names `image_length`.
 
 `record_read` (P46) declares one `step` and the `records`, each with an `id`, its allowed `sub_selectors` (at least one) and
 a `max_length`. The loader refuses a record id declared twice. The machine (`RecordRead`) reads one record by id and
@@ -791,12 +798,17 @@ answer the first frame late (`FakeRadio::with_first_answer_delay`), lose the ans
 (`lose_block_answer`) and repeat its ident answer (`repeat_ident`), and the generated scenarios in
 `conformance/toyclone/timing/` replay these sessions.
 
-A machine that enters a mode of the radio reports it through `Machine::mode` (`Mode::NotEntered`, `Entered`, `Leaving`,
-`Left`; the default `Mode::None` means no mode), builds its leave frame in `Machine::leave_frame` and checks the answer
+A machine that enters a mode of the radio reports it through `Machine::mode` (`Mode::NotEntered`, `Entering`, `Entered`,
+`Leaving`, `Left`; the default `Mode::None` means no mode), builds its leave frame in `Machine::leave_frame` and checks the answer
 to it in `Machine::accepts_leave_answer` (ADR 0033, WP14). After a session that entered the mode ends in an error, an
 interrupt or a disconnect, the session core sends that frame once through the gate of the session's path. The leave
 frame must be the same bytes each time in a session, in `Machine::leave_frame` and in the machine's own leave step: the
-core finds the machine's unsent leave frame by its bytes (R10.19). A machine that never reports a mode is unchanged.
+core finds the machine's unsent leave frame by its bytes (R10.19). A prepared read with an enter step reports
+`Mode::Entering` from the batch with the enter frame until its answer arrives: an accepted answer sets `Entered`, a Nak
+from the enter hook sets `NotEntered`, and every other ending (timeout, short answer, checksum error, unexpected
+answer, disconnect, interrupt) leaves `Entering`. An uncertain enter outcome counts as possibly entered, so the core
+sends one leave frame once the enter frame was handed to the link (R10.23); a clear refusal or an unsent enter frame
+gets none. A machine that never reports a mode is unchanged.
 The toypacket machines report their mode; a made-up password request at the
 enter step (`FakeRadio::asking_for_password`) ends the machine at that step with a refusal and then the leave.
 

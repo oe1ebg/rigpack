@@ -115,6 +115,90 @@ fn a_size_outside_the_limits_names_the_size_source_without_block_requests() {
     }
 }
 
+/// The hooks of `Hooks`, with a named session bound for the size (R10.22).
+struct Bounded;
+
+impl PreparedHooks for Bounded {
+    fn size_bound(&self) -> Option<&'static str> {
+        Some("image_length")
+    }
+    fn prepare_frame(&self) -> Vec<u8> {
+        Hooks.prepare_frame()
+    }
+    fn prepare_answer(&self, f: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        Hooks.prepare_answer(f)
+    }
+    fn block_frame(&self, address: u32, length: usize) -> Vec<u8> {
+        Hooks.block_frame(address, length)
+    }
+    fn block_answer(&self, address: u32, length: usize, f: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        Hooks.block_answer(address, length, f)
+    }
+}
+
+fn prepare_answer(size: u16) -> Vec<u8> {
+    let mut a = vec![b'p'];
+    a.extend_from_slice(&size.to_le_bytes());
+    line(&a)
+}
+
+#[test]
+fn an_accepted_prepare_answer_reports_its_size_under_the_named_bound_once() {
+    let mut m = PreparedRead::read(&proto(), Bounded).unwrap();
+    m.start(0);
+    assert_eq!(m.take_answer_bound(), None, "nothing before the answer");
+    let batch = m.feed(&prepare_answer(40), 1);
+    assert!(batch.iter().any(|a| matches!(a, Action::Send(_))));
+    // reported with the batch that holds the first block request, and taken once
+    assert_eq!(m.take_answer_bound(), Some(("image_length", 40)));
+    assert_eq!(m.take_answer_bound(), None);
+}
+
+#[test]
+fn two_reports_of_one_bound_keep_the_smaller_value_in_either_order() {
+    for (first, second) in [(30, 50), (50, 30)] {
+        let mut core = crate::machine::Core::new(proto());
+        core.report_answer_bound("image_length", first);
+        core.report_answer_bound("image_length", second);
+        assert_eq!(core.take_answer_bound(), Some(("image_length", 30)));
+        assert_eq!(core.take_answer_bound(), None);
+    }
+}
+
+#[test]
+fn a_report_of_another_bound_replaces_the_first() {
+    let mut core = crate::machine::Core::new(proto());
+    core.report_answer_bound("image_length", 30);
+    core.report_answer_bound("other", 50);
+    assert_eq!(core.take_answer_bound(), Some(("other", 50)));
+}
+
+#[test]
+fn hooks_that_name_no_bound_report_nothing() {
+    let mut m = machine();
+    m.start(0);
+    m.feed(&prepare_answer(40), 1);
+    assert_eq!(m.take_answer_bound(), None);
+    let (_, end) = run(&mut machine(), radio(40, Some(1)));
+    assert!(matches!(end, Action::Done(Outcome::Image(_))));
+}
+
+#[test]
+fn a_refused_prepare_answer_or_a_size_outside_the_limits_reports_nothing() {
+    for answer in [
+        prepare_answer(7),
+        prepare_answer(61),
+        line(b"x"),
+        line(b"p"),
+    ] {
+        let mut m = PreparedRead::read(&proto(), Bounded).unwrap();
+        m.start(0);
+        let batch = m.feed(&answer, 1);
+        assert!(batch.iter().any(|a| matches!(a, Action::Failed(_))));
+        assert_eq!(m.take_answer_bound(), None);
+    }
+}
+
 #[test]
 fn a_short_size_field_or_a_bad_answer_fails() {
     let mut r = |_: &[u8]| Some((line(b"p"), 1));
@@ -298,6 +382,46 @@ fn the_loader_refuses_each_member_below_schema_1_1_0() {
     }
 }
 
+/// Schema 1.3.0 admits a connect step and a discard window that the machine does not run yet (issue 492): they are
+/// refused at load, never ignored, whatever version the dictionary declares.
+#[test]
+fn the_loader_refuses_the_members_that_the_machine_does_not_run() {
+    for version in ["1.2.0", "1.3.0"] {
+        // a declaration without them loads as before
+        for members in [json!({}), moded()] {
+            assert!(load(version, &members).is_ok(), "{version}");
+        }
+        for (members, named) in [
+            (json!({"connect_step": "d_enter"}), "connect_step"),
+            (json!({"discard_ms": 1}), "discard_ms"),
+            (json!({"discard_ms": 1000}), "discard_ms"),
+            (
+                json!({"connect_step": "d_enter", "discard_ms": 50}),
+                "connect_step",
+            ),
+        ] {
+            let mut with_mode = moded();
+            with_mode
+                .as_object_mut()
+                .unwrap()
+                .extend(members.as_object().unwrap().clone());
+            for d in [&members, &with_mode] {
+                let m = refusal(load(version, d));
+                assert!(
+                    m.starts_with(&format!("prepared_read: {named} is declared"))
+                        && m.contains("does not run")
+                        && m.contains("issue 492"),
+                    "{version}: {m}"
+                );
+            }
+        }
+        for wrong in [json!({"discard_ms": 0}), json!({"discard_ms": 1001})] {
+            let m = refusal(load(version, &wrong));
+            assert!(m.contains("does not follow protocol.schema.json"), "{m}");
+        }
+    }
+}
+
 /// Hooks with an enter frame and a leave frame.
 struct Moded;
 
@@ -321,7 +445,12 @@ impl PreparedHooks for Moded {
         Some(line(b"E"))
     }
     fn enter_answer(&self, f: &[u8]) -> Result<(), AnswerError> {
-        (f == b"e\n").then_some(()).ok_or(AnswerError::Nak)
+        match f {
+            b"e\n" => Ok(()),
+            b"c\n" => Err(AnswerError::Checksum),
+            b"u\n" => Err(AnswerError::Unexpected),
+            _ => Err(AnswerError::Nak),
+        }
     }
     fn leave_frame(&self) -> Option<Vec<u8>> {
         Some(line(b"L"))
@@ -366,7 +495,7 @@ fn the_enter_frame_comes_first_and_the_modes_follow_the_run() {
     let first = m.start(0);
     assert!(matches!(first[0], Action::Configure(_)));
     assert_eq!(sends(&first), vec![line(b"E")]);
-    assert_eq!(m.mode(), Mode::NotEntered);
+    assert_eq!(m.mode(), Mode::Entering);
     let second = m.feed(&line(b"e"), 10);
     assert_eq!(sends(&second), vec![line(b"P")]);
     assert_eq!(m.mode(), Mode::Entered);
@@ -418,6 +547,26 @@ fn a_refused_enter_answer_ends_the_run_without_prepare_or_blocks() {
     assert_eq!(sent, vec![line(b"E")]);
     assert_eq!(failed(&end), (Reason::Nak, "d_enter".to_string(), None));
     assert_eq!(m.mode(), Mode::NotEntered);
+}
+
+#[test]
+fn an_uncertain_enter_ending_leaves_the_mode_at_entering_and_sends_nothing_more() {
+    // R10.23: a checksum error, an unexpected answer, a silent radio: the mode stays entering
+    for (answer, reason) in [
+        (&b"c"[..], Reason::Checksum),
+        (&b"u"[..], Reason::UnexpectedAnswer),
+    ] {
+        let mut m = moded_machine(&moded());
+        let (sent, end) = run(&mut m, moded_radio(answer, b"l", 1));
+        assert_eq!(sent, vec![line(b"E")]);
+        assert_eq!(failed(&end), (reason, "d_enter".to_string(), None));
+        assert_eq!(m.mode(), Mode::Entering);
+    }
+    let mut m = moded_machine(&moded());
+    let (sent, end) = run(&mut m, |_: &[u8]| None);
+    assert_eq!(sent, vec![line(b"E")]);
+    assert_eq!(failed(&end), (Reason::Timeout, "d_enter".to_string(), None));
+    assert_eq!(m.mode(), Mode::Entering);
 }
 
 #[test]

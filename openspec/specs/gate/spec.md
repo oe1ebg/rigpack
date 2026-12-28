@@ -106,6 +106,10 @@ Tests: crates/rigpack-proto/src/gate/frame.rs, crates/rigpack-io/src/transport.r
 - **WHEN** code tries to hand raw bytes, not a value that the gate created, to a transport
 - **THEN** the code does not compile
 
+#### Scenario: A reported answer bound never makes a gate admit a refused frame
+- **WHEN** a machine reports an answer bound for a session and the session core rebuilds the gate of that session
+- **THEN** the rebuilt gate admits no frame that the gate before it refused
+
 ### Requirement: R9.9 Gate coverage
 The Rust gate and the write policy SHALL have 100% line and region coverage, and the Python twin SHALL have 100% branch coverage, as `tools/coverage_floors.json` enforces. See invariant 10 of [docs/SAFETY.md](../../../docs/SAFETY.md).
 

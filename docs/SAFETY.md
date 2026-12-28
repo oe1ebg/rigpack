@@ -103,8 +103,8 @@ and the number of frames, none of them sent). The reconnect before the read-back
 
 Once a session has entered the radio's mode, the session core sends the pack's declared leave frame once after any
 error, interrupt or disconnect. This holds for the read, verify (read-back) and write sessions and for every other
-session that runs on the core. The machine reports its mode (not entered, entered, leaving or left; the default is no
-mode) and builds the leave frame; the pack's protocol declares it, so the protocol schema does not change.
+session that runs on the core. The machine reports its mode (not entered, entering, entered, leaving or left; the
+default is no mode) and builds the leave frame; the pack's protocol declares it, so the protocol schema does not change.
 
 - The leave frame is a gated frame of the session's own path: the read-path gate on a read path, the write-path gate
   (which admits the read path) on the write path. No gate rule, allowlist, write set or gate semantics changed. A frame
@@ -123,8 +123,21 @@ mode) and builds the leave frame; the pack's protocol declares it, so the protoc
   error does not say that the image was installed. A lost answer to the last write block has the same effect: the run
   ends with an error, the leave frame is sent and there is no read-back. After such an error, read the radio to see
   which image it holds.
-- No leave is sent when the mode was never entered: a failure before the enter frame, an enter that was refused, or a
-  machine without a mode.
+- A possibly entered mode gets one leave frame too (R10.23), but only when the machine reports the mode entering. Of the
+  kit's machines only the prepared read with an enter step does (the read modes `prepared` and `prepared-announced`): it
+  reports entering from the batch with its enter frame until it takes the enter answer. A machine that a pack builds
+  itself must report entering to get this leave. When the session ends in that mode (a lost or short answer, a
+  checksum error, an unexpected answer, a disconnect or an interrupt) and the core handed the enter frame to the link,
+  the radio may be in its mode, so the core sends the declared leave frame once, by the same path. The first error stays
+  the reported error. The core starts no subscription in the mode entering and sends no cancel frame for it. Nothing is
+  retried, no link is reopened and no second enter frame is sent. No run-time option enables or disables this rule.
+- No leave is sent when the mode was never entered: a failure before the enter frame was handed to the link, an enter
+  frame that the gate refused, a clear refusal (the enter hook answers with a Nak), or a machine without a mode.
+- No leave is sent either after a lost, short or unusable enter answer when the machine does not report entering,
+  although the radio may be in its mode. This holds for the diagnostic read, which reports no mode, and for every
+  machine of a pack that reports its mode only as not entered until the enter answer is accepted: the plain read (also
+  as the backup and the read-back of a write), the grown read, identify, the live get, the live set and the write. After
+  such an error, check the radio before the next session.
 - After a disconnect the driver hands the same link only the cancel frames of a subscribing read session (section
   "Event subscriptions") and then the leave frame, each once. Without subscriptions the leave frame is the only frame.
   The machine's own frames after a disconnect are still never sent (`write-disconnected` and `send-after-disconnect`
@@ -170,10 +183,13 @@ mode) and builds the leave frame; the pack's protocol declares it, so the protoc
   constructors of the step module are thin adapters. An interrupt from a binding sends only the leave frame (and the
   remaining read-back of a sent write) and no other frame, and no gate, allowlist, write set or write policy changes.
   The diagnostic, record, file and device-info reads are not interrupted by a binding.
-- The CLI binary turns Ctrl-C into the same handle for `identify`, `read`, `write` and `restore` (tokio's signal
-  support on a thread of its own, no unsafe code). The command ends with the driver error `interrupted` (or
-  `live-interrupted` in the live-set step of a restore) and the exit code of the shared table. Other subcommands and
-  the MCP server keep the default Ctrl-C behavior.
+- The CLI binary turns Ctrl-C into the same handle for `identify`, `read`, `write`, `restore`, `report` and the product
+  subcommands that declare `Extension::opens_radio` (ADR 0054; tokio's signal
+  support on a thread of its own, no unsafe code). The subcommand is the first argument that does not start with a
+  hyphen, so `--json` may stand before it. The command ends with the driver error `interrupted` (or
+  `live-interrupted` in the live-set step of a restore) and the exit code of the shared table. An extension takes
+  Ctrl-C only at a progress point of an interruptible driver entry. Other subcommands (the side-read commands among
+  them) and the MCP server keep the default Ctrl-C behavior.
 
 | Error code | Meaning |
 | --- | --- |
@@ -336,6 +352,31 @@ the same batch included, is gated with it, so a data frame that ends beyond the 
   bound is never added.
 - It is scoped to one write session. The backup, the read-back and any later run use the pack's static session.
 - It changes no gate rule and no gate semantics: the static session is the pack's, compiled in.
+
+### Run-time narrowing by an answer on the read path
+
+A machine can report that an answer it accepted announces a value for a named session bound (`Machine::take_answer_bound`,
+R10.22, ADR 0055). The kit's prepared read reports the size of its accepted prepare answer under the bound that the
+pack's `PreparedHooks::size_bound` names; the default names none, and then nothing is reported. The session core asks
+the machine after each answer, only on a read path. When a value is reported, the core rebuilds the read gate of that
+session from the pack's static session with the bound set to the smaller of the bound in force and the value. Every
+later frame of the session, the rest of the same batch included, is gated with it, so a block read that ends beyond the
+announced size is refused (`gate-refused`, `BoundExceeded` on that bound) and nothing of its batch is sent.
+
+- It only narrows. A value above the bound in force changes nothing and the session goes on; a bound the static
+  session lacks is never added. A second value only narrows further.
+- It is scoped to one read session (the backup and the read-back of a write run included). The next session and the
+  next run use the pack's static session. The new gate keeps the target, the opt-ins, the subscriptions and the
+  per-run secret marker of the session.
+- Only the pack's compiled code names the bound, and only an answer that the gate admitted and the machine accepted
+  supplies the value. No caller, binding, MCP client, configuration or environment can name a bound or a value.
+- It changes no gate rule: deny still wins, the read path still admits only the `read_allowlist`, and a write frame on
+  a read path stays refused.
+- On the write path only the pack's `announced` hook narrows a bound (see above). A machine's report narrows nothing there.
+- An identify session and each restart probe of a restore run keep the read-path gate of the empty session (no
+  opt-in, no target, no bounds) after a report, never the pack's normal read gate. The rate-search probe session
+  ignores a report too.
+- Two reports of one bound before the core takes the report keep the smaller value.
 
 ### Partial write (P8)
 

@@ -1,6 +1,6 @@
 //! A test extension through the entry point, and the usage refusals of the radio subcommands.
 
-use rigpack_cli::{ArgSpec, Call, CommandSpec, Extension, ValueType, NOT_IMPLEMENTED};
+use rigpack_cli::{ArgSpec, Call, CommandSpec, Extension, RadioIo, ValueType, NOT_IMPLEMENTED};
 
 use crate::common::{cli, files, s, Dir};
 
@@ -22,6 +22,55 @@ impl Extension for Hello {
         let n = call.values.one("name").unwrap_or_default();
         let _ = writeln!(call.out, "hello {n} {}", call.json);
         5
+    }
+}
+
+static HELLO_READ_SPEC: CommandSpec = CommandSpec {
+    name: "hello-read",
+    help: "Read the toypacket radio through the built-in read",
+    args: &[
+        ArgSpec::positional("model", ValueType::Text, "Model"),
+        ArgSpec::positional("out", ValueType::Text, "Image file"),
+        ArgSpec::positional("backup-dir", ValueType::Text, "Backup folder"),
+    ],
+    rest: false,
+};
+
+/// An extension that opens a radio (SPEC R13.14): `run_radio` hands the `RadioIo` of the run, with its interrupt
+/// handle, to the built-in read, an interruptible driver entry.
+pub struct HelloRead;
+pub static HELLO_READ: HelloRead = HelloRead;
+
+impl Extension for HelloRead {
+    fn command(&self) -> &CommandSpec {
+        &HELLO_READ_SPEC
+    }
+    fn run(&self, call: &mut Call) -> u8 {
+        let _ = writeln!(call.err, "hello-read needs a radio");
+        NOT_IMPLEMENTED
+    }
+    fn opens_radio(&self) -> bool {
+        true
+    }
+    fn run_radio(&self, call: &mut Call, io: &mut RadioIo) -> u8 {
+        let v = call.values;
+        let args: Vec<String> = [
+            "toykit",
+            "read",
+            "--json",
+            "--radio",
+            "toypacket",
+            "--model",
+            v.one("model").unwrap_or_default(),
+            "-o",
+            v.one("out").unwrap_or_default(),
+            "--backup-dir",
+            v.one("backup-dir").unwrap_or_default(),
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        rigpack_cli::run_with(&crate::common::PRODUCT, &args, io, call.out, call.err)
     }
 }
 

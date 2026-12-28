@@ -337,3 +337,77 @@ Tests: crates/rigpack-proto/src/tests/preserve.rs, crates/rigpack-proto/src/test
 #### Scenario: The excepted parts are not compared
 - **WHEN** a hook differs from the dictionary only in the layout of `Readback`, in the resolved marker position or in the frame layouts of an operator slot or of a `request_write` declaration, or its `model_access` hook returns another model status
 - **THEN** the check does not refuse the run for that difference
+
+### Requirement: R10.22 An accepted answer narrows a read-path session bound
+An accepted answer that announces a value for a named bound SHALL narrow that bound for the rest of the read session (ADR 0055).
+
+Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/tests/driver.rs, crates/rigpack-io/src/driver/unlock_tests.rs, crates/rigpack-io/src/driver/restore_tests.rs, packs/toyclone/src/tests.rs, crates/rigpack-io/tests/integration/answer_bound.rs, crates/rigpack-io/tests/integration/prepared_read.rs
+
+#### Scenario: An answer narrows the bound
+- **WHEN** a read session with the static bound N receives an accepted answer that announces M below N, and a block read that ends beyond M follows
+- **THEN** the session ends with `gate-refused` (`BoundExceeded` on that bound) and the frame is not sent, while a block read that ends at M is sent
+
+#### Scenario: An answer never widens a bound
+- **WHEN** an accepted answer announces a value above the bound in force, or names a bound that the static session lacks
+- **THEN** the gate admits and refuses the same frames as before and the session goes on
+
+#### Scenario: A second announcement only narrows
+- **WHEN** a second answer announces a larger value than the first
+- **THEN** the bound stays at the first value
+
+#### Scenario: Two announcements in one receive keep the smaller value
+- **WHEN** a machine reports the same bound twice before the session core takes the report, in either order
+- **THEN** the taken report holds the smaller value
+
+#### Scenario: The narrowed bound gates the rest of the batch
+- **WHEN** an answer that announces a bound arrives in one batch with the next frames of the machine
+- **THEN** the narrowed bound also gates the rest of that batch
+
+#### Scenario: Identify and the restart probe keep the empty-session gate
+- **WHEN** the machine of an identify session or of a restore restart probe reports an answer bound
+- **THEN** the rebuilt gate is the read-path gate of the empty session again, never the pack's normal read gate, and a block read is refused with `gate-refused` and is not sent
+
+#### Scenario: Only a read-path session narrows
+- **WHEN** the machine of a rate-search probe session or of a write path reports an answer bound
+- **THEN** the gate admits and refuses the same frames as without the report
+
+#### Scenario: The narrowing lasts for one session
+- **WHEN** a session narrowed a bound and the next read session of the run starts
+- **THEN** the next session runs behind the pack's static session, and an unlocking session still admits its re-lock frame after a narrowing
+
+#### Scenario: The narrowed gate keeps the session inputs
+- **WHEN** the gate is rebuilt after an answer
+- **THEN** it keeps the target, the opt-ins (including the extra read-only opt-in), the subscriptions and the per-run secret marker of that session, and only the pack's compiled code (`PreparedHooks::size_bound`, default none) names the bound
+
+#### Scenario: The prepared read reports its size
+- **WHEN** the hooks of a prepared read name a bound and the prepare answer is accepted
+- **THEN** the machine reports the size under that bound once; with no bound named, or with a refused answer or a size outside the limits, it reports nothing
+
+#### Scenario: The write path is unchanged
+- **WHEN** a write-path machine reports an answer bound
+- **THEN** the write gate admits the same frames as before, and only the pack's `announced` hook narrows a write-path bound
+
+### Requirement: R10.23 An uncertain enter outcome sends the leave frame
+When a session ends in mode entering and the core handed a machine frame to the link in that mode, it SHALL send the declared leave frame exactly once by the leave path, else none. It SHALL never retry it or reopen a link. The error code SHALL stay. No binding, client or run-time option SHALL enable, disable or widen this. See docs/SAFETY.md.
+
+Tests: crates/rigpack-io/src/driver/leave_tests.rs, crates/rigpack-io/src/driver/side_read_tests.rs, crates/rigpack-proto/src/tests/prepared_read.rs
+
+#### Scenario: A lost enter answer sends one leave frame
+- **WHEN** the enter frame was handed to the link and its answer times out
+- **THEN** one leave frame is sent on the read path, with the timeout of the leave step; the error stays `timeout` and the outcome is recorded in the leave member
+
+#### Scenario: A machine failure, a disconnect or an interrupt while entering
+- **WHEN** the link fails the send of the enter frame, the enter answer fails its check, the link disconnects while the answer is awaited, or an interrupt is taken while the mode is entering
+- **THEN** the core hands one leave frame to the same link (unsent when the link stays gone) and the error stays as it was
+
+#### Scenario: An unsent enter frame gets no leave frame
+- **WHEN** the gate refuses the enter frame, or the session ends before the enter frame is handed to the link
+- **THEN** no leave frame is sent and the error is the gate refusal or the earlier failure
+
+#### Scenario: The gate checks the leave frame
+- **WHEN** the gate of the read path refuses the leave frame after an uncertain enter outcome
+- **THEN** the leave outcome is refused, no bytes are sent and the first error stays
+
+#### Scenario: No subscribe and no cancel while entering
+- **WHEN** the mode is entering
+- **THEN** the core starts no subscribe frame and sends no cancel frame, and the leave frame is not retried

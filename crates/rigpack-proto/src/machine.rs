@@ -45,14 +45,22 @@ pub trait Machine {
     fn take_events(&mut self) -> Vec<Event> {
         Vec::new()
     }
+    /// Takes the session bound that an answer the machine accepted announced since the last call, as `(bound, value)`
+    /// (R10.22, ADR 0055). The session core narrows that bound of a read-path session to the smaller of the bound in
+    /// force and the value, for the rest of that session. The pack's compiled code names the bound; the value comes
+    /// only from an accepted answer. The default reports nothing.
+    fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
+        None
+    }
     /// Where the machine is with the radio's mode (ADR 0033 WP14). The default is [`Mode::None`].
     fn mode(&self) -> Mode {
         Mode::None
     }
     /// The leave frame the session core sends once after a failure, an interrupt or a disconnect, when the mode is
-    /// [`Mode::Entered`], or when it is [`Mode::Leaving`] or [`Mode::Left`] and the ending drops the machine's own
-    /// leave frame unsent (R10.19). The core finds that frame by its bytes, so every call in a session returns the
-    /// same bytes, those of the machine's own leave frame. The default is none.
+    /// [`Mode::Entered`], when it is [`Mode::Entering`] and the enter frame was handed to the link (R10.23), or when it
+    /// is [`Mode::Leaving`] or [`Mode::Left`] and the ending drops the machine's own leave frame unsent (R10.19). The
+    /// core finds that frame by its bytes, so every call in a session returns the same bytes, those of the machine's
+    /// own leave frame. The default is none.
     fn leave_frame(&self) -> Option<LeaveFrame> {
         None
     }
@@ -111,6 +119,9 @@ pub enum Mode {
     None,
     /// The machine has a mode and has not entered it (before the enter frame, or the enter was refused).
     NotEntered,
+    /// The enter frame is out and its answer has not been taken: the radio may or may not be in its mode (R10.23). It
+    /// ends as `Entered` (accepted answer) or `NotEntered` (a clear refusal, Nak). Any other ending leaves it here.
+    Entering,
     /// The mode was entered and the machine has not sent its own leave frame.
     Entered,
     /// The machine is leaving by its own leave frame and has no accepted answer yet. Once the core handed that frame to
@@ -259,9 +270,27 @@ pub struct Core {
     /// The key of the framing of the answer in force.
     framing: String,
     events: Vec<Event>,
+    /// The session bound that an accepted answer announced, not yet taken (R10.22).
+    answer_bound: Option<(&'static str, u64)>,
 }
 
 impl Core {
+    /// Report that an accepted answer announces `value` for the session bound `bound` (R10.22). The session core
+    /// takes it through [`Machine::take_answer_bound`]. A second report of the same bound before the take keeps
+    /// the smaller value, so two announcements in one receive never widen the bound; a report of another bound
+    /// replaces the first.
+    pub fn report_answer_bound(&mut self, bound: &'static str, value: u64) {
+        self.answer_bound = match self.answer_bound {
+            Some((name, old)) if name == bound => Some((bound, old.min(value))),
+            _ => Some((bound, value)),
+        };
+    }
+
+    /// Take the reported answer bound, once.
+    pub fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
+        self.answer_bound.take()
+    }
+
     /// A core for a protocol.
     pub fn new(protocol: Protocol) -> Core {
         let rate = protocol.transport.as_ref().map_or(0, |t| t.rate);
@@ -275,6 +304,7 @@ impl Core {
             copies: StartCopies::default(),
             framing: String::new(),
             events: Vec::new(),
+            answer_bound: None,
             started: false,
             done: false,
             framer: None,
@@ -550,6 +580,10 @@ impl<T: Flow> Machine for T {
 
     fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.core().events)
+    }
+
+    fn take_answer_bound(&mut self) -> Option<(&'static str, u64)> {
+        self.core().take_answer_bound()
     }
 
     fn take_repeat(&mut self) -> Option<Repeat> {
