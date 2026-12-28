@@ -339,7 +339,7 @@ Tests: crates/rigpack-proto/src/tests/preserve.rs, crates/rigpack-proto/src/test
 - **THEN** the check does not refuse the run for that difference
 
 ### Requirement: R10.22 An accepted answer narrows a read-path session bound
-An accepted answer that announces a value for a named bound SHALL narrow that bound, never raise or add one, for the rest of the read session, the rest of the same batch included (ADR 0054). Two announcements of one bound before the session core takes the report SHALL keep the smaller value. An identify session and each restart probe of a restore run SHALL keep the read-path gate of the empty session after a report, and the rate-search probe session and the write path SHALL ignore it.
+An accepted answer that announces a value for a named bound SHALL narrow that bound, never raise or add one, for the rest of the read session, the rest of the same batch included (ADR 0054). Two announcements of one bound SHALL keep the smaller value. Identify and each restart probe SHALL keep the empty-session gate. The rate-search probe and the write path SHALL ignore the report.
 
 Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/tests/driver.rs, crates/rigpack-io/src/driver/unlock_tests.rs, crates/rigpack-io/src/driver/restore_tests.rs, packs/toyclone/src/tests.rs, crates/rigpack-io/tests/integration/answer_bound.rs, crates/rigpack-io/tests/integration/prepared_read.rs
 
