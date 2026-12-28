@@ -154,13 +154,13 @@ impl Format for TpNamed {
                     .collect(),
             };
             for (i, entry) in entries.into_iter().enumerate() {
-                codec.encode_record(
-                    rec,
-                    entry,
-                    &mut buf,
-                    r.offset + i * size,
-                    rigpack_codec::EncodeOptions::STRICT,
-                )?;
+                let at = r.offset + i * size;
+                let opts = rigpack_codec::EncodeOptions::STRICT;
+                if r.count.is_some() {
+                    codec.encode_entry(rec, sec, i, entry, &mut buf, at, opts)?;
+                } else {
+                    codec.encode_record(rec, entry, &mut buf, at, opts)?;
+                }
             }
         }
         Ok(buf)

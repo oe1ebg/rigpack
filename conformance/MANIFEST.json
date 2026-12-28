@@ -2214,8 +2214,8 @@
    "size": 1734
   },
   "toyclone/template/refused_layout/case.json": {
-   "sha256": "f43dbd4e0999ca5b90b3a31f2f3fced92e9e03d739383b1137d67e7f704be12f",
-   "size": 131
+   "sha256": "5be95a68936ec0f6a432d1ee3af29c2806f5f840a71716dc475e3f3f43a97749",
+   "size": 117
   },
   "toyclone/template/refused_layout/document.json": {
    "sha256": "32bb63103ac819679fcb682a26864a16468938067261a72f48ed8baff880f976",
@@ -2226,8 +2226,8 @@
    "size": 1734
   },
   "toyclone/template/refused_model/case.json": {
-   "sha256": "bf678d0a5c0272f916850fb4b35d6ffc149a6da3df175b83fe23fc417194bd76",
-   "size": 128
+   "sha256": "79f2b3324045ed1717bdbe794e436fef27582b1b838a7f59c240b09b4938258d",
+   "size": 108
   },
   "toyclone/template/refused_model/document.json": {
    "sha256": "7449d94cef93c9602e8f49d4daffea53aad75a9f10a1b1882a1b9ce0611ca9fb",
@@ -2238,8 +2238,8 @@
    "size": 1734
   },
   "toyclone/template/refused_size/case.json": {
-   "sha256": "971f5cad5fa395e03f31e2bfe138a572cd42f3ac4b09ec5f0e6a65e4ed0d4d88",
-   "size": 133
+   "sha256": "e25c1d525f5428b05cfbd8b9b104df0e97ca8405b55cbf82fd9595199d8285ff",
+   "size": 113
   },
   "toyclone/template/refused_size/document.json": {
    "sha256": "475c6d124842a971494399d9d32f0471cdc8c599518d0bc7218f2c7d75c8d890",

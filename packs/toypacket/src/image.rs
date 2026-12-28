@@ -573,7 +573,15 @@ pub fn encode(codec: &Codec, doc: &Value) -> Result<Vec<u8>> {
     let mut offset = dir_end;
     for (i, (p, entry)) in plans.iter().zip(dir).enumerate() {
         let at = head + i * esize;
-        codec.encode_record("tp.dir_entry", entry, &mut buf, at, EncodeOptions::STRICT)?;
+        codec.encode_entry(
+            "tp.dir_entry",
+            "directory",
+            i,
+            entry,
+            &mut buf,
+            at,
+            EncodeOptions::STRICT,
+        )?;
         put_number(spec, "tp.dir_entry.offset", &mut buf, at, offset)?;
         put_number(spec, "tp.dir_entry.count", &mut buf, at, p.items.len())?;
         for (k, item) in p.items.iter().enumerate() {

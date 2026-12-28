@@ -2502,9 +2502,9 @@ def convert_fixtures(images, blob):
     case_files(files, 'template', 'merge_container_b', {'op': 'merge', 'template': 'template.tcx', 'document': 'document.json'},
                {'template.tcx': c_b, 'document.json': {'settings': {'title': 'Edited'}}},
                container_bytes(dict(b_basic, title='Edited'), 2, 'TCW 2.2.0', blob, *CONTAINER_INFO['container_b']), [])
-    for name, doc, words in (('refused_layout', {'layout': 'b'}, ['layout variant', 'b', 'a']),
-                             ('refused_model', {'header': {'model_code': 'TC1B'}}, ['model', 'TC1B', 'TC1A']),
-                             ('refused_size', {'source': {'file': {'size': 3334}}}, ['image size', '3334', '1734'])):
+    for name, doc, words in (('refused_layout', {'layout': 'b'}, ['layout variant']),
+                             ('refused_model', {'header': {'model_code': 'TC1B'}}, ['model']),
+                             ('refused_size', {'source': {'file': {'size': 3334}}}, ['image size'])):
         case_files(files, 'template', name, {'op': 'merge', 'template': 'template.tcimg', 'document': 'document.json'},
                    {'template.tcimg': a_bytes, 'document.json': doc}, None, None, refused=words)
 

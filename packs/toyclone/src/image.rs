@@ -216,7 +216,11 @@ pub fn encode_part(
         };
         for (i, entry) in entries.into_iter().enumerate() {
             let at = base + r.offset + stored_index(r, i) * size;
-            codec.encode_record(rec, entry, buf, at, opts)?;
+            if r.count.is_some() {
+                codec.encode_entry(rec, sec, i, entry, buf, at, opts)?;
+            } else {
+                codec.encode_record(rec, entry, buf, at, opts)?;
+            }
             // records that share a section (the container) must not both take the section's `unknown_hex`
             let has_residual = codec
                 .spec
