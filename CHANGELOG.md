@@ -4,6 +4,13 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **apply:** repair of `Kit::apply` (ADR 0053, issue 477). A table secret goes to an entry only when it is certain which
+  base entry it came from, else apply is refused; one changed entry keeps its secret with the note `secret-kept`. The
+  batch check reads references in the numbering of the result and never changes a reference that the configuration
+  names. Apply refuses a liveness list, a missing model and every edit that it would drop. No text holds a secret or a
+  personal value. `channels_delete` keeps each secret with its entry. This closes a secret leak: in the tag v0.2.0 a
+  delete that shifts a table restored secrets by path, so a secret could go to another entry.
+
 - **cli:** `report` writes one support report file for a pack developer, from a radio file or from one read-only
   session with a radio (schema `support_report`): versions, identity, public device-info entries, check findings
   without texts, unseen undecoded ranges, unexplained frames and the exchange log, with no frame bytes, secrets,

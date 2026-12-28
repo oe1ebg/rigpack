@@ -409,3 +409,70 @@ fn a_batch_checks_the_limits_of_a_table_against_its_result() {
         "{findings:?}"
     );
 }
+
+// ---------------------------------------------------------------------------------------------- places of entries
+
+fn path(p: &[&str]) -> Vec<String> {
+    p.iter().map(|s| (*s).to_owned()).collect()
+}
+
+#[test]
+fn the_engine_tracks_the_entry_that_each_place_of_the_result_comes_from() {
+    let spec = crate::testkit::demo_spec();
+    let loc = Locator::new(spec, &[]);
+    let mut e = Engine::new(spec, engine_doc(1), &loc);
+    assert!(
+        e.origins().is_empty(),
+        "a table that no edit shifted is not tracked"
+    );
+    e.apply(&delete(0)).unwrap();
+    assert_eq!(e.origins()["demo.channels"], vec![Some(1), Some(2)]);
+    e.apply(&add("demo.channels", Some(1), json!({"name": "N"})))
+        .unwrap();
+    assert_eq!(e.origins()["demo.channels"], vec![Some(1), None, Some(2)]);
+    e.apply(&Edit::Move {
+        table: "demo.channels".into(),
+        from: 0,
+        to: 2,
+    })
+    .unwrap();
+    assert_eq!(e.origins()["demo.channels"], vec![None, Some(2), Some(1)]);
+    // the document before, at the places of the result: an added entry is null
+    let before = engine_doc(1);
+    let aligned = e.aligned(&before);
+    assert_eq!(aligned["channels"][0], Value::Null);
+    assert_eq!(aligned["channels"][1]["name"], "C");
+    assert_eq!(aligned["channels"][2]["name"], "B");
+}
+
+#[test]
+fn a_path_follows_the_entry_that_shifts_and_goes_with_a_removed_entry() {
+    use crate::edit::{shifted, Shift};
+    let list = path(&["channels"]);
+    let at = |p: &[&str], s: Shift| shifted(&path(p), &list, s);
+    assert_eq!(
+        at(&["channels", "2", "x"], Shift::Remove(0)),
+        Some(path(&["channels", "1", "x"]))
+    );
+    assert_eq!(at(&["channels", "0", "x"], Shift::Remove(0)), None);
+    assert_eq!(
+        at(&["channels", "1"], Shift::Insert(1)),
+        Some(path(&["channels", "2"]))
+    );
+    assert_eq!(
+        at(&["channels", "0"], Shift::Insert(1)),
+        Some(path(&["channels", "0"]))
+    );
+    assert_eq!(
+        at(&["channels", "0"], Shift::Move { from: 0, to: 2 }),
+        Some(path(&["channels", "2"]))
+    );
+    assert_eq!(
+        at(&["channels", "2"], Shift::Move { from: 0, to: 2 }),
+        Some(path(&["channels", "1"]))
+    );
+    assert_eq!(
+        at(&["settings", "level"], Shift::Remove(0)),
+        Some(path(&["settings", "level"]))
+    );
+}

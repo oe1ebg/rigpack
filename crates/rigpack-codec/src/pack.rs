@@ -490,8 +490,10 @@ impl Kit {
         if !edits.is_empty() {
             mask::drop_seeds(spec, &mut engine.doc);
         }
+        // a secret stays with its entry when the entries move
+        let kept = parsed.secrets().follow(spec, engine.origins());
         let options = ImportOptions {
-            secrets: secrets::SecretsSource::Original(parsed.secrets()),
+            secrets: secrets::SecretsSource::Original(kept.clone()),
             ..ImportOptions::default()
         };
         let bytes = self.import(&engine.doc, &options).map_err(|_| {
@@ -502,6 +504,7 @@ impl Kit {
             document: engine.doc,
             bytes,
             notes,
+            secrets: kept,
         }))
     }
 

@@ -337,3 +337,16 @@ The apply rule. Each scenario is proposed text.
   residual that they name.
 - A user needs a base image to apply a configuration.
 - A deleted entry leaves its values in the image as a stale slot.
+
+## Amendment 2026-12-28
+
+Owner decisions after the repair of `Kit::apply` (issue 477). The decision above does not change.
+
+- A secret goes to an entry only when it is certain which base entry it came from.
+- One changed entry of a table by position keeps the secret of its place, with the note `secret-kept` (no value in the note).
+- A delete may move a locked value only when it is unchanged or the default.
+- When the rules meet, the result is refused. It never gives an entry the secret of another entry.
+- References in the configuration count in the numbering of the result, after the deletes and adds of the configuration.
+- Extra rule for a table by position: when two or more base entries have equal non-secret values but different secrets, and the change adds, deletes or moves an entry of that table, apply refuses. An unchanged list of such entries is accepted and keeps every secret.
+- For slot tables and id tables the secret follows the identity. It is refused when the values of the entry equal another base entry and differ from its own base entry.
+- A member list keeps a redacted member's secret only when exactly one base member holds equal non-secret values and no base secret is claimed twice. Any other changed member list with redacted members is refused.

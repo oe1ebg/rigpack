@@ -106,7 +106,7 @@ impl Edit {
 }
 
 /// An applied edit.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Applied {
     /// The edited lossless document.
     pub document: Document,
@@ -114,6 +114,18 @@ pub struct Applied {
     pub bytes: Vec<u8>,
     /// What changed besides the edits themselves.
     pub notes: Vec<String>,
+    /// The secrets of the file, at the places of the entries after the edits.
+    pub(crate) secrets: crate::secrets::Secrets,
+}
+
+impl std::fmt::Debug for Applied {
+    /// The size of the file, never its bytes: they hold the secrets.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Applied")
+            .field("bytes", &format_args!("{} bytes", self.bytes.len()))
+            .field("notes", &self.notes)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The result of [`Kit::edit`](crate::Kit::edit).
@@ -350,6 +362,50 @@ pub struct Engine<'a> {
     fallbacks: Vec<(&'a RefDef, Path, i64)>,
     /// A batch (R21.7): rules that look at the result are checked when the batch ends, not after each edit.
     batch: Option<Batch>,
+    /// For each table whose entries moved (position and id identity): the entry of the document at the start that
+    /// each entry of the result comes from (`None`: added). A table that no edit changed has no item.
+    origins: BTreeMap<String, Vec<Option<usize>>>,
+}
+
+/// A change of the places of the entries of one list.
+#[derive(Clone, Copy)]
+pub(crate) enum Shift {
+    Insert(usize),
+    Remove(usize),
+    Move { from: usize, to: usize },
+}
+
+/// The path after `shift` of the list at `list`; `None` when the path lies in a removed entry.
+pub(crate) fn shifted(p: &[String], list: &[String], shift: Shift) -> Option<Path> {
+    let n = list.len();
+    if p.len() <= n || !p.starts_with(list) {
+        return Some(p.to_vec());
+    }
+    let Ok(i) = p[n].parse::<usize>() else {
+        return Some(p.to_vec());
+    };
+    let j = match shift {
+        Shift::Insert(at) => i + usize::from(i >= at),
+        Shift::Remove(at) => match i.cmp(&at) {
+            Ordering::Equal => return None,
+            Ordering::Greater => i - 1,
+            Ordering::Less => i,
+        },
+        Shift::Move { from, to } => {
+            if i == from {
+                to
+            } else if from < to && i > from && i <= to {
+                i - 1
+            } else if from > to && i >= to && i < from {
+                i + 1
+            } else {
+                i
+            }
+        }
+    };
+    let mut q = p.to_vec();
+    q[n] = j.to_string();
+    Some(q)
 }
 
 /// What a batch collects: the tables it changed, the referrers of deleted entries (a delete is checked when the
@@ -359,6 +415,8 @@ struct Batch {
     tables: BTreeSet<String>,
     pending: Vec<(String, Path, usize, String)>,
     written: Vec<Path>,
+    /// The entries that the batch added: their values are the caller's, in the numbering of the result.
+    added: Vec<Path>,
 }
 
 fn invalid(table: &str, what: impl std::fmt::Display) -> Error {
@@ -387,7 +445,62 @@ impl<'a> Engine<'a> {
             added: None,
             fallbacks: Vec::new(),
             batch: None,
+            origins: BTreeMap::new(),
         }
+    }
+
+    /// The entry of the document at the start that each entry of the table now holds (`None`: an added entry).
+    /// A table that no edit shifted is not in the map.
+    pub(crate) fn origins(&self) -> &BTreeMap<String, Vec<Option<usize>>> {
+        &self.origins
+    }
+
+    /// Start tracking the places of the entries of `t` (before its first shift).
+    fn track(&mut self, t: &TableDef) {
+        if !self.origins.contains_key(&t.key) {
+            let len = self.entries(t).map_or(0, Vec::len);
+            self.origins
+                .insert(t.key.clone(), (0..len).map(Some).collect());
+        }
+    }
+
+    /// The paths that a batch keeps follow the entries that shift.
+    fn shift_paths(&mut self, t: &TableDef, shift: Shift) {
+        let list = split(&t.path);
+        let Some(b) = self.batch.as_mut() else { return };
+        b.pending = std::mem::take(&mut b.pending)
+            .into_iter()
+            .filter_map(|(r, p, i, k)| shifted(&p, &list, shift).map(|p| (r, p, i, k)))
+            .collect();
+        for v in [&mut b.written, &mut b.added] {
+            *v = std::mem::take(v)
+                .into_iter()
+                .filter_map(|p| shifted(&p, &list, shift))
+                .collect();
+        }
+    }
+
+    /// The document `before` with the entries of the tables that shifted at the places of the result: the entry of
+    /// the result at a place is the entry of `before` that it comes from, and an added entry is null.
+    pub(crate) fn aligned(&self, before: &Value) -> Value {
+        let mut out = before.clone();
+        for (key, origin) in &self.origins {
+            let Some(t) = self.spec.table(key) else {
+                continue;
+            };
+            let path = split(&t.path);
+            let Some(old) = get(before, &path).and_then(Value::as_array) else {
+                continue;
+            };
+            let list: Vec<Value> = origin
+                .iter()
+                .map(|o| o.and_then(|i| old.get(i).cloned()).unwrap_or(Value::Null))
+                .collect();
+            if let Some(slot) = get_mut(&mut out, &path) {
+                *slot = Value::Array(list);
+            }
+        }
+        out
     }
 
     fn table(&self, key: &str) -> Result<&'a TableDef> {
@@ -554,6 +667,11 @@ impl<'a> Engine<'a> {
         // stay valid meanwhile
         let mut dropped: BTreeMap<(usize, Path, usize), (String, usize)> = BTreeMap::new();
         let mut fallbacks = Vec::new();
+        // the values of an entry that the batch added are the caller's, in the numbering of the result
+        let own: Vec<Path> = match (ev, self.batch.as_ref()) {
+            (Ev::Add { .. }, Some(b)) => b.added.clone(),
+            _ => Vec::new(),
+        };
         for r in refs {
             let Some(f) = spec.field(&r.field) else {
                 continue;
@@ -565,7 +683,8 @@ impl<'a> Engine<'a> {
                 let Some(node) = get(&self.doc, &p).cloned() else {
                     continue;
                 };
-                if !tag::applies_at(spec, r, &self.doc, &p) {
+                if !tag::applies_at(spec, r, &self.doc, &p) || own.iter().any(|a| p.starts_with(a))
+                {
                     continue;
                 }
                 let judged = r.on_delete == OnDelete::Fallback
@@ -706,7 +825,7 @@ impl<'a> Engine<'a> {
     /// (capacity, `min_live`) are checked against the result of the whole batch, not after each edit. The edits run
     /// in order. `before` is the document before the batch. A refusal leaves findings and the document half done.
     pub fn apply_batch(&mut self, edits: &[Edit], before: &Value) -> Result<()> {
-        self.batch = Some(Batch::default());
+        self.begin_batch();
         let run = (|| {
             for e in edits {
                 self.apply(e)?;
@@ -714,8 +833,22 @@ impl<'a> Engine<'a> {
                     return Ok(());
                 }
             }
-            self.batch_checks(before)
+            Ok(())
         })();
+        self.end_batch(before, run)
+    }
+
+    /// Start a batch: the edits that follow are checked together by [`Engine::end_batch`].
+    pub fn begin_batch(&mut self) {
+        self.batch = Some(Batch::default());
+    }
+
+    /// End a batch. `run` is what the edits gave; with no error and no finding, the checks of the result run.
+    pub fn end_batch(&mut self, before: &Value, run: Result<()>) -> Result<()> {
+        let run = match run {
+            Ok(()) if self.findings.is_empty() => self.batch_checks(before),
+            other => other,
+        };
         self.batch = None;
         run
     }
@@ -773,15 +906,14 @@ impl<'a> Engine<'a> {
                 let Some(v) = get(&self.doc, &p) else {
                     continue;
                 };
-                // a value that the engine renumbered is valid by construction; a value that a set wrote is checked
+                // a value that the engine renumbered is valid by construction; a value that a set wrote, or that lies
+                // in an added entry, is the caller's and is checked
                 let written = batch
                     .written
                     .iter()
+                    .chain(&batch.added)
                     .any(|w| w.starts_with(&p) || p.starts_with(w));
-                if !written
-                    || get(before, &p) == Some(v)
-                    || !tag::applies_at(spec, r, &self.doc, &p)
-                {
+                if !written || !tag::applies_at(spec, r, &self.doc, &p) {
                     continue;
                 }
                 let named: Vec<i64> = match v {
@@ -808,7 +940,9 @@ impl<'a> Engine<'a> {
             }
         }
         if self.findings.is_empty() {
-            self.eligible_rules(before);
+            // the entries of the result are judged against the same entries of the document before
+            let aligned = self.aligned(before);
+            self.eligible_rules(&aligned);
         }
         Ok(())
     }
@@ -1092,6 +1226,7 @@ impl<'a> Engine<'a> {
             l.push(slot as i64);
             l.sort_unstable();
             set_at(&mut self.doc, &live_path, int_list(l));
+            self.note_added(t, slot);
             self.new_entry_rules(t, slot);
             return Ok(());
         }
@@ -1143,13 +1278,28 @@ impl<'a> Engine<'a> {
         if has_index {
             entry["index"] = pos.into();
         }
+        self.track(t);
         if let Some(Value::Array(a)) = get_mut(&mut self.doc, &split(&t.path)) {
             a.insert(pos, entry);
         }
+        if let Some(o) = self.origins.get_mut(&t.key) {
+            o.insert(pos.min(o.len()), None);
+        }
+        self.shift_paths(t, Shift::Insert(pos));
+        self.note_added(t, pos);
         self.reindex(t);
         self.apply_event(t, Ev::Add { pos: pos as i64 }, (len + 1) as i64);
         self.new_entry_rules(t, pos);
         Ok(())
+    }
+
+    /// An entry of the batch's own: its values are checked when the batch ends.
+    fn note_added(&mut self, t: &TableDef, at: usize) {
+        let mut path = split(&t.path);
+        path.push(at.to_string());
+        if let Some(b) = self.batch.as_mut() {
+            b.added.push(path);
+        }
     }
 
     fn new_entry_rules(&mut self, t: &TableDef, at: usize) {
@@ -1222,8 +1372,17 @@ impl<'a> Engine<'a> {
                 &split(t.live.as_deref().unwrap_or_default()),
                 int_list(live),
             );
-        } else if let Some(Value::Array(a)) = get_mut(&mut self.doc, &split(&t.path)) {
-            a.remove(index);
+        } else {
+            self.track(t);
+            if let Some(Value::Array(a)) = get_mut(&mut self.doc, &split(&t.path)) {
+                a.remove(index);
+            }
+            if let Some(o) = self.origins.get_mut(&t.key) {
+                if index < o.len() {
+                    o.remove(index);
+                }
+            }
+            self.shift_paths(t, Shift::Remove(index));
         }
         self.reindex(t);
         let after = if t.identity == Identity::Slot {
@@ -1313,9 +1472,17 @@ impl<'a> Engine<'a> {
                 &split(t.live.as_deref().unwrap_or_default()),
                 int_list(l),
             );
-        } else if let Some(Value::Array(a)) = get_mut(&mut self.doc, &split(&t.path)) {
-            let e = a.remove(from);
-            a.insert(to, e);
+        } else {
+            self.track(t);
+            if let Some(Value::Array(a)) = get_mut(&mut self.doc, &split(&t.path)) {
+                let e = a.remove(from);
+                a.insert(to, e);
+            }
+            if let Some(o) = self.origins.get_mut(&t.key) {
+                let e = o.remove(from);
+                o.insert(to, e);
+            }
+            self.shift_paths(t, Shift::Move { from, to });
             self.reindex(t);
         }
         self.apply_event(

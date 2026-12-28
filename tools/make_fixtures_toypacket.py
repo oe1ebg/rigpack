@@ -1359,12 +1359,17 @@ def apply_fixtures(images):
     cfg = plain(d, db)
     cfg['lists'] = [e for e in cfg['lists'] if e['id'] != 2]
     cfg['lists'].append({'id': 9, 'name': 'Zeta', 'members': [2], 'priority': 0})
+    # the configuration names the home list after the delete (the numbering of the result)
+    refused_cfg = json.loads(json.dumps(cfg))
+    cfg['index']['home_list'] = 0
     d2 = clone(d)
     lists = [it for it in items_of(d2, 'lists') if it['id'] != 2] + [py_item(id=9, name='Zeta', members=[2])]
     lists.sort(key=lambda it: it['name'])
     d2 = with_items(d2, 'lists', lists)
     items_of(d2, 'index')[0]['home_list'] = 0
     case('t07_id_table_delete_and_add', 'base.tpimg', db, cfg, image_bytes(py_derive(d2)))
+    # t07b a reference that the configuration names is never changed by a delete policy: it names the deleted list
+    case('t07b_named_reference_to_a_deleted_entry', 'base.tpimg', db, refused_cfg, refused=['home_list'])
     # t08 7d a field of a record that the format finds at run time: a zone value; a list of another length is refused
     cfg = plain(a, ab)
     cfg['zones'][0]['name'] = 'Near'

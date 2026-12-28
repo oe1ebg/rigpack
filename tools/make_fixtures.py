@@ -2796,15 +2796,17 @@ def apply_fixtures(images, blob):
     chans = dict(A['channels'])
     chans[2] = dict(chans[2], offset_khz=0)
     case('15_unset_value_and_absent_keys', 'base.tcimg', ab, cfg, image_bytes(dict(A, channels=chans)))
-    # 7c, 7f a full export with unchanged values: tail keys, the source section and the liveness list are ignored
+    # 7c, 7f the configuration form of an export with unchanged values: tail keys and the source section are ignored
     cfg = plain_of(A)
     cfg['source']['file'] = {'size': len(ab), 'sha256': sha(ab)}
     cfg['settings']['scan_list_tail_hex'] = '1100000000'
-    cfg['slots']['used'] = A['used']
     case('07f_full_export_unchanged', 'base.tcimg', ab, cfg, ab,
-         [note('ignored', 'settings.scan_list_tail_hex', None, None, APPLY_NOTE_TEXT['ignored']['tail']),
-          note('ignored', 'slots.used', None, None, APPLY_NOTE_TEXT['ignored']['live']),
-          note('ignored', 'source.file', None, None, APPLY_NOTE_TEXT['ignored']['source'])])
+         [note('ignored', 'source.file', None, None, APPLY_NOTE_TEXT['ignored']['source']),
+          note('ignored', 'settings.scan_list_tail_hex', None, None, APPLY_NOTE_TEXT['ignored']['tail'])])
+    # the liveness list is a form of an export made before the configuration form: apply asks for a fresh export
+    cfg = plain_of(A)
+    cfg['slots']['used'] = A['used']
+    case('07f2_liveness_list_refused', 'base.tcimg', ab, cfg, refused=['slots.used'])
     # 7e a field that a structure region holds is not set: a changed value is refused, an equal one has no effect
     cfg = plain_of(A)
     cfg['header']['magic'] = 'XXXX'
