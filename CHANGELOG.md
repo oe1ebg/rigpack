@@ -4,6 +4,13 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **errors:** an error no longer quotes file content (R20.10). Import and build name the document key path with the list
+  entry (for example `channels[3].name`), the reason and the sizes, never the value. The same holds for capture text,
+  transcript, pcapng, YAML and secrets documents. v0.2.0 could show in an error parts of a file (a capture line, a
+  pcapng comment), field values of a document (a channel name, an enum name, a number, the model of a document in the
+  template check), the declared `schema_version` of a transcript and, in an import with a secrets document, a secret
+  number. The strict hex decoder says "uppercase digit" only for A to F, and a bad control line in a capture states its
+  reason once.
 - **cli:** `report` writes one support report file for a pack developer, from a radio file or from one read-only
   session with a radio (schema `support_report`): versions, identity, public device-info entries, check findings
   without texts, unseen undecoded ranges, unexplained frames and the exchange log, with no frame bytes, secrets,

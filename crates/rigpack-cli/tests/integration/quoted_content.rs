@@ -1,5 +1,6 @@
-//! No error of a file parser quotes the content of the file (SPEC R20.8). Each test plants a marker in the bad
-//! place of a file and searches the refusal, on the error and the output streams, for it.
+//! No error of a file parser quotes the content of the file (SPEC R20.10). Each test plants a marker in the bad
+//! place of a file and searches the refusal, on the error and the output streams, for it. The file parsers and the
+//! import of a radio document are covered: an import refusal names the key path with the list entry and the reason.
 
 use std::fs;
 
@@ -112,4 +113,117 @@ fn a_yaml_document_error_names_the_line_and_not_the_text() {
     }
     let e = refused(&rig, &["validate", &d.path("dup.yaml")]);
     assert!(e.contains("duplicate key"), "{e}");
+}
+
+/// The lossless document of a `toyclone` image with one value changed by `edit`, written to `name` in `d`.
+fn planted_document(d: &Dir, name: &str, edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    let src = crate::common::conformance("toyclone/files/image_a_basic.lossless.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(src).unwrap()).unwrap();
+    edit(&mut doc);
+    fs::write(d.0.join(name), doc.to_string()).unwrap();
+    d.path(name)
+}
+
+#[test]
+fn an_import_refusal_names_the_entry_and_the_reason_and_not_the_value() {
+    let rig = Rig::none();
+    let d = Dir::new("quoted-import");
+    let secrets = d.path("secrets.json");
+    fs::write(
+        d.0.join("secrets.json"),
+        r#"{"radio": "TC-1", "secrets": {"settings.lock_code": 1234}}"#,
+    )
+    .unwrap();
+    type Edit = fn(&mut serde_json::Value);
+    let cases: [(&str, Edit, &str, &str); 4] = [
+        (
+            "name.json",
+            |v| v["channels"][3]["name"] = format!("{MARK}{MARK}").into(),
+            "channels[3]",
+            "longer than the field",
+        ),
+        (
+            "mode.json",
+            |v| v["channels"][2]["mode"] = MARK.into(),
+            "channels[2]",
+            "not in enum",
+        ),
+        (
+            "int.json",
+            |v| v["settings"]["squelch"] = format!("{MARK}{MARK_DIGITS}").into(),
+            "squelch",
+            "expected an integer",
+        ),
+        (
+            "big.json",
+            |v| v["settings"]["squelch"] = serde_json::Number::from(97_531_864_209_u64).into(),
+            "squelch",
+            "out of range",
+        ),
+    ];
+    for (name, edit, place, reason) in cases {
+        let file = planted_document(&d, name, edit);
+        let out = d.path("never.bin");
+        for json in [false, true] {
+            let mut args = vec!["import", &file, "-o", &out, "--secrets", &secrets];
+            if json {
+                args.insert(1, "--json");
+            }
+            let all = refused(&rig, &args);
+            assert!(all.contains(place), "{name}: {all}");
+            assert!(all.contains(reason), "{name}: {all}");
+            assert!(!all.contains("97531864209"), "{name}: {all}");
+        }
+        assert!(!d.has("never.bin"), "{name}: nothing is written");
+    }
+}
+
+#[test]
+fn an_import_with_a_secrets_document_shows_no_planted_secret() {
+    let rig = Rig::none();
+    let d = Dir::new("quoted-secrets");
+    let never = d.path("never.bin");
+    // the lock code of the document is redacted; the secrets document holds a planted value of the wrong kind
+    for (i, planted) in [
+        MARK.to_string(),
+        MARK_DIGITS.to_string(),
+        "97531864209".to_string(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let secrets = d.path(&format!("secrets{i}.json"));
+        fs::write(
+            d.0.join(format!("secrets{i}.json")),
+            format!(r#"{{"radio": "TC-1", "secrets": {{"settings.lock_code": "{planted}"}}}}"#),
+        )
+        .unwrap();
+        let file = planted_document(&d, "plain.json", |_| {});
+        for json in [false, true] {
+            let mut args = vec!["import", &file, "-o", &never, "--secrets", &secrets];
+            if json {
+                args.insert(1, "--json");
+            }
+            let o = rig.run(&args);
+            let all = format!("{}{}", o.out, o.err);
+            assert!(!all.contains(MARK) && !all.contains("97531864209"), "{all}");
+        }
+    }
+    // a marker at a field that is not secret, filled with a planted secret
+    let file = planted_document(&d, "marker.json", |v| {
+        v["settings"]["squelch"] = serde_json::json!({"redacted": true});
+    });
+    let secrets = d.path("squelch.json");
+    fs::write(
+        d.0.join("squelch.json"),
+        format!(r#"{{"radio": "TC-1", "secrets": {{"settings.squelch": "{MARK}", "settings.lock_code": 1234}}}}"#),
+    )
+    .unwrap();
+    for json in [false, true] {
+        let mut args = vec!["import", &file, "-o", &never, "--secrets", &secrets];
+        if json {
+            args.insert(1, "--json");
+        }
+        refused(&rig, &args);
+    }
 }

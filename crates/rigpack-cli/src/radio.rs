@@ -727,8 +727,9 @@ pub struct RadioIo {
     /// The sources of a live write (schema 0.3.14, P33): from the caller's host name and adapter address, one
     /// snapshot. [`RadioIo::system`] takes the system time and a random nonce; a test supplies the fixed sources.
     pub sources: Sources,
-    /// The caller's interrupt handle for `read` and `write` (ADR 0033 WP14). `None` is never interrupted: the CLI
-    /// binary and the MCP server leave it unset. It is asked at progress points only, through the session core.
+    /// The caller's interrupt handle for the radio runs (ADR 0033 WP14). `None` is never interrupted. The CLI binary
+    /// sets it, also for the product commands that declare a radio, so that Ctrl-C reaches the run; the MCP server
+    /// leaves it unset. It is asked at progress points only, through the session core.
     pub interrupt: Option<Box<dyn Interrupt>>,
     /// Where a run takes the per-run secret from when the caller names a source (ADR 0040 WP-A4). Nothing is read from
     /// it unless a run names a source; no default variable exists.
@@ -748,8 +749,9 @@ impl Interrupt for FnInterrupt {
 }
 
 impl RadioIo {
-    /// Set the interrupt handle of `read` and `write` to `check`: it is asked at each progress point of the run and
-    /// returns `true` to interrupt (ADR 0033 WP14). The run still ends only through the session core.
+    /// Set the interrupt handle of the radio runs to `check`: it is asked at each progress point of the run and
+    /// returns `true` to interrupt (ADR 0033 WP14). The CLI binary calls it for the commands that run a radio session,
+    /// also for the product commands that declare a radio. The run still ends only through the session core.
     pub fn set_interrupt(&mut self, check: Box<dyn FnMut() -> bool>) {
         self.interrupt = Some(Box::new(FnInterrupt(check)));
     }

@@ -35,7 +35,7 @@ pub fn decode(text: &str) -> Result<Vec<u8>, HexError> {
     for (offset, c) in text.chars().enumerate() {
         len = offset + 1;
         let Some(n) = nibble(c) else {
-            let message = if c.is_ascii_uppercase() {
+            let message = if c.is_ascii_uppercase() && c.is_ascii_hexdigit() {
                 "uppercase digit".to_string()
             } else {
                 "not a hex digit".to_string()

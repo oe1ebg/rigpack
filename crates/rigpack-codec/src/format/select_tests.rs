@@ -225,22 +225,19 @@ fn an_encode_error_names_the_field_and_the_selector_value() {
     let err = |doc: Value, z: &Value| encode(&doc, [z, z], &[0; 11]).unwrap_err().to_string();
     // a name of the other case's enum, and a name for an offset-only case
     let e = err(h(1, json!("A1")), &z);
-    assert!(
-        e.contains("x.h.v") && e.contains("selector x.h.sel is 1"),
-        "{e}"
-    );
+    assert!(e.contains("x.h.v") && e.contains("selector x.h.sel"), "{e}");
     let e = err(h(2, json!("A1")), &z);
-    assert!(
-        e.contains("x.h.v") && e.contains("selector x.h.sel is 2"),
-        "{e}"
-    );
+    assert!(e.contains("x.h.v") && e.contains("selector x.h.sel"), "{e}");
     // a selector value without a case
     let e = err(h(9, json!(1)), &z);
-    assert!(e.contains("x.h.v") && e.contains('9'), "{e}");
-    // a value that leaves the stored range after the offset: field, selector value and offset
+    assert!(e.contains("x.h.v") && !e.contains('9'), "{e}");
+    // a value that leaves the stored range after the offset: field, selector and offset, never the value
     let e = err(h(2, json!(300)), &z);
     assert!(
-        e.contains("x.h.v") && e.contains("selector x.h.sel is 2") && e.contains("offset -10"),
+        e.contains("x.h.v")
+            && e.contains("selector x.h.sel")
+            && e.contains("offset -10")
+            && !e.contains("300"),
         "{e}"
     );
     let e = err(h(1, json!(3)), &zn);

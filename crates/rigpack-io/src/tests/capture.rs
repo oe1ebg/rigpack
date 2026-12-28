@@ -185,3 +185,18 @@ fn a_bad_capture_line_names_its_physical_line_and_never_quotes_it() {
         .to_string();
     assert!(e.contains("capture line 2: "), "{e}");
 }
+
+#[test]
+fn a_bad_control_line_states_its_reason_once_and_holds_no_content() {
+    use crate::capture::parse_capture;
+    let e = parse_capture(
+        "3 control {\"kind\":\"line\",\"parity\":\"none\",\"rate\":97531864209,\"data_bits\":8,\"stop_bits\":1}\n",
+        Kind::Stream,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("capture line 1: "), "{e}");
+    assert_eq!(e.matches("control: rate is too large").count(), 1, "{e}");
+    assert_eq!(e.matches("transcript event").count(), 1, "{e}");
+    assert!(!e.contains("97531864209"), "{e}");
+}

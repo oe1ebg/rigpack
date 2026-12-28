@@ -80,9 +80,10 @@ fn document_model(doc: &Value) -> Option<&str> {
         .find_map(|s| s.get("model_code")?.as_str())
 }
 
-fn mismatch(what: &str, doc: impl std::fmt::Display, template: impl std::fmt::Display) -> Error {
+/// The error of a document that is not for the template: it names what differs, never a value of the document.
+fn mismatch(what: &str) -> Error {
     Error::Request(format!(
-        "the document and the template differ in {what}: the document has {doc}, the template {template}"
+        "the document and the template differ in {what} (values not shown)"
     ))
 }
 
@@ -91,17 +92,17 @@ fn check_same(template: &Parsed, doc: &Value) -> Result<()> {
     let d = template.detected();
     if let Some(l) = doc.get("layout").and_then(Value::as_str) {
         if l != d.layout {
-            return Err(mismatch("layout variant", l, &d.layout));
+            return Err(mismatch("layout variant"));
         }
     }
     if let (Some(m), Some(t)) = (document_model(doc), d.model.as_deref()) {
         if m != t {
-            return Err(mismatch("model", m, t));
+            return Err(mismatch("model"));
         }
     }
     if let Some(n) = doc.pointer("/source/file/size").and_then(Value::as_u64) {
         if n != template.bytes().len() as u64 {
-            return Err(mismatch("image size", n, template.bytes().len()));
+            return Err(mismatch("image size"));
         }
     }
     Ok(())
@@ -133,7 +134,7 @@ pub(crate) fn merged_document(spec: &Spec, template: &Parsed, doc: &Document) ->
 impl Kit {
     /// Merge `doc` into `template`: the document's values win over the template's bytes, a key that the document
     /// lacks keeps the template's. The format's `import` recomputes the structure bytes and the checksums. A
-    /// document of another model, image size or layout variant is refused (an error naming both values, no bytes).
+    /// document of another model, image size or layout variant is refused (an error naming what differs, no values, no bytes).
     /// Returns the built bytes and the notes of the format (none for a format without notes, ADR 0050).
     pub fn merge_into_template(
         &self,

@@ -299,3 +299,28 @@ def test_a_yaml_error_quotes_no_number_or_key():
         with pytest.raises(Exception) as e:
             rk.document_from_yaml(text)
         assert mark not in str(e.value)
+
+
+MARK = "ZQXMARK"
+
+
+@pytest.mark.parametrize(
+    "edit, place",
+    [
+        (lambda d: d["channels"][3].update(name=MARK * 2), "channels[3]"),
+        (lambda d: d["channels"][2].update(mode=MARK), "channels[2]"),
+        (lambda d: d["settings"].update(squelch=MARK), "squelch"),
+        (lambda d: d["settings"].update(squelch=97531864209), "squelch"),
+        (lambda d: d["settings"].update(lock_code=MARK), "lock_code"),
+        (lambda d: d["settings"].update(lock_code=97531864209), "lock_code"),
+    ],
+)
+def test_a_build_refusal_names_the_place_and_never_quotes_the_value(edit, place):
+    data = toyclone_image()
+    doc = unredacted(rk.export(data, lossless=True))
+    edit(doc)
+    with pytest.raises(rk.RigpackError) as e:
+        rk.build(doc, data, force=True)
+    text = f"{e.value} {e.value!r}"
+    assert place in text
+    assert MARK not in text and "97531864209" not in text

@@ -64,26 +64,32 @@ fn unknown_hex_of_the_document_wins_and_an_absent_one_keeps_the_template() {
 }
 
 #[test]
-fn a_document_for_another_model_size_or_layout_is_refused_with_both_values() {
+fn a_document_for_another_model_size_or_layout_is_refused_without_the_values() {
     let (kit, _) = mini::default_kit();
     let t = kit.parse(&img([0; 4])).unwrap();
-    for (doc, words) in [
+    for (doc, words, hidden) in [
         (
             json!({"layout": "wide"}),
-            ["layout variant", "wide", "main"],
+            ["layout variant"],
+            ["wide", "main"],
         ),
         (
             json!({"header": {"model_code": "M2"}}),
-            ["model", "M2", "M1"],
+            ["model"],
+            ["M2", "M1"],
         ),
         (
             json!({"source": {"file": {"size": 99}}}),
-            ["image size", "99", "30"],
+            ["image size"],
+            ["99", "30"],
         ),
     ] {
         let e = kit.merge_into_template(&t, &doc).unwrap_err().to_string();
         for w in words {
             assert!(e.contains(w), "{e} lacks {w}");
+        }
+        for w in hidden {
+            assert!(!e.contains(w), "{e} shows {w}");
         }
     }
     // the same values are not a mismatch

@@ -827,4 +827,32 @@ mod tests {
         let big = vec![b' '; MAX_DOCUMENT_BYTES + 1];
         assert!(text_of(&big).is_none());
     }
+
+    #[test]
+    fn a_non_finite_number_is_refused_with_its_line_and_never_quoted() {
+        // a float literal and a plain scalar that read as a non-finite number, each on a later line
+        for text in [
+            "radio: Demo\nlevel: .inf\n",
+            "radio: Demo\nlevel: -.INF\n",
+            "radio: Demo\nlevel: .nan\n",
+            "radio: Demo\nlist: [1, 1e999]\n",
+        ] {
+            let e = document_from_yaml(text).unwrap_err().to_string();
+            assert!(e.contains("not finite") && e.contains("(line 2)"), "{e}");
+            assert!(!e.contains("inf") && !e.contains("1e999"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_second_document_or_content_after_the_end_marker_is_refused_without_the_content() {
+        for (text, line) in [
+            ("radio: Demo\n---\nPLANTEDKEY: 1\n", "line 2"),
+            ("radio: Demo\n...\n---\nPLANTEDKEY: 1\n", "line 3"),
+            ("radio: Demo\n... PLANTEDKEY\n", "line 2"),
+        ] {
+            let e = document_from_yaml(text).unwrap_err().to_string();
+            assert!(e.contains(line), "{e}");
+            assert!(!e.contains("PLANTEDKEY"), "{e}");
+        }
+    }
 }

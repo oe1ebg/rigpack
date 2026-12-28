@@ -741,7 +741,11 @@ pub fn parse_capture(text: &str, kind: Kind) -> Result<Transcript> {
             "disconnect" => Event::Disconnect,
             "control" => {
                 let v = serde_json::from_str(rest).map_err(|_| bad("bad control"))?;
-                Event::Control(control_from_json(&v, at).map_err(|e| bad(&e.to_string()))?)
+                Event::Control(control_from_json(&v, at).map_err(|e| match e {
+                    // state the reason once: the line error adds the place
+                    IoError::Transcript { message, .. } => bad(&message),
+                    e => bad(&e.to_string()),
+                })?)
             }
             _ => return Err(bad("unknown event")),
         });

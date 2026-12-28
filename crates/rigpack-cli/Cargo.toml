@@ -22,7 +22,8 @@ serde_json.workspace = true
 clap.workspace = true
 sha2.workspace = true
 rmcp.workspace = true
-# the `signal` feature turns Ctrl-C into the interrupt handle of identify, read, write and restore (ADR 0033 WP14)
+# the `signal` feature turns Ctrl-C into the interrupt handle that the CLI binary sets for the commands that run a radio
+# session, also for the product commands that declare a radio (ADR 0033 WP14)
 tokio = { workspace = true, features = ["signal"] }
 getrandom.workspace = true
 rpassword.workspace = true
