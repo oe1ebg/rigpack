@@ -30,6 +30,11 @@ fixtures-check:
 browser-tier:
     pnpm --filter rigpack-js exec playwright install chromium
 
+# start a Playwright server in a container at the pinned version and print the PW_TEST_CONNECT_WS_ENDPOINT value to use
+# (the other way to get a browser for the two browser tests; ENGINE, PORT and --print-only: tools/browser_server.py --help)
+browser-server *args:
+    uv run tools/browser_server.py {{args}}
+
 # install the pinned developer tools (cargo-llvm-cov, cargo-deny, wasm-pack, pnpm, betterleaks; versions in tools/build_deps.json)
 dev-tools:
     uv run tools/install_dev_tools.py

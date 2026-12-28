@@ -143,7 +143,8 @@ pnpm -r build     # wasm-pack on the product crate, the generated types, tsc
 pnpm -r lint
 pnpm -r test              # type check and the unit tier (data-free)
 pnpm -r test:integration  # the conformance corpus through the built package, and the pump over the fake radios
-pnpm --filter rigpack-js run test:browser  # headless Chromium (just browser-tier installs it)
+pnpm --filter rigpack-js run test:browser  # headless Chromium (just browser-tier installs it), or the Playwright server
+                                           # of PW_TEST_CONNECT_WS_ENDPOINT (just browser-server starts one in a container)
 ```
 
 A product uses the package as a pnpm git dependency at the kit commit (docs/DEVELOPMENT.md, ADR 0036). Installing it runs the
