@@ -1071,17 +1071,18 @@ impl<'a> Exchange<'a> {
     }
 
     /// The session ends by `ending`. Nothing else of the batch is emitted. When the machine's mode is entered, or it
-    /// is leaving or has left while its own leave frame is still unsent (R10.19), a subscribing session first sends
-    /// the cancel frames still due ([`Exchange::side_next`]); then a due re-lock runs
-    /// ([`Exchange::relock_then_leave`]); then the machine's leave frame goes through the gate of the session's path and
-    /// is sent once. Otherwise only a due re-lock runs and the session ends.
+    /// is entering and one of its frames was handed to the link in that mode (R10.23), or it is leaving or has left
+    /// while its own leave frame is still unsent (R10.19), a subscribing session first sends the cancel frames still
+    /// due ([`Exchange::side_next`]; none while entering); then a due re-lock runs ([`Exchange::relock_then_leave`]);
+    /// then the machine's leave frame goes through the gate of the session's path and is sent once. Otherwise only a
+    /// due re-lock runs and the session ends.
     fn leave(&mut self, ending: Ending) -> Poll<SessionEnd> {
         let machine = self.setup.machine.get();
         let mode = self.mode_before.take().unwrap_or_else(|| machine.mode());
         let unsent = std::mem::take(&mut self.own_leave_unsent);
         self.leave_entered = match mode {
             Mode::Entered => true,
-            // an uncertain enter outcome counts as entered once a frame reached the link while entering (R10.23)
+            // an uncertain enter outcome counts as entered once a frame was handed to the link in it (R10.23)
             Mode::Entering => self.entering_sent,
             Mode::Leaving | Mode::Left => unsent,
             Mode::None | Mode::NotEntered => false,

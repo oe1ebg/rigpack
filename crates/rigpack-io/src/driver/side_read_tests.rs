@@ -3,7 +3,8 @@
 //! diagnostic regions and records. Every frame goes through a read-path gate; no read builds a write-path gate or
 //! calls the write factory or the image policy. Data-free: the images are built by the test bench. A prepared read
 //! with declared enter and leave steps (schema 1.1.0, R8.10) leaves once after a block failure, an interrupt or a
-//! disconnect after the enter answer, leaves once on success by its own frame, and never before the mode is entered.
+//! disconnect after the enter answer, once after a lost or unusable enter answer (R10.23), once on success by its own
+//! frame, and never after a refused enter.
 
 use std::cell::{Cell, RefCell};
 use std::fs;

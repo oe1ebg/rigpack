@@ -127,6 +127,8 @@ struct Link {
     now: Millis,
     gone: bool,
     replies: VecDeque<Event>,
+    /// The error of the first send, which is then not in `sent`.
+    first_send: Option<IoError>,
     interrupt: bool,
     sent: Vec<(GatePath, Vec<u8>)>,
     refused: usize,
@@ -148,6 +150,10 @@ impl Link {
                 drop(frame);
                 self.refused += 1;
                 Event::Failed(IoError::Disconnected)
+            }
+            Step::Send { .. } if self.first_send.is_some() => {
+                self.refused += 1;
+                Event::Failed(self.first_send.take().unwrap())
             }
             Step::Send { frame, .. } => {
                 self.sent.push((frame.path(), frame.bytes().to_vec()));
@@ -986,6 +992,21 @@ fn a_disconnect_while_the_enter_answer_is_awaited_hands_the_leave_frame_once_to_
     assert_eq!(left(&e).1, LeaveOutcome::Unsent);
     assert_eq!(link.refused, 1);
     assert_eq!(frames(&link), [ident()]);
+}
+
+#[test]
+fn a_failed_send_of_the_enter_frame_sends_one_leave_frame_and_keeps_the_error() {
+    // the link had the enter frame in its hands: some of it may have reached the radio
+    let mut link = Link::replying(vec![got(b"ok", 7)]);
+    link.first_send = Some(IoError::Io {
+        operation: "write".to_string(),
+        source: std::io::Error::other("test"),
+    });
+    let e = read(entering(vec![]), &mut link).unwrap_err();
+    assert_eq!(e.code(), "io");
+    assert_eq!(left(&e).1, LeaveOutcome::Answered);
+    assert_eq!(link.refused, 1);
+    assert_eq!(frames(&link), [leave_frame()]);
 }
 
 #[test]

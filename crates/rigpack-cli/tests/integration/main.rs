@@ -15,6 +15,7 @@ mod docs;
 mod events;
 mod extension;
 mod interrupt;
+mod lost_enter;
 mod mcp;
 mod options;
 mod radio;

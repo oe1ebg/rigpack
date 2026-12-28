@@ -806,10 +806,12 @@ def test_the_safety_document_describes_the_leave_after_a_failure_and_the_interru
                  'never reopens or reconnects to send it', 'No leave is sent when the mode was never entered',
                  'No gate rule, allowlist, write set or gate semantics changed', '`answered`', '`unanswered`',
                  '`unsent`', '`refused`', 'never changes the error\'s code',
-                 'A possibly entered mode gets one leave frame too (R10.23)', 'no second enter frame is sent'):
+                 'A possibly entered mode gets one leave frame too (R10.23)', 'no second enter frame is sent',
+                 'only the prepared read with an enter step does', 'when the machine does not report entering'):
         assert text in safety, text
     packs = norm(read('docs/PACKS.md'))
-    for text in ('`Mode::Entering`', 'counts as possibly entered', '(R10.23)'):
+    for text in ('`Mode::Entering`', 'counts as possibly entered', '(R10.23)',
+                 'must be harmless to a radio that never entered the mode'):
         assert text in packs, text
     assert any(line.startswith('| `interrupted` |') for line in read('docs/SAFETY.md').splitlines())
 

@@ -270,20 +270,20 @@ Tests: crates/rigpack-io/src/driver/leave_tests.rs, crates/rigpack-io/src/driver
 - **THEN** the core sends no leave frame
 
 ### Requirement: R10.23 An uncertain enter outcome sends the leave frame
-When a session ends in mode entering after a frame of the machine reached the link, the session core SHALL send the declared leave frame once by the existing leave path, and the error code SHALL stay. It SHALL send none when no such frame reached the link. It SHALL never retry it or reopen a link. No option SHALL change this. See docs/SAFETY.md.
+When a session ends in mode entering and the core handed a machine frame to the link in that mode, it SHALL send the declared leave frame exactly once by the leave path, else none. It SHALL never retry it or reopen a link. The error code SHALL stay. No binding, client or run-time option SHALL enable, disable or widen this. See docs/SAFETY.md.
 
 Tests: crates/rigpack-io/src/driver/leave_tests.rs, crates/rigpack-io/src/driver/side_read_tests.rs, crates/rigpack-proto/src/tests/prepared_read.rs
 
 #### Scenario: A lost enter answer sends one leave frame
 - **WHEN** the enter frame was handed to the link and its answer times out
-- **THEN** one leave frame is sent on the read path, the error stays `timeout` and a leave outcome is recorded
+- **THEN** one leave frame is sent on the read path, with the timeout of the leave step; the error stays `timeout` and the outcome is recorded in the leave member
 
 #### Scenario: A machine failure, a disconnect or an interrupt while entering
-- **WHEN** the enter answer fails its check, the link disconnects while the answer is awaited, or an interrupt is taken while the mode is entering
+- **WHEN** the link fails the send of the enter frame, the enter answer fails its check, the link disconnects while the answer is awaited, or an interrupt is taken while the mode is entering
 - **THEN** the core hands one leave frame to the same link (unsent when the link stays gone) and the error stays as it was
 
 #### Scenario: An unsent enter frame gets no leave frame
-- **WHEN** the gate refuses the enter frame, or the session ends before the enter frame reaches the link
+- **WHEN** the gate refuses the enter frame, or the session ends before the enter frame is handed to the link
 - **THEN** no leave frame is sent and the error is the gate refusal or the earlier failure
 
 #### Scenario: The gate checks the leave frame
