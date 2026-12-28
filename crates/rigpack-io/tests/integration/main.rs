@@ -28,6 +28,8 @@ mod ble_driver;
 mod capture_import;
 mod capture_pcapng;
 mod compat;
+#[cfg(feature = "usb")]
+mod connect_step;
 mod core;
 mod device_info;
 mod diagnostic_read;

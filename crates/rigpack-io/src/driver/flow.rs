@@ -243,20 +243,28 @@ fn apply<'a>(step: Step) -> BoxFlow<'a, ()> {
 
 // ------------------------------------------------------------------ sessions
 
-/// A machine failure of a session `name` as a driver error, with the leave's outcome when a leave frame was due.
+/// A machine failure of a session `name` as a driver error, with the leave's outcome when a leave frame was due. A
+/// prepared read that fails at its own region (not at a step of its declaration) found a pack fault before any frame:
+/// a connect step whose hook gave a frame at the build and none at the run (R8.12). That is a pack error, not a
+/// failure of the radio.
 pub(super) fn failed(
     name: &'static str,
     end: SessionEnd,
 ) -> Result<rigpack_proto::Outcome, DriverError> {
     let leave = end.leave;
     end.outcome.map_err(|failure| {
-        super::exchange::left(
+        let error = if failure.step == rigpack_proto::prepared_read::REGION {
+            DriverError::Pack(ProtoError::Spec {
+                step: failure.step,
+                message: "the connect hook gave no frame for the declared connect step".to_string(),
+            })
+        } else {
             DriverError::MachineFailed {
                 session: name,
                 failure,
-            },
-            leave,
-        )
+            }
+        };
+        super::exchange::left(error, leave)
     })
 }
 
@@ -1205,7 +1213,17 @@ pub(crate) fn read<'a>(
         .and_then(|()| check_minimum((pack.minimum)(), &identity.firmware, false))
         // P43: a forbidden read allowance of the expected model is refused before any line opens
         .and_then(|()| check_access(&pack, &identity.model, AccessPath::Read, false))
-        .and_then(|()| read_rule(pack.protocol, mode));
+        .and_then(|()| read_rule(pack.protocol, mode))
+        // R8.10: the sans-IO prepared machine is built once before any line opens, so a mismatch between the
+        // pack's prepared hooks and its declaration is a pack error with no frame and no backup
+        .and_then(|rule| match rule {
+            ReadRule::Prepared | ReadRule::PreparedAnnounced { .. } => {
+                rule.factory(&pack)(&identity)
+                    .map(|_| rule)
+                    .map_err(DriverError::Pack)
+            }
+            _ => Ok(rule),
+        });
     and(checked, move |rule| {
         backup_dir(&options).then(move |dir| {
             let id = identity.clone();

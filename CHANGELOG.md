@@ -4,6 +4,8 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **proto:** the prepared read runs the `connect_step` and `discard_ms` of protocol schema 1.3.0. The connect frame comes first, once, with its own timeout; a failed connect step sends no enter and no leave frame. `discard_ms` is the longest time of a window that drops received bytes before the first frame, on serial and USB packet links. `PreparedHooks` has the provided methods `connect_frame` and `connect_answer`; the machine compares the hooks with the declaration in both directions.
+
 - **gate:** the gate and the reference twin check the checksum kinds `ones16` and `inv_sum8_plus` of protocol schema 1.2.0
   instead of refusing them; a pack must declare schema 1.2.0 or later, and an unknown kind stays refused. The request-write
   reader checks the declared kind too. The new kinds only decide whether a frame matches a layout. toypacket has three
