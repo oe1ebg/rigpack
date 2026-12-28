@@ -28,6 +28,7 @@ use serde_json::Value;
 use crate::action::{Action, Millis, Served};
 use crate::driver_pack::Identity;
 use crate::error::{ProtoError, Result};
+use crate::gate::layout::checksum_holds;
 use crate::machine::{Core, Resolved};
 use crate::write_policy::ApprovedImage;
 
@@ -69,10 +70,25 @@ struct LengthDef {
 
 #[derive(Debug, Clone, Deserialize)]
 struct ChecksumDef {
+    #[serde(default = "sum8_kind")]
+    kind: String,
     start: i64,
     end: i64,
     at: i64,
+    /// The byte order of the words of `ones16` (schema 1.2.0).
+    #[serde(default)]
+    byte_order: Option<String>,
+    /// The constant of `inv_sum8_plus` (schema 1.2.0).
+    #[serde(default)]
+    constant: Option<i64>,
 }
+
+fn sum8_kind() -> String {
+    "sum8".to_string()
+}
+
+/// The schema version that introduced the checksum kinds `ones16` and `inv_sum8_plus`.
+const NEW_CHECKSUM_KINDS_SINCE: (u64, u64, u64) = (1, 2, 0);
 
 #[derive(Debug, Clone, Deserialize)]
 struct PayloadDef {
@@ -153,8 +169,14 @@ impl LayoutDef {
             if a < 0 || a >= n as i64 {
                 return None;
             }
-            let sum = frame[s..e].iter().fold(0u8, |x, &y| x.wrapping_add(y));
-            if sum != frame[a as usize] {
+            if !checksum_holds(
+                &c.kind,
+                c.byte_order.as_deref(),
+                c.constant,
+                frame,
+                (s, e),
+                a as usize,
+            ) {
                 return None;
             }
         }
@@ -527,6 +549,33 @@ pub(crate) fn load(v: &Value) -> Result<RequestWriteSet> {
             &f.request_write[0].key,
             "request_write needs a schema_version of 0.3.15 or above".to_string(),
         ));
+    }
+    for l in &f.frame_layouts {
+        let Some(c) = &l.checksum else { continue };
+        let known = match c.kind.as_str() {
+            "sum8" => None,
+            "ones16" | "inv_sum8_plus" => Some(true),
+            other => {
+                return Err(spec_err(
+                    &f.request_write[0].key,
+                    format!(
+                        "the layout {:?} has the unknown checksum kind {other:?}",
+                        l.key
+                    ),
+                ))
+            }
+        };
+        if known.is_some()
+            && !crate::link::version_of(v).is_some_and(|x| x >= NEW_CHECKSUM_KINDS_SINCE)
+        {
+            return Err(spec_err(
+                &f.request_write[0].key,
+                format!(
+                    "the layout {:?} uses the checksum kind {}, which needs a schema_version of 1.2.0 or above",
+                    l.key, c.kind
+                ),
+            ));
+        }
     }
     let layouts: Arc<Layouts> = Arc::new(
         f.frame_layouts

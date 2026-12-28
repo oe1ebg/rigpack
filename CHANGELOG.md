@@ -4,6 +4,11 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **gate:** the gate and the reference twin check the checksum kinds `ones16` and `inv_sum8_plus` of protocol schema 1.2.0
+  instead of refusing them; a pack must declare schema 1.2.0 or later, and an unknown kind stays refused. The request-write
+  reader checks the declared kind too. The new kinds only decide whether a frame matches a layout. toypacket has three
+  made-up layouts of them.
+
 - **driver:** an answer bound never widens a gate: identify and the restart probe of a restore run keep the read-path gate of the empty session when their machine reports a bound, a rebuilt gate keeps the target, the opt-ins and the subscriptions, and two reports of one bound keep the smaller value.
 
 - **cli:** a product subcommand that opens a radio takes Ctrl-C and sends the leave frame. A product must opt in:

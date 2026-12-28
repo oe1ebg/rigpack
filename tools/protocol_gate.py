@@ -219,7 +219,7 @@ def parse_frame(layout, frame):
     ck = layout.get('checksum')
     if ck:
         s, e, a = _at(ck['start'], n), _at(ck['end'], n), _at(ck['at'], n)
-        if not (0 <= s <= e <= n and 0 <= a < n) or sum(frame[s:e]) & 0xFF != frame[a]:
+        if not (0 <= s <= e <= n and 0 <= a < n) or not _checksum_ok(ck, frame, s, e, a):
             return None
     payload = None
     pl = layout.get('payload')
@@ -229,6 +229,31 @@ def parse_frame(layout, frame):
             return None
         payload = frame[s:e]
     return fields, payload
+
+
+def _checksum_ok(ck, frame, s, e, a):
+    """True when the stored checksum at `a` holds for the span frame[s:e] under the layout's kind: sum8, inv_sum8_plus
+    (the 8-bit sum inverted, then the constant added, modulo 256) or ones16 (16-bit words in byte_order, an odd span
+    padded with one zero byte, the stored bytes inside the span counted as zero, carries folded, the sum inverted). The
+    loader refuses every other kind; such a kind never holds here."""
+    kind = ck['kind']
+    if kind == 'sum8':
+        return sum(frame[s:e]) & 0xFF == frame[a]
+    if kind == 'inv_sum8_plus':
+        return (255 - (sum(frame[s:e]) & 0xFF) + ck['constant']) & 0xFF == frame[a]
+    if kind != 'ones16' or a + 2 > len(frame):
+        return False
+    order = 'little' if ck['byte_order'] == 'le' else 'big'
+    data = bytearray(frame[s:e])
+    for i in (a, a + 1):
+        if s <= i < e:
+            data[i - s] = 0
+    if len(data) % 2:
+        data.append(0)
+    total = sum(int.from_bytes(data[i:i + 2], order) for i in range(0, len(data), 2))
+    while total > 0xFFFF:
+        total = (total & 0xFFFF) + (total >> 16)
+    return ~total & 0xFFFF == int.from_bytes(frame[a:a + 2], order)
 
 
 def _parse_text(layout, frame):
@@ -276,6 +301,10 @@ def strict_valid(framing, frame):
     if sum(frame[ck['start']:end]) & 0xFF != frame[size - 1]:
         return None
     return frame[:valid]
+
+
+# the checksum kinds that schema 1.2.0 added to a binary frame layout
+NEW_KINDS = ('ones16', 'inv_sum8_plus')
 
 
 def _version(proto):
@@ -390,6 +419,12 @@ class _Loader:
             names = [f['name'] for f in lay['fields']]
             if len(set(names)) != len(names):
                 self.bad(lay['key'], 'a field name is used twice')
+            ck = lay.get('checksum')
+            kind = ck['kind'] if ck else 'sum8'
+            if kind in NEW_KINDS and _version(self.proto) < (1, 2, 0):
+                self.bad(lay['key'], 'the checksum kind %s needs a schema_version of 1.2.0 or above' % kind)
+            elif kind not in NEW_KINDS + ('sum8',):
+                self.bad(lay['key'], 'the checksum kind %s is not a known kind' % kind)
             ln = lay.get('length')
             if ln and ln['field'] not in names:
                 self.bad(lay['key'], 'the length field %s is not a field of the layout' % ln['field'])

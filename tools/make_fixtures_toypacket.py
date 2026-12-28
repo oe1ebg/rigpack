@@ -1971,6 +1971,7 @@ def gate_frames():
               seal(bytes(5)), seal(b''), seal(struct.pack('>HBB', READ, SEL, NORMAL)), read[:3] + read[3:6]]
     out += [('broken_framing', f) for f in broken]
     out += credential_frames()
+    out += checksum_kind_frames()
     return out
 
 
@@ -2010,6 +2011,66 @@ def credential_frames():
     out += [('wrong_mode', f) for f in (setsecret_frame(), setsecret_frame(b'', b'ab'), setsecret_frame(b'abcd', b'wxyz'),
                                         setsecret_frame(sync=CRED_UNLOCK_SYNC), setsecret_frame(sync=CRED_RELOCK_SYNC),
                                         setsecret_frame()[:-1])]
+    return out
+
+
+CK_BE_SYNC, CK_LE_SYNC, CK_INV_SYNC, CK_INV_CONSTANT = 0xC1, 0xC2, 0xC3, 90
+
+
+def ones16_bytes(span, order):
+    """The two checksum bytes of a ones16 span: the 16-bit words in `order`, an odd span ends with one zero byte, the
+    carries are folded, the sum is inverted. Written on its own: it shares nothing with the reference twin."""
+    data = bytes(span) + (b'\x00' if len(span) % 2 else b'')
+    total = sum(int.from_bytes(data[i:i + 2], order) for i in range(0, len(data), 2))
+    while total > 0xFFFF:
+        total = (total & 0xFFFF) + (total >> 16)
+    return (~total & 0xFFFF).to_bytes(2, order)
+
+
+def ones16_frame(sync, order, body):
+    span = bytes([sync]) + bytes(body)
+    return span + ones16_bytes(span, 'big' if order == 'be' else 'little')
+
+
+def inv_sum8_plus_frame(body, sync=CK_INV_SYNC):
+    span = bytes([sync]) + bytes(body)
+    return span + bytes([((255 - sum(span)) + CK_INV_CONSTANT) & 0xFF])
+
+
+def checksum_kind_frames():
+    """The frames of the two checksum kinds of schema 1.2.0 (issue 473): good frames with spans of odd and of even
+    length in both byte orders, frames with one wrong checksum byte, one changed span byte or the checksum in the
+    other byte order, the kinds mixed up, and frames too short for the span or the checksum."""
+    out = []
+    bodies = [b'\x07', b'\x07\x09', b'\xff\xff\xff', b'\x00\x00\x00\x00', b'\xff\xff\xff\xff\x01', b'\x80\x80']
+    for sync, order in ((CK_BE_SYNC, 'be'), (CK_LE_SYNC, 'le')):
+        for body in bodies:
+            good = ones16_frame(sync, order, body)
+            out.append(('boundary', good))
+            # one wrong checksum byte, each of the two
+            out.append(('broken_framing', good[:-1] + bytes([good[-1] ^ 1])))
+            out.append(('broken_framing', good[:-2] + bytes([good[-2] ^ 0x80]) + good[-1:]))
+            # one changed span byte
+            out.append(('broken_framing', good[:2] + bytes([good[2] ^ 1]) + good[3:]))
+            # the checksum in the other byte order (the same bytes under the other layout and the swapped bytes)
+            if good[-1] != good[-2]:
+                out.append(('broken_framing', good[:-2] + good[-1:] + good[-2:-1]))
+        # too short: a frame without the span, or without both checksum bytes
+        good = ones16_frame(sync, order, b'\x07')
+        out += [('boundary', good[:-1]), ('boundary', good[:2]), ('boundary', good[:1]), ('boundary', good[:3])]
+        # the other sync: the same bytes under the other layout's sync byte
+        out.append(('wrong_mode', ones16_frame(sync ^ 0x03, order, b'\x07')))
+    # a ones16 frame of the other order, and an inv_sum8_plus frame under a ones16 sync
+    out.append(('wrong_mode', bytes([CK_LE_SYNC]) + ones16_frame(CK_BE_SYNC, 'be', b'\x07')[1:]))
+    for body in (b'\x07', b'\x07\x09', b'\x00', b'\xff\xff\xff', b'\x01\x02\x03\x04'):
+        good = inv_sum8_plus_frame(body)
+        out.append(('boundary', good))
+        out.append(('broken_framing', good[:-1] + bytes([good[-1] ^ 1])))
+        out.append(('broken_framing', good[:-1] + bytes([(sum(good[:-1])) & 0xFF])))  # the plain sum8 byte
+        out.append(('broken_framing', good[:-1] + bytes([(~(sum(good[:-1]) + CK_INV_CONSTANT)) & 0xFF])))
+        out.append(('broken_framing', good[:1] + bytes([good[1] ^ 1]) + good[2:]))
+    out += [('boundary', inv_sum8_plus_frame(b'')), ('boundary', inv_sum8_plus_frame(b'\x07')[:-1]),
+            ('wrong_mode', inv_sum8_plus_frame(b'\x07', sync=0xC4)), ('boundary', b'')]
     return out
 
 

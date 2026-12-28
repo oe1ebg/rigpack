@@ -548,6 +548,7 @@ impl Protocol {
     /// The protocol from a `protocol.json` value: validated against the kit schema, references resolved, the block
     /// plan expanded and checked.
     pub fn from_value(v: &Value) -> Result<Protocol> {
+        crate::gate::rules::checksum_kinds(v)?;
         rigpack_spec::schema::validate(SCHEMA, v, "protocol.json")
             .map_err(|e| spec_err("protocol.json", e.to_string()))?;
         crate::gate::rules::Rules::load(v)?;

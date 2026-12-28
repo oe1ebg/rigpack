@@ -220,3 +220,64 @@ Tests: crates/rigpack-conformance/src/gate.rs, packs/toyclone/tests/integration/
 #### Scenario: A vendor decision is the twin's decision
 - **WHEN** the Rust gate checks a case of `conformance/toyclone/gate/vendor_corpus.json`
 - **THEN** its decision and its entry are exactly equal to those of the twin
+
+### Requirement: R9.20 The checksum kind ones16
+A binary layout with the checksum kind `ones16` SHALL match a frame only when the stored checksum is the 16-bit ones' complement of the sum of the 16-bit words of the span, read in the declared `byte_order`. A stored checksum byte inside the span counts as zero, an odd span gets one zero byte at its end, the carries are folded into 16 bits, and 0x0000 and 0xFFFF have no special case.
+
+Tests: crates/rigpack-proto/src/tests/gate.rs, tools/tests/test_protocol_gate.py
+
+#### Scenario: A ones16 checksum decides the match
+- **WHEN** a made-up frame of a layout with a `ones16` checksum has a correct checksum, in big-endian or little-endian order, over a span of odd or even length
+- **THEN** the frame matches the layout, and it does not match with one changed checksum byte, one changed span byte or the checksum stored in the other byte order
+
+### Requirement: R9.21 The checksum kind inv_sum8_plus
+A binary layout with the checksum kind `inv_sum8_plus` SHALL match a frame only when the stored byte is the 8-bit sum of the span, inverted, plus the declared `constant`, modulo 256. No byte of the span counts as zero. A frame SHALL NOT match a layout of either new kind when the span or the stored checksum (one byte, or two for `ones16`) does not lie inside the frame.
+
+Tests: crates/rigpack-proto/src/tests/gate.rs, tools/tests/test_protocol_gate.py
+
+#### Scenario: An inv_sum8_plus checksum decides the match
+- **WHEN** a made-up frame of a layout with an `inv_sum8_plus` checksum has the byte (inverted sum plus the constant) modulo 256
+- **THEN** the frame matches the layout, and it does not match with the plain sum8 byte, the byte of NOT(sum plus constant) or one changed span byte
+
+#### Scenario: A span or checksum outside the frame does not match
+- **WHEN** a frame is too short for the span or for the stored checksum of a layout of either new kind
+- **THEN** the frame does not match and the gate refuses it
+
+### Requirement: R9.22 Checksum kinds are loaded by schema version and admit nothing alone
+The loader SHALL accept `ones16` and `inv_sum8_plus` only when the dictionary declares schema 1.2.0 or later, and SHALL refuse an unknown kind; both errors name the layout. A checksum kind only decides whether a frame matches a declared layout (G3): it admits no frame that no allowlist entry admits, and deny still wins.
+
+Tests: crates/rigpack-proto/src/tests/gate.rs, crates/rigpack-proto/src/tests/request_write.rs
+
+#### Scenario: A new kind needs schema 1.2.0 and an unknown kind is refused
+- **WHEN** a dictionary declared at a schema version before 1.2.0 uses `ones16` or `inv_sum8_plus`, or a dictionary uses an unknown checksum kind
+- **THEN** the dictionary does not load and the error names the layout
+
+#### Scenario: A new kind admits nothing by itself
+- **WHEN** a frame has a correct checksum of a new kind and no allowlist entry matches it, or a deny entry matches it too
+- **THEN** the gate refuses the frame
+
+### Requirement: R9.23 Other readers of a layout checksum
+The request-write layout reader SHALL check the declared kind with the arithmetic of R9.20 and R9.21. The unlock fill and the operator values SHALL keep refusing a layout chain whose kind is not `sum8`, and the padded fixed framing SHALL keep `sum8` only.
+
+Tests: crates/rigpack-proto/src/tests/request_write.rs, crates/rigpack-proto/src/tests/unlock.rs, crates/rigpack-proto/src/tests/operator_value.rs, crates/rigpack-proto/src/tests/fixed_padded.rs
+
+#### Scenario: The request-write reader checks the declared kind
+- **WHEN** a request-write layout has a new checksum kind and a frame has a correct checksum, or one wrong checksum byte
+- **THEN** the reader reads the first frame and rejects the second
+
+#### Scenario: The unlock fill and the padded framing keep sum8
+- **WHEN** an unlock or operator-value layout chain has a checksum kind other than `sum8`, or a padded fixed framing names another kind
+- **THEN** the dictionary does not load and the error names the kind
+
+### Requirement: R9.24 The reference gate computes the checksum kinds
+The reference gate SHALL compute the checksum kinds `sum8`, `ones16` and `inv_sum8_plus` with the arithmetic of R9.20 and R9.21 (`sum8` is the 8-bit sum of the span), and SHALL NOT check a new kind as `sum8`. It SHALL refuse a dictionary with an unknown kind or with a new kind under a schema version before 1.2.0.
+
+Tests: tools/tests/test_protocol_gate.py
+
+#### Scenario: The twin computes both new checksum kinds
+- **WHEN** the reference gate checks made-up frames of a layout of kind `ones16` or `inv_sum8_plus`, good and with one wrong checksum byte, odd and even spans, both byte orders
+- **THEN** it admits and refuses the same frames as the Rust gate
+
+#### Scenario: The twin refuses a kind it does not know
+- **WHEN** the reference gate loads a dictionary with an unknown checksum kind, or with a new kind declared at schema 1.1.0
+- **THEN** it raises an error that names the layout

@@ -1,5 +1,5 @@
 {
- "schema_version": "1.0.0",
+ "schema_version": "1.2.0",
  "spec_version": "1.0.0",
  "ports": [
   {
@@ -1133,6 +1133,90 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp_ones16_be",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "sync",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "value",
+     "offset": 1,
+     "width": 1
+    }
+   ],
+   "checksum": {
+    "kind": "ones16",
+    "start": 0,
+    "end": -2,
+    "at": -2,
+    "byte_order": "be"
+   },
+   "doc": "Made up. A sync byte, a value byte and any bytes after them, then a 16-bit ones' complement checksum (big endian) over all bytes before it.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_ones16_le",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "sync",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "value",
+     "offset": 1,
+     "width": 1
+    }
+   ],
+   "checksum": {
+    "kind": "ones16",
+    "start": 0,
+    "end": -2,
+    "at": -2,
+    "byte_order": "le"
+   },
+   "doc": "Made up. The same frame with the checksum words and the stored checksum in little endian order.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_invsum",
+   "kind": "binary",
+   "fields": [
+    {
+     "name": "sync",
+     "offset": 0,
+     "width": 1
+    },
+    {
+     "name": "value",
+     "offset": 1,
+     "width": 1
+    }
+   ],
+   "checksum": {
+    "kind": "inv_sum8_plus",
+    "start": 0,
+    "end": -1,
+    "at": -1,
+    "constant": 90
+   },
+   "doc": "Made up. A sync byte, a value byte and any bytes after them, then one checksum byte: the inverted 8-bit sum of the bytes before it, plus 90, modulo 256.",
+   "evidence": "?",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "opt_ins": [
@@ -1747,6 +1831,78 @@
     "capture"
    ],
    "doc": "Made up: read one live item; the data is its get command."
+  },
+  {
+   "id": "rd_ones16_be",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_ones16_be",
+    "where": [
+     {
+      "field": "sync",
+      "equals": 193
+     },
+     {
+      "frame_length": [
+       4,
+       8
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up: a frame with a ones16 checksum in big endian order."
+  },
+  {
+   "id": "rd_ones16_le",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_ones16_le",
+    "where": [
+     {
+      "field": "sync",
+      "equals": 194
+     },
+     {
+      "frame_length": [
+       4,
+       8
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up: a frame with a ones16 checksum in little endian order."
+  },
+  {
+   "id": "rd_invsum",
+   "match": {
+    "kind": "structured",
+    "layout": "tp_invsum",
+    "where": [
+     {
+      "field": "sync",
+      "equals": 195
+     },
+     {
+      "frame_length": [
+       3,
+       6
+      ]
+     }
+    ]
+   },
+   "evidence": "?",
+   "source": [
+    "capture"
+   ],
+   "doc": "Made up: a frame with an inv_sum8_plus checksum."
   }
  ],
  "write_set": [

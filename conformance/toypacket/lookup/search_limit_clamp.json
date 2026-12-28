@@ -464,6 +464,24 @@
     },
     {
      "dictionary": "toypacket/protocol",
+     "doc": "Made up. A sync byte, a value byte and any bytes after them, then a 16-bit ones' complement checksum (big endian) over all bytes before it.",
+     "key": "tp_ones16_be",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. The same frame with the checksum words and the stored checksum in little endian order.",
+     "key": "tp_ones16_le",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toypacket/protocol",
+     "doc": "Made up. A sync byte, a value byte and any bytes after them, then one checksum byte: the inverted 8-bit sum of the bytes before it, plus 90, modulo 256.",
+     "key": "tp_invsum",
+     "section": "frame_layouts"
+    },
+    {
+     "dictionary": "toypacket/protocol",
      "doc": "Every answer is one packet envelope: sync byte, payload length, payload, checksum. The frame is the payload length plus 4 bytes.",
      "key": "packet_answer",
      "section": "framings"
@@ -769,8 +787,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 125,
-   "total": 125
+   "shown": 128,
+   "total": 128
   }
  },
  "name": "search_limit_clamp",
