@@ -71,6 +71,18 @@ describe('the package module (the real core)', () => {
     expect(t.calls).toEqual([]);
   });
 
+  it('accepts the read mode prepared-announced, and lists the five names for another text', async () => {
+    const t = new RecordingTransport('stream');
+    const read = (mode: string) => pkg.read({ radio: stream.id, model: 'TC1A', transport: t, backup: { dir: '' }, mode: mode as 'plan' });
+    // past the mode check: the next refusal is the missing backup folder
+    await expect(read('prepared-announced')).rejects.toMatchObject({ kind: 'driver', code: 'backup-dir-missing' });
+    await expect(read('prepared-ish')).rejects.toMatchObject({
+      kind: 'request',
+      message: expect.stringContaining('plan, radio-started, grown, prepared, prepared-announced') as string,
+    });
+    expect(t.calls).toEqual([]);
+  });
+
   const handle = (name: string): DirectoryHandleLike => ({
     kind: 'directory',
     name,

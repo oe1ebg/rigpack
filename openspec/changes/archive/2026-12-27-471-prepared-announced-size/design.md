@@ -1,0 +1,3 @@
+## Decision
+
+A new read mode chosen per run, like `grown` (ADR 0032), and no new member of `prepared_read`. A declared member needs a protocol schema change after the 1.0 freeze (ADR 0041). The limits come only from the pack's `prepared_read`; no caller argument sets them. The size rule has three steps: the machine refuses an announced size outside the limits at `prepared_read.size`; the driver clamps the image length to the limits (a length outside them is a `size-mismatch` against the nearest limit); and the driver compares the image length with the announced size, so a pack cannot hide a difference by reporting the image length as the identity size. The error of that last step is `size-mismatch`.

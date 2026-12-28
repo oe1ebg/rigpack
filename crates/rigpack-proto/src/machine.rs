@@ -80,6 +80,11 @@ pub trait Machine {
     fn accepts_subscription_answer(&self, _step: &str, _bytes: &[u8]) -> bool {
         false
     }
+    /// The total size the radio announced in its prepare answer, once the machine has taken it. A read-only query for
+    /// the driver; it changes no frame, step, timeout or retry. The default is none.
+    fn announced_size(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// The frame of one step of a subscription: the bytes, the step and the declared wait for its answer.
@@ -220,6 +225,10 @@ pub trait Flow {
     /// See [`Machine::accepts_subscription_answer`]; the default accepts nothing.
     fn accepts_subscription_answer(&self, _step: &str, _bytes: &[u8]) -> bool {
         false
+    }
+    /// See [`Machine::announced_size`]; the default is none.
+    fn announced_size(&self) -> Option<usize> {
+        None
     }
 }
 
@@ -541,6 +550,10 @@ impl<T: Flow> Machine for T {
 
     fn accepts_subscription_answer(&self, step: &str, bytes: &[u8]) -> bool {
         Flow::accepts_subscription_answer(self, step, bytes)
+    }
+
+    fn announced_size(&self) -> Option<usize> {
+        Flow::announced_size(self)
     }
 
     fn purge(&self) -> Option<PurgeDecl> {

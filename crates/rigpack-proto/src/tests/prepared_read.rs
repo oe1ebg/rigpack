@@ -75,6 +75,23 @@ fn an_answer_inside_the_wait_gives_the_declared_size() {
 }
 
 #[test]
+fn the_announced_size_is_none_until_an_accepted_prepare_answer() {
+    let mut m = machine();
+    assert_eq!(m.announced_size(), None);
+    let (_, end) = run(&mut m, radio(40, Some(1)));
+    assert!(matches!(end, Action::Done(Outcome::Image(_))));
+    assert_eq!(m.announced_size(), Some(40));
+    for size in [7u16, 61] {
+        let mut m = machine();
+        let _ = run(&mut m, radio(size, Some(1)));
+        assert_eq!(m.announced_size(), None);
+    }
+    let mut m = machine();
+    let _ = run(&mut m, radio(40, None));
+    assert_eq!(m.announced_size(), None);
+}
+
+#[test]
 fn a_missing_or_late_answer_is_a_timeout_at_the_prepare_step_without_block_requests() {
     for delay in [None, Some(1501u64)] {
         let (sent, end) = run(&mut machine(), radio(40, delay));

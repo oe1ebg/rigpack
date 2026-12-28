@@ -156,8 +156,14 @@
 //! must lie inside the `read_growth` limits and equal the size of the pack's grown identity) or a prepared read (the
 //! pack's prepared machine, schema 0.3.20, P41: the size comes from the answer to the prepare step after the declared
 //! wait, before any block read; a missing or late answer is `machine-failed` naming the prepare step, and the size
-//! and identity rules apply to the image read). A pack without the
-//! machine of the mode, or a grown read of a pack without `read_growth`, is a `pack` error. A write and its backup
+//! and identity rules apply to the image read) or a prepared-announced read (R8.11: the same prepared machine on the
+//! read-path gate; the driver takes the expected size from the machine's [`rigpack_proto::Machine::announced_size`]
+//! and compares the image length with it itself (`size-mismatch`, whatever size the pack's identity reports); an
+//! image length outside the `min_size` and `max_size` of the pack's `prepared_read` is a `size-mismatch` against the
+//! nearest limit; a run that ends with an image but no announced size fails closed (`pack`); in every failure nothing
+//! is saved; the size of the caller's identity is not used and the model still is). A pack without the
+//! machine of the mode, or a grown read of a pack without `read_growth`, or a prepared-announced read of a pack without
+//! `prepared_read`, is a `pack` error. No write, restore, live get or live set takes a [`ReadMode`]. A write and its backup
 //! read and read-back always use the plan read (the privileged read for a model with a secret view). Nothing is
 //! reconnected or reopened. The only retry of the kit is here: a read whose sequence declares `retry.block_read`
 //! (schema 0.3.9) repeats a failed block read, the same gated

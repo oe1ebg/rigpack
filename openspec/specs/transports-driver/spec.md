@@ -270,7 +270,7 @@ Tests: crates/rigpack-io/src/driver/leave_tests.rs, crates/rigpack-io/src/driver
 - **THEN** the core sends no leave frame
 
 ### Requirement: R10.22 An accepted answer narrows a read-path session bound
-On a read path, when the machine reports that an answer it accepted announces a value for a named session bound, the session core SHALL rebuild the gate of that session from the pack's static session with that bound set to the smaller of the bound in force and the value, and SHALL gate every later frame of the session, the rest of the same batch included, with it. An answer SHALL never raise or add a bound: a larger value leaves the bound in force and the session goes on, a bound that the static session lacks is not added, and a second value only narrows. The narrowing SHALL last for one read session and SHALL keep the target, the opt-ins, the subscriptions and the per-run secret marker of that session. The pack's compiled code alone names the bound (`PreparedHooks::size_bound`, default none), and the write-path `announced` rule stays as it is. See docs/SAFETY.md and ADR 0054.
+An accepted answer that announces a value for a named bound SHALL narrow that bound, never raise or add one, for the rest of the read session (ADR 0054).
 
 Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/tests/driver.rs, packs/toyclone/src/tests.rs, crates/rigpack-io/tests/integration/answer_bound.rs, crates/rigpack-io/tests/integration/prepared_read.rs
 
@@ -289,6 +289,10 @@ Tests: crates/rigpack-proto/src/tests/prepared_read.rs, crates/rigpack-io/src/te
 #### Scenario: The narrowing lasts for one session
 - **WHEN** a session narrowed a bound and the next read session of the run starts
 - **THEN** the next session runs behind the pack's static session, and an unlocking session still admits its re-lock frame after a narrowing
+
+#### Scenario: The narrowed gate keeps the session inputs
+- **WHEN** the gate is rebuilt after an answer
+- **THEN** it keeps the target, the opt-ins, the subscriptions and the per-run secret marker of that session, and only the pack's compiled code (`PreparedHooks::size_bound`, default none) names the bound
 
 #### Scenario: The prepared read reports its size
 - **WHEN** the hooks of a prepared read name a bound and the prepare answer is accepted

@@ -323,6 +323,10 @@ impl<H: PreparedHooks> Flow for PreparedRead<H> {
         self.leave.is_some() && self.hooks.leave_answer(bytes).is_ok()
     }
 
+    fn announced_size(&self) -> Option<usize> {
+        self.total
+    }
+
     fn begin(&mut self, now: Millis, out: &mut Vec<Action>) {
         self.core.configure(out);
         match (&self.enter, self.hooks.enter_frame()) {
