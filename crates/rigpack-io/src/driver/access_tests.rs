@@ -85,6 +85,9 @@ fn no_write(
 fn pack(model_access: fn(&str) -> ModelAccess, factory: bool) -> PackFns {
     let mut pack = Driver::<TcGate>::fns();
     pack.model_access = model_access;
+    // the double's version dictionary declares every model verified, so no hook status is better and only the hook's
+    // status, the allowances and the flag decide here (the status comparison of ADR 0056 has its own tests below)
+    pack.declared_status = |_| ModelStatus::Verified;
     if !factory {
         pack.write = no_write;
     }
@@ -114,9 +117,17 @@ fn files(d: &Path) -> usize {
     fs::read_dir(d).unwrap().count()
 }
 
-/// `pack` with a protocol text that declares the allowances of its hook (R10.16).
+/// `pack` with a protocol text that declares the allowances of its hook (R10.16). The protocol text is written for the
+/// allowances only; the pack keeps its declared status, so a better hook status is still refused (ADR 0056).
 fn declared(pack: &PackFns) -> PackFns {
-    super::declared_tests::matching(*pack, &["TC1A", "TC1D"].map(super::declared_tests::tc))
+    let base = PackFns {
+        declared_status: declared_verified,
+        ..*pack
+    };
+    PackFns {
+        declared_status: pack.declared_status,
+        ..super::declared_tests::matching(base, &["TC1A", "TC1D"].map(super::declared_tests::tc))
+    }
 }
 
 /// A write of `img` to a radio holding `radio`, with the variant confirmation set.
@@ -393,4 +404,249 @@ fn a_live_set_follows_the_same_rule_after_its_backup_identity_check() {
     let (r, b, _) = live_set(&pack(unverified, false), "live-dry", false, false);
     assert!(matches!(r, Ok(LiveReport::DryRun(_))), "{r:?}");
     assert!(b.opens().is_empty());
+}
+
+// ------------------------------------------------------------------ status against the version dictionary (ADR 0056)
+
+fn declared_verified(_: &str) -> ModelStatus {
+    ModelStatus::Verified
+}
+
+fn declared_unverified(_: &str) -> ModelStatus {
+    ModelStatus::Unverified
+}
+
+fn declared_unknown(_: &str) -> ModelStatus {
+    ModelStatus::Unknown
+}
+
+/// The image's model TC1A is declared verified, the radio's variant model TC1D unverified.
+fn declared_variant_unverified(model: &str) -> ModelStatus {
+    match model {
+        "TC1D" => ModelStatus::Unverified,
+        _ => ModelStatus::Verified,
+    }
+}
+
+/// `pack` whose version dictionary declares `status` for every model.
+fn status_pack(
+    hook: fn(&str) -> ModelAccess,
+    status: fn(&str) -> ModelStatus,
+    factory: bool,
+) -> PackFns {
+    let mut p = pack(hook, factory);
+    p.declared_status = status;
+    p
+}
+
+/// The pairs of a hook and a declared status where the hook's status is better.
+type Hook = fn(&str) -> ModelAccess;
+type Declared = fn(&str) -> ModelStatus;
+
+fn better() -> [(Hook, Declared); 3] {
+    [
+        (verified, declared_unverified),
+        (verified, declared_unknown),
+        (unverified, declared_unknown),
+    ]
+}
+
+fn names_model_access(e: &DriverError) {
+    assert_eq!(e.code(), "pack", "{e}");
+    let text = e.to_string();
+    assert!(text.contains("model_access"), "{text}");
+}
+
+#[test]
+fn the_driver_takes_the_declared_status_from_the_pack_s_embedded_spec() {
+    let fns = Driver::<TcGate>::fns();
+    for model in ["TC1A", "TC1C", "TC1F", "TC9Z"] {
+        assert_eq!(
+            (fns.declared_status)(model),
+            <TcGate as DriverPack>::spec().model_status(model),
+            "{model}"
+        );
+    }
+    assert_eq!((fns.declared_status)("TC1A"), ModelStatus::Verified);
+    assert_eq!((fns.declared_status)("TC1C"), ModelStatus::Unverified);
+    assert_eq!((fns.declared_status)("TC9Z"), ModelStatus::Unknown);
+}
+
+#[test]
+fn the_status_order_refuses_only_a_better_hook_status() {
+    use super::rules::{status_not_better, BETTER_STATUS};
+    use ModelStatus::{Unknown, Unverified, Verified};
+    for (hook, declared, refused) in [
+        (Verified, Verified, false),
+        (Verified, Unverified, true),
+        (Verified, Unknown, true),
+        (Unverified, Verified, false),
+        (Unverified, Unverified, false),
+        (Unverified, Unknown, true),
+        (Unknown, Verified, false),
+        (Unknown, Unverified, false),
+        (Unknown, Unknown, false),
+    ] {
+        let r = status_not_better(hook, declared);
+        assert_eq!(r.is_err(), refused, "{hook:?} {declared:?}");
+        if refused {
+            assert_eq!(r, Err(BETTER_STATUS));
+        }
+    }
+}
+
+#[test]
+fn toyclone_s_own_hook_agrees_with_its_version_dictionary_for_listed_and_unlisted_models() {
+    let fns = Driver::<TcGate>::fns();
+    for model in ["TC1A", "TC1B", "TC1C", "TC1D", "TC1E", "TC1F", "TC9Z"] {
+        let id = super::declared_tests::tc(model);
+        assert_eq!(
+            (fns.model_access)(model).status,
+            (fns.declared_status)(model),
+            "{model}"
+        );
+        // the model_access row holds for toyclone's own pack table
+        let protocol = super::rules::protocol_of(fns.protocol).unwrap();
+        let row = super::rules::DECLARATION_ROWS
+            .iter()
+            .find(|r| r.section == "model_access")
+            .unwrap();
+        assert_eq!((row.check)(&fns, &protocol, &id), Ok(()), "{model}");
+    }
+}
+
+#[test]
+fn a_better_hook_status_is_refused_before_any_line_live_or_dry_flag_or_not() {
+    for (hook, status) in better() {
+        for live in [false, true] {
+            for flag in [false, true] {
+                let (r, b, saved) = write(&status_pack(hook, status, false), "better", live, flag);
+                let e = refusal(r);
+                names_model_access(&e);
+                assert!(b.opens().is_empty() && b.sent().is_empty(), "{live} {flag}");
+                assert_eq!((b.write_frames(), saved), (0, 0));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_hook_status_for_a_model_the_dictionary_does_not_list_is_refused_with_toyclone_s_own_spec() {
+    // toyclone's version dictionary does not list TC9Z: a hook that calls it verified or unverified is better
+    let fns = Driver::<TcGate>::fns();
+    let id = super::declared_tests::tc("TC9Z");
+    for hook in [verified as fn(&str) -> ModelAccess, unverified] {
+        let p = PackFns {
+            model_access: hook,
+            ..fns
+        };
+        let e = super::rules::check_declarations(&p, &id).unwrap_err();
+        names_model_access(&e);
+    }
+    // and TC1C, listed without verified: true, may not be called verified
+    let id = super::declared_tests::tc("TC1C");
+    let p = PackFns {
+        model_access: verified,
+        ..fns
+    };
+    names_model_access(&super::rules::check_declarations(&p, &id).unwrap_err());
+}
+
+#[test]
+fn an_equal_or_worse_hook_status_is_not_refused_for_the_status() {
+    // equal: unverified on both sides still needs the flag, and is written with it
+    let (r, b, saved) = write(
+        &status_pack(unverified, declared_unverified, false),
+        "equal",
+        true,
+        false,
+    );
+    assert_eq!(refusal(r).code(), "model-unverified");
+    assert_eq!((b.write_frames(), saved), (0, 0));
+    let (r, b, saved) = write(
+        &status_pack(unverified, declared_unverified, true),
+        "equal-flag",
+        true,
+        true,
+    );
+    assert!(matches!(r, Ok(Report::Written(_))), "{r:?}");
+    assert!(b.write_frames() > 0);
+    assert_eq!(saved, 4);
+    // worse: an unverified hook for a verified model needs the flag, an unknown hook stays refused
+    let (r, _, _) = write(
+        &status_pack(unverified, declared_verified, false),
+        "worse",
+        true,
+        false,
+    );
+    assert_eq!(refusal(r).code(), "model-unverified");
+    for status in [
+        declared_verified as fn(&str) -> ModelStatus,
+        declared_unverified,
+    ] {
+        let (r, _, _) = write(
+            &status_pack(unknown, status, false),
+            "worse-unknown",
+            true,
+            true,
+        );
+        assert_eq!(refusal(r).code(), "model-unknown");
+    }
+    // equal unknown: refused as unknown, not for the status
+    let (r, _, _) = write(
+        &status_pack(unknown, declared_unknown, false),
+        "equal-unknown",
+        true,
+        true,
+    );
+    assert_eq!(refusal(r).code(), "model-unknown");
+}
+
+#[test]
+fn a_better_status_of_the_radio_s_model_is_refused_after_the_backup_read_and_before_it_is_saved() {
+    let mut radio = image("TC1D", "1.01", SIZE_A);
+    radio[4..8].copy_from_slice(b"TC1D");
+    let p = status_pack(verified, declared_variant_unverified, false);
+    let (r, b, saved) = write_to(&p, radio, edited(), "radio-better", true, true);
+    let e = refusal(r);
+    names_model_access(&e);
+    assert!(e.to_string().contains("TC1D"), "{e}");
+    // the backup was read on one line; nothing was saved and no write frame went out
+    assert_eq!(b.opens().len(), 1);
+    assert_eq!((b.write_frames(), saved), (0, 0));
+}
+
+#[test]
+fn a_live_set_with_a_better_hook_status_is_refused_live_or_dry_and_sends_no_frame() {
+    for (hook, status) in better() {
+        for live in [false, true] {
+            for flag in [false, true] {
+                let (r, b, saved) =
+                    live_set(&status_pack(hook, status, false), "live-better", live, flag);
+                names_model_access(&r.unwrap_err());
+                assert!(b.opens().is_empty() && b.sent().is_empty());
+                assert_eq!(saved, 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_read_an_identify_and_a_live_get_with_a_better_hook_status_run_as_before() {
+    for (hook, status) in better() {
+        let p = status_pack(hook, status, false);
+        let (r, _, saved) = read(&p, "read-better");
+        assert_eq!(r.unwrap().image, held());
+        assert_eq!(saved, 2);
+
+        let b = Bench::new(FakeRadio::new(held()));
+        let mut opener = b.clone();
+        let id = super::identify::identify(&p, &mut opener, &mut b.clock()).unwrap();
+        assert_eq!(id.model, "TC1A");
+
+        let b = Bench::new(FakeRadio::new(held()));
+        let mut opener = b.clone();
+        let values = live::get(&declared(&p), &id, &["volume"], &mut opener, &mut b.clock());
+        assert!(values.is_ok(), "{values:?}");
+    }
 }

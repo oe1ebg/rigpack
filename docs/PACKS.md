@@ -2047,6 +2047,16 @@ live set with a `pack` error that names `model_access` when the hook allows more
 unverified is written only with the operator's explicit flag for that write; an unknown model and a model whose
 allowance is false are refused with or without it.
 
+The driver also compares the status that the hook returns with the status of the version dictionary for the same model
+(order verified, unverified, unknown), and refuses a hook whose status is better with a `pack` error that names
+`model_access`, before any line opens, any backup or any frame; an equal or worse status passes. It takes the
+dictionary's status from the required method `DriverPack::spec()`.
+
+**Breaking change of the pack interface (ADR 0056):** `DriverPack` has the required method `spec() -> &'static Spec`,
+with no default. The one step a product takes: implement `spec()` and return the pack's embedded `Spec`, the one its
+codec uses (for example `fn spec() -> &'static Spec { my_pack_spec() }`). No caller, file or environment variable
+supplies the spec at run time.
+
 ### Radio-owned parts (schema 0.3.26, P44)
 
 A pack's `protocol.json` may declare the parts of an image that the radio owns, with the optional top-level

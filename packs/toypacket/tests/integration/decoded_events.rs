@@ -294,6 +294,9 @@ fn the_pack_hands_out_the_events_of_its_protocol_in_order_and_the_default_hands_
         fn model_access(_: &str) -> rigpack_proto::ModelAccess {
             TpGate::model_access("TP1A")
         }
+        fn spec() -> &'static rigpack_spec::Spec {
+            <TpGate as DriverPack>::spec()
+        }
         fn read_machine(
             _: &rigpack_proto::Identity,
         ) -> Result<Box<dyn rigpack_proto::Machine>, rigpack_proto::ProtoError> {

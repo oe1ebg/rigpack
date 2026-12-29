@@ -1299,3 +1299,39 @@ fn a_restart_probe_keeps_the_empty_session_gate_when_its_machine_reports_a_bound
     .unwrap();
     assert!(gate.actions(vec![Action::Send(block_read_frame())]).is_ok());
 }
+
+fn declared_unknown(_: &str) -> rigpack_spec::ModelStatus {
+    rigpack_spec::ModelStatus::Unknown
+}
+
+#[test]
+fn a_restore_whose_hook_gives_a_better_status_than_the_version_dictionary_ends_its_write_step_with_pack(
+) {
+    // toyclone's hook says TC1A is verified; the double's version dictionary does not list it (ADR 0056)
+    for live in [true, false] {
+        let mut pack = declared_pack();
+        pack.declared_status = declared_unknown;
+        let b = bench(|r| r.restarts_after(0));
+        let d = dir("better-status");
+        let mut flag = b.radio.borrow().interrupt_flag();
+        let mut opener = b.clone();
+        let e = restore::run(
+            &pack,
+            &options(&d, live),
+            false,
+            &backup_c(),
+            &items(),
+            &mut opener,
+            &mut b.clock(),
+            &mut flag,
+        )
+        .unwrap_err();
+        let saved = fs::read_dir(&d).unwrap().count();
+        fs::remove_dir_all(&d).unwrap();
+        assert_eq!(e.code(), "pack", "{e}");
+        assert!(e.to_string().contains("model_access"), "{e}");
+        assert_eq!(failed_step(&e), Some("write"));
+        assert!(b.opens().is_empty() && b.sent().is_empty());
+        assert_eq!(saved, 0);
+    }
+}

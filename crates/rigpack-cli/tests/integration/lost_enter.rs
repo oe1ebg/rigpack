@@ -65,6 +65,9 @@ impl DriverPack for Moded {
     fn model_access(model: &str) -> ModelAccess {
         TcGate::model_access(model)
     }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TcGate as DriverPack>::spec()
+    }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
     }

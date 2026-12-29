@@ -166,6 +166,9 @@ impl DriverPack for TcNarrowRead {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TcGate::model_access(model)
     }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TcGate as DriverPack>::spec()
+    }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
     }
@@ -230,6 +233,9 @@ impl Machine for Tampered {
 impl DriverPack for TcTamperedBackup {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TcGate::model_access(model)
+    }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TcGate as DriverPack>::spec()
     }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
@@ -305,6 +311,9 @@ impl Machine for Resend {
 impl DriverPack for TcSendAfterDisconnect {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TcGate::model_access(model)
+    }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TcGate as DriverPack>::spec()
     }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
@@ -385,6 +394,9 @@ impl GatePack for TcBadPlan {
 impl DriverPack for TcBadPlan {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TcGate::model_access(model)
+    }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TcGate as DriverPack>::spec()
     }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
@@ -544,6 +556,9 @@ macro_rules! pack {
         impl DriverPack for $t {
             fn model_access(model: &str) -> rigpack_proto::ModelAccess {
                 TcGate::model_access(model)
+            }
+            fn spec() -> &'static rigpack_spec::Spec {
+                <TcGate as DriverPack>::spec()
             }
             fn identity(image: &[u8]) -> Option<Identity> {
                 TcGate::identity(image)
@@ -720,6 +735,9 @@ macro_rules! access_double {
                     write: $write,
                 }
             }
+            fn spec() -> &'static rigpack_spec::Spec {
+                <TcGate as DriverPack>::spec()
+            }
             fn identity(image: &[u8]) -> Option<Identity> {
                 TcGate::identity(image)
             }
@@ -808,6 +826,9 @@ macro_rules! compat_double {
             fn model_access(model: &str) -> rigpack_proto::ModelAccess {
                 TcGate::model_access(model)
             }
+            fn spec() -> &'static rigpack_spec::Spec {
+                <TcGate as DriverPack>::spec()
+            }
             fn identity(image: &[u8]) -> Option<Identity> {
                 TcGate::identity(image)
             }
@@ -857,6 +878,9 @@ macro_rules! owned_double {
             fn model_access(model: &str) -> rigpack_proto::ModelAccess {
                 TcGate::model_access(model)
             }
+            fn spec() -> &'static rigpack_spec::Spec {
+                <TcGate as DriverPack>::spec()
+            }
             fn identity(image: &[u8]) -> Option<Identity> {
                 TcGate::identity(image)
             }
@@ -891,6 +915,9 @@ same_rules!(TcNoOwnedHook);
 impl DriverPack for TcNoOwnedHook {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TcGate::model_access(model)
+    }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TcGate as DriverPack>::spec()
     }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)

@@ -37,6 +37,9 @@ impl<const S: u8> DriverPack for Dev<S> {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TpGate::model_access(model)
     }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TpGate as DriverPack>::spec()
+    }
     fn event_defs() -> Vec<rigpack_proto::EventDef> {
         TpGate::event_defs()
     }
