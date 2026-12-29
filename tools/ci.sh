@@ -77,7 +77,7 @@ end() {
 summary() {
   local i
   printf '\ntiming summary\n'
-  for ((i = 0; i < STEPS + ${#P_NAME[@]} + 1; i++)); do
+  for ((i = 0; i < STEPS + ${#P_NAME[@]} + 2; i++)); do
     if [ -n "${R_NAME[i]:-}" ]; then printf '   %-42s %5ss  %s\n' "${R_NAME[i]}" "${R_SECS[i]}" "${R_RESULT[i]}"; fi
   done
   printf '   %-42s %5ss\n' total "$SECONDS"
@@ -172,7 +172,19 @@ record_later() {
     if [ "$rc" != 0 ]; then result=failed
     elif [ -f "$LOGDIR/$i.skipped" ]; then result=skipped; fi
     record $((STEPS + i)) "${P_NAME[i]}" $((end_at - began)) "$result"
+    if [ "$INTEGRATION" = 1 ] && [ "${P_FN[i]}" = step_javascript ]; then
+      record_browser $((STEPS + ${#P_NAME[@]})) "$LOGDIR/browser.js" "browser tier (rigpack-js)" "$i"
+      record_browser $((STEPS + ${#P_NAME[@]} + 1)) "$LOGDIR/browser.e2e" "UI end-to-end test (rigpack-ui)" "$i"
+    fi
   done
+}
+
+# the line of one browser test in the timing summary: the result that the javascript step wrote (`ran 12`, `failed 3`,
+# `skipped 0`); no file (the step skipped, failed before the test or was interrupted) reads skipped
+record_browser() {  # INDEX FILE NAME STEP
+  local result=skipped secs=0
+  if [ -f "$2" ] && [ ! -f "$LOGDIR/$4.skipped" ]; then read -r result secs <"$2"; fi
+  record "$1" "$3" "$secs" "$result"
 }
 
 # runs the registered steps; exits with the code of the first failed one, in the order of registration
@@ -363,6 +375,48 @@ javascript_prerequisites() {
   exit 1
 }
 
+# the pinned Playwright version: the playwright devDependency of rigpack-js, the one pin
+playwright_version() {
+  local line version=unknown
+  if [ -f packages/rigpack-js/package.json ]; then
+    while IFS= read -r line; do
+      if [[ $line =~ ^[[:space:]]*\"playwright\":[[:space:]]*\"([^\"]+)\" ]]; then version=${BASH_REMATCH[1]}; break; fi
+    done <packages/rigpack-js/package.json
+  fi
+  printf '%s' "$version"
+}
+
+# PW_TEST_CONNECT_WS_ENDPOINT is set: the server must be reachable and have the pinned version (Playwright refuses a
+# connection of another version). No skip and no local browser as a fallback
+check_playwright_server() {
+  if ! pnpm --filter rigpack-js exec node --input-type=module -e "import { chromium } from 'playwright'; const b = await chromium.connect(process.env.PW_TEST_CONNECT_WS_ENDPOINT, { timeout: 30000 }); await b.close()" >/dev/null 2>&1; then
+    printf 'failed 0\n' >"$LOGDIR/browser.js"; printf 'failed 0\n' >"$LOGDIR/browser.e2e"
+    echo "error: no usable Playwright server at PW_TEST_CONNECT_WS_ENDPOINT=$PW_TEST_CONNECT_WS_ENDPOINT:" \
+      "it cannot be reached or has another version than Playwright $(playwright_version)." \
+      "Start a matching server with \`just browser-server\`" >&2
+    exit 1
+  fi
+}
+
+# browser_test KEY NAME PACKAGE MODULE COMMAND: runs one browser test and writes its result (and seconds) to
+# $LOGDIR/browser.KEY. A skip adds the name to `missing` (the caller's array); a failure ends the step
+browser_test() {
+  local key=$1 name=$2 pkg=$3 module=$4 started=$SECONDS
+  if [ -n "${PW_TEST_CONNECT_WS_ENDPOINT:-}" ] ||
+     pnpm --filter "$pkg" exec node --input-type=module -e "import { chromium } from '$module'; import { existsSync } from 'node:fs'; process.exit(existsSync(chromium.executablePath()) ? 0 : 1)" >/dev/null 2>&1; then
+    if $5; then
+      printf 'ran %s\n' $((SECONDS - started)) >"$LOGDIR/browser.$key"
+    else
+      printf 'failed %s\n' $((SECONDS - started)) >"$LOGDIR/browser.$key"
+      exit 1
+    fi
+  else
+    skip "$name: no browser: playwright's Chromium is not installed (just browser-tier), and PW_TEST_CONNECT_WS_ENDPOINT is not set (a server from just browser-server)"
+    printf 'skipped 0\n' >"$LOGDIR/browser.$key"
+    missing+=("$name")
+  fi
+}
+
 step_javascript() {
 if [ ! -f pnpm-workspace.yaml ]; then skip_step "no pnpm workspace yet"
 elif ! command -v pnpm >/dev/null || ! command -v wasm-pack >/dev/null; then
@@ -403,19 +457,19 @@ else
     pnpm -r test ${VITEST_WORKERS[@]+"${VITEST_WORKERS[@]}"}
     if [ "$INTEGRATION" = 1 ]; then pnpm -r test:integration ${VITEST_WORKERS[@]+"${VITEST_WORKERS[@]}"}; fi
   fi
-  # the browser tier (headless Chromium through playwright; ADR 0028): only when its Chromium is installed
-  # (`just browser-tier` installs it), part of the integration tier
+  # the browser tier (headless Chromium through playwright; ADR 0028) and the UI end-to-end test (ADR 0030 step 3): part of the
+  # integration tier, outside the coverage runs. Each runs on a Playwright server named by PW_TEST_CONNECT_WS_ENDPOINT
+  # (`just browser-server` starts one), else on a local Chromium (`just browser-tier` installs it). Without either it is
+  # skipped, and with CI set a skip fails the step. Each test writes its result for the timing summary
   if [ "$INTEGRATION" = 1 ]; then
-    if pnpm --filter rigpack-js exec node --input-type=module -e "import { chromium } from 'playwright'; import { existsSync } from 'node:fs'; process.exit(existsSync(chromium.executablePath()) ? 0 : 1)" >/dev/null 2>&1; then
-      pnpm --filter rigpack-js run test:browser
-    else
-      skip "browser tier: playwright's Chromium is not installed (just browser-tier)"
-    fi
-    # the UI end-to-end test (Playwright, Chromium, harness page; ADR 0030 step 3): same rule, outside the coverage runs
-    if pnpm --filter rigpack-ui exec node --input-type=module -e "import { chromium } from '@playwright/test'; import { existsSync } from 'node:fs'; process.exit(existsSync(chromium.executablePath()) ? 0 : 1)" >/dev/null 2>&1; then
-      pnpm --filter rigpack-ui run test:e2e
-    else
-      skip "UI end-to-end test: playwright's Chromium is not installed (just browser-tier)"
+    local missing=()
+    if [ -n "${PW_TEST_CONNECT_WS_ENDPOINT:-}" ]; then check_playwright_server; fi
+    browser_test js "browser tier" rigpack-js playwright "pnpm --filter rigpack-js run test:browser"
+    browser_test e2e "UI end-to-end test" rigpack-ui @playwright/test "pnpm --filter rigpack-ui run test:e2e"
+    if [ -n "${CI:-}" ] && [ "${#missing[@]}" -gt 0 ]; then
+      echo "error: CI is set and no browser was available for: ${missing[*]}. Install a local Chromium with \`just browser-tier\`," \
+        "or set PW_TEST_CONNECT_WS_ENDPOINT to a Playwright server started with \`just browser-server\`" >&2
+      exit 1
     fi
   fi
 fi

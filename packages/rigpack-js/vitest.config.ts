@@ -4,12 +4,17 @@ import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
 
 const packageDir = path.dirname(fileURLToPath(import.meta.url));
+const wsEndpoint = process.env.PW_TEST_CONNECT_WS_ENDPOINT;
+const connectOptions = wsEndpoint ? { wsEndpoint, exposeNetwork: '<loopback>' } : undefined;
 
 // Two tiers (SPEC R16): `unit` is data-free and fast (`pnpm test`); `integration` replays the shared conformance corpus
 // (`pnpm test:integration`) through the built package, imported by its name, and runs the JS pump over the fake radios of the
 // test module (wasm-pkg-test/). Both run against the built WebAssembly modules (`pnpm build` first). The `browser` project
 // (`pnpm test:browser`, headless Chromium through playwright) runs the same scenarios through shims of navigator.serial and
-// navigator.usb; tools/ci.sh runs it only when Chromium is installed (`just browser-tier`).
+// navigator.usb; tools/ci.sh runs it only when a browser is there. There are two ways to get one: a local Chromium
+// (`just browser-tier` installs it), or a Playwright server named by PW_TEST_CONNECT_WS_ENDPOINT (`just browser-server`
+// starts one in a container). With the variable set, the tier connects to that server and launches no local browser; the
+// pages that vitest serves on the host's loopback address reach the server through `exposeNetwork`.
 // Coverage (v8, lcov of src/**/*.ts only, not src/generated) is measured only with `--coverage`; tools/ci.sh --coverage
 // does that and tools/check_coverage.py --js enforces the floors of tools/coverage_floors.json.
 export default defineConfig({
@@ -37,7 +42,7 @@ export default defineConfig({
           browser: {
             enabled: true,
             headless: true,
-            provider: playwright(),
+            provider: playwright(connectOptions ? { connectOptions } : {}),
             instances: [{ browser: 'chromium' }],
           },
         },

@@ -45,7 +45,8 @@ pnpm -r build                              # rigpack-js (and the test module) fi
 pnpm --filter rigpack-ui test              # type check and the unit tier (vitest, data-free)
 pnpm --filter rigpack-ui test:integration  # the UI over the built rigpack-js, the conformance edit cases and the fake radios
 pnpm --filter rigpack-ui lint              # eslint and svelte-check
-pnpm --filter rigpack-ui test:e2e          # the end-to-end test in Chromium (`just browser-tier` once; `pnpm -r build` first)
+pnpm --filter rigpack-ui test:e2e          # the end-to-end test in Chromium (`pnpm -r build` first); a browser comes from
+                                           # `just browser-tier` (local Chromium) or PW_TEST_CONNECT_WS_ENDPOINT (`just browser-server`)
 ```
 
 ## The simplified shell (ADR 0043)

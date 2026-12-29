@@ -1,6 +1,7 @@
-"""Unit tier: the rules of the UI end-to-end step of tools/ci.sh (ADR 0030 step 3): it runs only in the integration tier,
-only when Playwright's Chromium is installed (otherwise a skip that names `just browser-tier`), outside the coverage runs, and
-on the same Playwright version as the browser tier of rigpack-js. Everything is read from files relative to this test."""
+"""Unit tier: the rules of the browser tests in tools/ci.sh (ADR 0030 step 3, R1.8): the browser tier of rigpack-js and the UI
+end-to-end test run only in the integration tier, outside the coverage runs, on a Playwright server (PW_TEST_CONNECT_WS_ENDPOINT)
+or a local Chromium, and on one Playwright version. The behaviour of the script is tested in test_ci_steps.py; here the
+text of the script and of the two configurations is checked. Everything is read from files relative to this test."""
 import json
 import pathlib
 import re
@@ -8,39 +9,37 @@ import re
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CI = (ROOT / "tools" / "ci.sh").read_text(encoding="utf-8")
 E2E = "pnpm --filter rigpack-ui run test:e2e"
+VARIABLE = "PW_TEST_CONNECT_WS_ENDPOINT"
 
 
 def integration_block():
-    """The text of the javascript step's `if [ "$INTEGRATION" = 1 ]; then ... fi` block that holds the browser tier."""
+    """The text of the javascript step's `if [ "$INTEGRATION" = 1 ]; then ... fi` block that runs the browser tests."""
     start = CI.index("the browser tier (headless Chromium")
     block_start = CI.index('if [ "$INTEGRATION" = 1 ]; then', start)
-    end = CI.index("\nfi\n", block_start)
+    end = CI.index("\n  fi\n", block_start)
     return CI[block_start:end]
 
 
-def test_the_e2e_run_sits_in_the_integration_block_once():
-    assert CI.count(E2E) == 1
+def test_the_two_browser_tests_run_once_each_in_the_integration_block_only():
+    assert CI.count(E2E) == 1 and CI.count("pnpm --filter rigpack-js run test:browser") == 1
     block = integration_block()
-    assert E2E in block
-    assert block.index("pnpm --filter rigpack-js run test:browser") < block.index(E2E)
+    assert block.index("rigpack-js run test:browser") < block.index(E2E)
 
 
-def test_a_chromium_check_through_playwright_test_guards_the_run():
+def test_a_local_chromium_is_checked_through_playwright_and_only_without_an_endpoint():
+    guard = re.search(r"browser_test\(\) \{.*?\n\}\n", CI, re.S).group(0)
+    assert guard.index(VARIABLE) < guard.index("existsSync(chromium.executablePath())")
+    assert re.search(r'\[ -n "\$\{PW_TEST_CONNECT_WS_ENDPOINT:-\}" \] \|\|', guard)  # the variable first: no Chromium check
+    assert "$module" in guard
     block = integration_block()
-    guard = re.search(r"if (pnpm --filter rigpack-ui exec node .*?)>/dev/null 2>&1; then\n(.*?)\n\s*else\n(.*?)\n\s*fi", block[block.index("UI end-to-end"):], re.S)
-    assert guard, "the e2e step has no guard"
-    check, then, other = guard.groups()
-    assert "from '@playwright/test'" in check
-    assert "existsSync(chromium.executablePath())" in check
-    assert E2E in then
-    assert E2E not in other
+    assert "@playwright/test" in block and "playwright" in block
 
 
-def test_the_else_branch_skips_and_names_the_browser_tier_recipe():
-    block = integration_block()
-    tail = block[block.index("UI end-to-end"):]
-    other = tail[tail.index("else"):]
-    assert re.search(r'skip "[^"]*UI end-to-end[^"]*Chromium is not installed[^"]*just browser-tier', other)
+def test_the_skip_note_names_both_ways_and_a_server_failure_names_the_recipe():
+    assert "just browser-tier" in CI and "just browser-server" in CI
+    assert "check_playwright_server" in integration_block()
+    start = CI.index("check_playwright_server() {")
+    assert "$PW_TEST_CONNECT_WS_ENDPOINT" in CI[start:start + 700] and "playwright_version" in CI[start:start + 700]
 
 
 def test_ci_installs_no_browser():
@@ -64,7 +63,6 @@ def package(path):
 def test_playwright_test_has_the_version_of_playwright_in_rigpack_js():
     ui = package("packages/rigpack-ui/package.json")["devDependencies"]
     js = package("packages/rigpack-js/package.json")["devDependencies"]
-    assert ui["@playwright/test"] == "1.65.1"
     assert ui["@playwright/test"] == js["playwright"]
     assert "playwright" not in ui
 
@@ -75,3 +73,39 @@ def test_the_coverage_floor_of_the_ui_is_unchanged():
     assert len(ui) == 1
     assert ui[0]["min"] == 90
     assert ui[0]["include"] == ["packages/rigpack-ui/src/*.ts"]
+
+
+def read(path):
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def test_the_vitest_browser_project_connects_to_the_server_only_with_the_variable():
+    config = read("packages/rigpack-js/vitest.config.ts")
+    assert "process.env.PW_TEST_CONNECT_WS_ENDPOINT" in config
+    assert "exposeNetwork: '<loopback>'" in config
+    assert "wsEndpoint" in config
+    assert "playwright(connectOptions ? { connectOptions } : {})" in config
+    assert config.count("instances: [{ browser: 'chromium' }]") == 1
+    assert "headless: true" in config and "testTimeout: 60_000" in config
+    assert "executablePath" not in config  # the connected project needs no local Chromium
+
+
+def test_the_playwright_configuration_connects_to_the_server_only_with_the_variable():
+    config = read("packages/rigpack-ui/playwright.config.ts")
+    assert "process.env.PW_TEST_CONNECT_WS_ENDPOINT" in config
+    assert "wsEndpoint ? { connectOptions: { wsEndpoint, exposeNetwork: '<loopback>' } } : {}" in config
+    assert config.count("name: 'chromium'") == 1 and "name: " not in config.split("projects:")[1].replace("name: 'chromium'", "")
+    assert "--host 127.0.0.1" in config and "reuseExistingServer: false" in config
+
+
+def test_the_two_configurations_name_both_ways_to_get_a_browser():
+    for path in ("packages/rigpack-js/vitest.config.ts", "packages/rigpack-ui/playwright.config.ts"):
+        text = read(path)
+        assert "just browser-tier" in text and "just browser-server" in text and VARIABLE in text
+
+
+def test_no_document_states_a_playwright_version():
+    for path in ("docs/DEVELOPMENT.md", "packages/rigpack-js/README.md", "packages/rigpack-ui/README.md",
+                 "packages/rigpack-ui/tests/e2e/README.md"):
+        for line in read(path).splitlines():
+            assert not re.search(r"playwright[^\n]{0,40}\d+\.\d+\.\d+", line, re.I), (path, line)
