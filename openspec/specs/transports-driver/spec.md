@@ -224,9 +224,7 @@ Tests: crates/rigpack-io/src/tests/ble.rs, crates/rigpack-io/tests/integration/b
 - **AND** without an `mtu` the transport uses the declared minimum
 
 ### Requirement: R10.16 Every declaration hook must match the dictionary
-Before any line opens, also in a dry run, the driver SHALL compare each declaration hook of the pack with its section of `GatePack::PROTOCOL`, in both directions, for the identity of the run. A difference, or a dictionary that does not load, SHALL end the run with a `pack` error that names the section, with no line opened, no backup saved and no frame sent.
-
-The `model_access` row SHALL also compare the model status that the hook returns with the status that the pack's version dictionary gives for the same model, taken from `DriverPack::spec()` (ADR 0056). The order is verified, then unverified, then unknown. A hook whose status is better than the declared one SHALL end the run in the same way, with a `pack` error that names `model_access`. A hook whose status is equal or worse SHALL NOT be refused for the status.
+Before any line opens, also in a dry run, the driver SHALL compare each declaration hook with its section of `GatePack::PROTOCOL`. A difference, such as a better `model_access` status than the version dictionary's (ADR 0056), SHALL end the run with a `pack` error that names the section.
 
 Tests: crates/rigpack-io/src/tests/declaration_hooks.rs, crates/rigpack-io/src/tests/declaration_hooks_packets.rs, crates/rigpack-io/src/driver/access_tests.rs, crates/rigpack-io/tests/integration/model_access.rs
 
@@ -345,7 +343,7 @@ Tests: crates/rigpack-proto/src/tests/preserve.rs, crates/rigpack-proto/src/test
 - **THEN** the run is refused with a `pack` error that names the section
 
 #### Scenario: The excepted parts are not compared
-- **WHEN** a hook differs from the dictionary only in the layout of `Readback`, in the resolved marker position or in the frame layouts of an operator slot or of a `request_write` declaration,
+- **WHEN** a hook differs from the dictionary only in the layout of `Readback`, in the resolved marker position or in the frame layouts of an operator slot or of a `request_write` declaration
 - **THEN** the check does not refuse the run for that difference
 
 ### Requirement: R10.22 An accepted answer narrows a read-path session bound
