@@ -2012,7 +2012,9 @@ fn serve_protocol(
     input: Box<dyn Read + Send>,
     output: Box<dyn Write + Send>,
 ) -> Result<(), String> {
+    // rmcp needs a timer when the input closes
     let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
         .build()
         .map_err(|e| e.to_string())?;
     runtime.block_on(async move {
@@ -2025,9 +2027,16 @@ fn serve_protocol(
             Err(e) if e.to_string().contains("connection closed") => return Ok(()),
             Err(e) => return Err(e.to_string()),
         };
-        let _ = running.waiting().await;
-        Ok(())
+        end_of_session(running.waiting().await)
     })
+}
+
+/// Map the end of the running service to a result: a join error (a panicked protocol task) is a failure.
+pub(crate) fn end_of_session<T>(waited: Result<T, tokio::task::JoinError>) -> Result<(), String> {
+    match waited {
+        Ok(_) => Ok(()),
+        Err(e) => Err(format!("the protocol task failed: {e}")),
+    }
 }
 
 /// Run one tool on the calling thread.

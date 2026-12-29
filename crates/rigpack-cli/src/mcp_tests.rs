@@ -1300,3 +1300,18 @@ fn the_options_argument_becomes_option_words() {
         assert!(e.contains("region"), "{e}");
     }
 }
+
+#[test]
+fn a_panicked_protocol_task_is_a_failure() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let joined = runtime.block_on(async {
+        tokio::spawn(async { panic!("protocol task") })
+            .await
+            .map(|()| 0u8)
+    });
+    let e = crate::mcp::end_of_session(joined).unwrap_err();
+    assert!(e.contains("protocol task failed"), "{e}");
+    assert_eq!(crate::mcp::end_of_session(Ok::<u8, _>(1)), Ok(()));
+}
