@@ -224,7 +224,7 @@ Tests: crates/rigpack-io/src/tests/ble.rs, crates/rigpack-io/tests/integration/b
 - **AND** without an `mtu` the transport uses the declared minimum
 
 ### Requirement: R10.16 Every declaration hook must match the dictionary
-Before any line opens, also in a dry run, the driver SHALL compare each declaration hook with its section of `GatePack::PROTOCOL`. A difference, such as a better `model_access` status than the version dictionary's (ADR 0056), SHALL end the run with a `pack` error that names the section.
+Before any line opens, also in a dry run, the driver SHALL compare each declaration hook of the pack with its section of `GatePack::PROTOCOL`, in both directions, for the identity of the run. A difference, or a dictionary that does not load, SHALL end the run with a `pack` error that names the section, with no line opened, no backup saved and no frame sent. A `model_access` hook that returns a better model status than the version dictionary declares (ADR 0056) is such a difference.
 
 Tests: crates/rigpack-io/src/tests/declaration_hooks.rs, crates/rigpack-io/src/tests/declaration_hooks_packets.rs, crates/rigpack-io/src/driver/access_tests.rs, crates/rigpack-io/tests/integration/model_access.rs
 
