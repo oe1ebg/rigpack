@@ -122,12 +122,14 @@ Tests: crates/rigpack-codec/src/format/quote_tests.rs, crates/rigpack-cli/tests/
 - **THEN** the import is refused and neither stdout, stderr, `--json` nor any error text of the kit holds the planted value or a part of it
 
 #### Scenario: A name or version that is not known
-- **WHEN** a document or request names a layout, pack, format, directory table or header firmware version that does not exist
+- **WHEN** `validate` or the list query of the edit API reads an unknown pack or format, or import or build refuses an unknown layout, directory table or header firmware version
 - **THEN** the error names the key path (with the entry index of a list) and the reason, may list the supported values, and holds no part of the planted name
+- **AND** an import whose pack or format is not known is refused with a text that names no key and holds no part of the name
 
 #### Scenario: A value of a table entry that does not fit
-- **WHEN** a table entry of a list, or its residual bits, cannot be encoded
+- **WHEN** a table entry of a list cannot be encoded
 - **THEN** the error names the table, the entry index and the field, and holds no part of the value
+- **AND** an error about the residual bits of an entry holds no part of the value; it names the entry only when the pack adds the entry to the path, as toypacket does
 
 ### Requirement: R20.13 Errors of document parsers quote no file content
 An error of a document parser (JSON or YAML radio document, secrets document, check of a document) SHALL name the place and the reason, and SHALL NOT quote content of the file. An error about an unsupported `schema_version` names the schema and the supported version, not the declared one.
