@@ -15,8 +15,8 @@ use rigpack_io::{Driver, DriverError, DriverOptions, FakeOpener, Report, Transcr
 use rigpack_proto::{DriverPack, GatePath};
 
 use super::doubles::{
-    TcAccessLess, TcAccessMore, TcReadWriteForbidden, TcStatusUnknown, TcStatusUnverified,
-    TcWriteForbidden,
+    TcAccessLess, TcAccessMore, TcReadWriteForbidden, TcStatusBetter, TcStatusUnknown,
+    TcStatusUnverified, TcWriteForbidden,
 };
 use super::driver::{all_scenarios, Counted};
 use super::root;
@@ -104,6 +104,27 @@ fn a_hook_that_allows_more_or_less_than_the_dictionary_is_refused_before_any_lin
             assert_eq!(code, "pack", "{live}");
             assert!(text.contains("model_access"), "{text}");
             assert_eq!(opener.attempts(), 0, "{live}");
+        }
+    }
+}
+
+#[test]
+fn a_hook_status_better_than_the_declared_one_is_refused_before_any_line_opens() {
+    // the image is TC1F: the dictionary lists it as unverified, the hook says verified
+    let (transcripts, image) = scenario("unverified_refused");
+    for live in [false, true] {
+        for allow in [false, true] {
+            let mut opener = FakeOpener::new(transcripts.clone());
+            let d = dir("better-status");
+            let r = Driver::<TcStatusBetter>::new(options(&d, live, allow)).write(
+                image.clone(),
+                &mut opener,
+                &mut Counted(0),
+            );
+            let (code, text) = refused(&r);
+            assert_eq!(code, "pack", "{live} {allow}");
+            assert!(text.contains("model_access"), "{text}");
+            assert_eq!(opener.attempts(), 0, "{live} {allow}");
         }
     }
 }

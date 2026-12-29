@@ -798,6 +798,15 @@ access_double!(
     TcGate::PROTOCOL
 );
 access_double!(
+    /// A hook that says verified for every model, also for TC1F that the dictionary lists as unverified: the hook's
+    /// status is better than the declared one, refused by the declaration check (R10.16).
+    TcStatusBetter,
+    rigpack_spec::ModelStatus::Verified,
+    true,
+    true,
+    TcGate::PROTOCOL
+);
+access_double!(
     /// The dictionary forbids the write and the hook allows it: refused by the declaration check.
     TcAccessMore,
     rigpack_spec::ModelStatus::Verified,
