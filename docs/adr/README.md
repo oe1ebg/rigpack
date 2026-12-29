@@ -58,3 +58,5 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0051](0051-requirements-in-openspec.md) | The requirements live in OpenSpec | accepted (owner, 2026-12-22) | 2026-12-22 |
 | [0052](0052-value-that-means-not-set.md) | A value outside the range that means "not set" | accepted (owner, 2026-12-22) | 2026-12-22 |
 | [0053](0053-configuration-over-a-base-image.md) | A configuration document applied over a base image | accepted (owner, 2026-12-27) | 2026-12-26 |
+| [0054](0054-ctrl-c-for-extensions-that-open-a-radio.md) | Ctrl-C for extensions that open a radio | proposed | 2026-12-28 |
+| [0055](0055-answer-narrows-a-read-session-bound.md) | An accepted answer narrows a read-path session bound | proposed | 2026-12-27 |

@@ -101,6 +101,8 @@ and the number of frames, none of them sent). The reconnect before the read-back
 
 ### Leave the mode after a failure (ADR 0033, WP14; P39)
 
+A prepared read can declare a connect step (R8.12) that runs before the enter frame. The connect frame is a gated read-path frame like any other. A failed connect step (a refused, lost, short or unexpected answer, a disconnect, an interrupt or a gate refusal) sends no enter frame and no leave frame: the mode was never entering, so there is nothing to leave. The declared discard window drains and drops received bytes only before the first frame of the run, with receives only and no purge control. The window ends after at most `discard_ms`, also when bytes arrive without a pause, and it ends at once on an empty receive of a USB packet link, so older bytes can remain. A declared unlock step comes before the connect frame. A connect frame that the hooks gave when the machine was built and do not give when the run starts ends the run with a pack error at `prepared_read` before any frame; the connect step is never skipped. A pack that uses the prepared machine as its normal read gets the hook mismatch error of a live write only after the line opens, still before any frame. After the connect answer is accepted the machine reports a progress point before its next frame, so an interrupt that came while the answer was awaited ends the run with `interrupted` and no enter, prepare or leave frame follows the connect frame. No option, binding or client turns the connect step or the window on, off or wider.
+
 Once a session has entered the radio's mode, the session core sends the pack's declared leave frame once after any
 error, interrupt or disconnect. This holds for the read, verify (read-back) and write sessions and for every other
 session that runs on the core. The machine reports its mode (not entered, entering, entered, leaving or left; the
@@ -183,10 +185,13 @@ default is no mode) and builds the leave frame; the pack's protocol declares it,
   constructors of the step module are thin adapters. An interrupt from a binding sends only the leave frame (and the
   remaining read-back of a sent write) and no other frame, and no gate, allowlist, write set or write policy changes.
   The diagnostic, record, file and device-info reads are not interrupted by a binding.
-- The CLI binary turns Ctrl-C into the same handle for `identify`, `read`, `write` and `restore` (tokio's signal
-  support on a thread of its own, no unsafe code). The command ends with the driver error `interrupted` (or
-  `live-interrupted` in the live-set step of a restore) and the exit code of the shared table. Other subcommands and
-  the MCP server keep the default Ctrl-C behavior.
+- The CLI binary turns Ctrl-C into the same handle for `identify`, `read`, `write`, `restore`, `report` and the product
+  subcommands that declare `Extension::opens_radio` (ADR 0054; tokio's signal
+  support on a thread of its own, no unsafe code). The subcommand is the first argument that does not start with a
+  hyphen, so `--json` may stand before it. The command ends with the driver error `interrupted` (or
+  `live-interrupted` in the live-set step of a restore) and the exit code of the shared table. An extension takes
+  Ctrl-C only at a progress point of an interruptible driver entry. Other subcommands (the side-read commands among
+  them) and the MCP server keep the default Ctrl-C behavior.
 
 | Error code | Meaning |
 | --- | --- |
@@ -349,6 +354,31 @@ the same batch included, is gated with it, so a data frame that ends beyond the 
   bound is never added.
 - It is scoped to one write session. The backup, the read-back and any later run use the pack's static session.
 - It changes no gate rule and no gate semantics: the static session is the pack's, compiled in.
+
+### Run-time narrowing by an answer on the read path
+
+A machine can report that an answer it accepted announces a value for a named session bound (`Machine::take_answer_bound`,
+R10.22, ADR 0055). The kit's prepared read reports the size of its accepted prepare answer under the bound that the
+pack's `PreparedHooks::size_bound` names; the default names none, and then nothing is reported. The session core asks
+the machine after each answer, only on a read path. When a value is reported, the core rebuilds the read gate of that
+session from the pack's static session with the bound set to the smaller of the bound in force and the value. Every
+later frame of the session, the rest of the same batch included, is gated with it, so a block read that ends beyond the
+announced size is refused (`gate-refused`, `BoundExceeded` on that bound) and nothing of its batch is sent.
+
+- It only narrows. A value above the bound in force changes nothing and the session goes on; a bound the static
+  session lacks is never added. A second value only narrows further.
+- It is scoped to one read session (the backup and the read-back of a write run included). The next session and the
+  next run use the pack's static session. The new gate keeps the target, the opt-ins, the subscriptions and the
+  per-run secret marker of the session.
+- Only the pack's compiled code names the bound, and only an answer that the gate admitted and the machine accepted
+  supplies the value. No caller, binding, MCP client, configuration or environment can name a bound or a value.
+- It changes no gate rule: deny still wins, the read path still admits only the `read_allowlist`, and a write frame on
+  a read path stays refused.
+- On the write path only the pack's `announced` hook narrows a bound (see above). A machine's report narrows nothing there.
+- An identify session and each restart probe of a restore run keep the read-path gate of the empty session (no
+  opt-in, no target, no bounds) after a report, never the pack's normal read gate. The rate-search probe session
+  ignores a report too.
+- Two reports of one bound before the core takes the report keep the smaller value.
 
 ### Partial write (P8)
 

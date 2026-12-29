@@ -301,6 +301,218 @@ fn a_field_may_be_named_with_its_layout_and_a_wrong_layout_is_refused() {
     );
 }
 
+/// The checksum kinds of schema 1.2.0 (issue 473): the one arithmetic, on frames worked out by hand.
+mod kinds {
+    use crate::gate::layout::checksum_holds;
+
+    fn ones(frame: &[u8], span: (usize, usize), at: usize, order: &str) -> bool {
+        checksum_holds("ones16", Some(order), None, frame, span, at)
+    }
+
+    fn inv(frame: &[u8], span: (usize, usize), at: usize, constant: i64) -> bool {
+        checksum_holds("inv_sum8_plus", None, Some(constant), frame, span, at)
+    }
+
+    #[test]
+    fn ones16_holds_for_even_and_odd_spans_in_both_byte_orders() {
+        for order in ["be", "le"] {
+            assert!(ones(&[1, 2, 3, 4, 0xfb, 0xf9], (0, 4), 4, order));
+            assert!(ones(&[1, 2, 3, 0xfb, 0xfd], (0, 3), 3, order));
+            // the checksum bytes in the other order do not match
+            assert!(!ones(&[1, 2, 3, 4, 0xf9, 0xfb], (0, 4), 4, order));
+            assert!(!ones(&[1, 2, 3, 0xfd, 0xfb], (0, 3), 3, order));
+            // one changed checksum byte, one changed span byte
+            assert!(!ones(&[1, 2, 3, 4, 0xfb, 0xf8], (0, 4), 4, order));
+            assert!(!ones(&[1, 2, 3, 5, 0xfb, 0xf9], (0, 4), 4, order));
+        }
+    }
+
+    #[test]
+    fn ones16_folds_every_carry_and_has_no_special_case_for_zero_or_ffff() {
+        for order in ["be", "le"] {
+            // 0xffff + 0xffff + 0x0001 = 0x1ffff: the first fold gives 0x10000, a second fold gives 1
+            assert!(ones(
+                &[0xff, 0xff, 0xff, 0xff, 0, 1, 0xff, 0xfe],
+                (0, 6),
+                6,
+                order
+            ));
+            // a sum of 0 is stored as 0xffff, a sum of 0xffff as 0x0000
+            assert!(ones(&[0, 0, 0xff, 0xff], (0, 2), 2, order));
+            assert!(ones(&[0xff, 0xff, 0, 0], (0, 2), 2, order));
+            assert!(!ones(&[0xff, 0xff, 0xff, 0xff], (0, 2), 2, order));
+        }
+    }
+
+    #[test]
+    fn ones16_counts_a_stored_checksum_inside_the_span_as_zero() {
+        for order in ["be", "le"] {
+            // the span is the whole frame, the checksum sits at 2 and 3
+            assert!(ones(&[1, 2, 0xfb, 0xf9, 3, 4], (0, 6), 2, order));
+            assert!(!ones(&[1, 2, 0xfb, 0xf8, 3, 4], (0, 6), 2, order));
+            // half of it inside the span
+            assert!(ones(&[1, 2, 0xfe, 0xfd], (0, 3), 2, order));
+        }
+    }
+
+    #[test]
+    fn inv_sum8_plus_inverts_first_then_adds_the_constant() {
+        assert!(inv(&[1, 2, 0xfc], (0, 2), 2, 0));
+        assert!(inv(&[1, 2, 0x01], (0, 2), 2, 5));
+        // the sum of 0 inverts to 0xff, and 0xff + 5 wraps to 4
+        assert!(inv(&[0, 4], (0, 1), 1, 5));
+        assert!(inv(&[0, 0xff], (0, 1), 1, 0));
+        // not the plain sum8 byte, not NOT(sum + constant), not a changed span byte
+        assert!(!inv(&[1, 2, 3], (0, 2), 2, 0));
+        assert!(!inv(&[1, 2, 0xf7], (0, 2), 2, 5));
+        assert!(!inv(&[1, 3, 0xfc], (0, 2), 2, 0));
+        // the stored byte inside the span is summed as it is
+        assert!(inv(&[1, 2, 0x7e], (0, 3), 2, 0));
+        assert!(!inv(&[1, 2, 0xfc], (0, 3), 2, 0));
+    }
+
+    #[test]
+    fn a_span_or_checksum_outside_the_frame_never_holds() {
+        assert!(!ones(&[1, 2, 3, 4], (0, 5), 2, "be"));
+        assert!(!ones(&[1, 2, 3, 4], (3, 2), 2, "be"));
+        // the two stored bytes must both lie inside the frame
+        assert!(!ones(&[1, 2, 3, 0xfd], (0, 3), 3, "be"));
+        assert!(!ones(&[1, 2], (0, 2), 9, "be"));
+        assert!(!inv(&[1, 2], (0, 2), 2, 0));
+        assert!(!inv(&[1, 2], (0, 3), 1, 0));
+        assert!(!checksum_holds("sum8", None, None, &[1, 2], (0, 2), 2));
+        // a kind that is not checked never holds
+        assert!(!checksum_holds("crc8", None, None, &[1, 2, 3], (0, 2), 2));
+    }
+}
+
+/// A request-write document at schema 1.2.0 whose `env` layout carries `checksum`; `adjust` is the length adjust and
+/// `end` the payload end, which follow the width of the checksum.
+fn doc_with(version: &str, checksum: Value, adjust: i64, end: i64) -> Value {
+    let mut v = doc(|_| {});
+    v["schema_version"] = json!(version);
+    for l in v["frame_layouts"].as_array_mut().unwrap() {
+        if l["key"] == "env" {
+            l["checksum"] = checksum.clone();
+            l["length"]["adjust"] = json!(adjust);
+            l["payload"]["end"] = json!(end);
+        }
+    }
+    v
+}
+
+/// The reference of these tests: the checksum bytes of an `env` frame, worked out by words and by plain loops.
+fn frame_with(kind: &str, order: &str, constant: u8, inner: &[u8]) -> Vec<u8> {
+    // the size field holds the inner length: the frame is that many bytes plus 4 (one checksum byte) or 5 (two)
+    let mut f = vec![0x55];
+    f.extend_from_slice(&(inner.len() as u16).to_le_bytes());
+    f.extend_from_slice(inner);
+    let span = f[1..].to_vec();
+    if kind == "ones16" {
+        let mut padded = span.clone();
+        if padded.len() % 2 == 1 {
+            padded.push(0);
+        }
+        let mut sum = 0u32;
+        for w in padded.chunks(2) {
+            sum += if order == "le" {
+                u32::from(w[1]) << 8 | u32::from(w[0])
+            } else {
+                u32::from(w[0]) << 8 | u32::from(w[1])
+            };
+        }
+        while sum >> 16 != 0 {
+            sum = (sum & 0xffff) + (sum >> 16);
+        }
+        let ck = !(sum as u16);
+        if order == "le" {
+            f.extend_from_slice(&ck.to_le_bytes());
+        } else {
+            f.extend_from_slice(&ck.to_be_bytes());
+        }
+    } else {
+        let sum = span.iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        f.push((255 - sum).wrapping_add(constant));
+    }
+    f
+}
+
+fn rw_of(v: &Value) -> crate::RequestWrite {
+    // the request-write loader alone: the gate's rules check the same dictionary on their own
+    crate::request_write::load(v)
+        .unwrap()
+        .for_identity(&id("DEMO1", "9.9"))
+        .unwrap()
+}
+
+#[test]
+fn a_request_write_layout_reads_a_frame_of_each_new_kind() {
+    for (ck, kind, order, constant, adjust, end) in [
+        (
+            json!({"kind": "ones16", "start": 1, "end": -2, "at": -2, "byte_order": "be"}),
+            "ones16",
+            "be",
+            0u8,
+            5,
+            -2,
+        ),
+        (
+            json!({"kind": "ones16", "start": 1, "end": -2, "at": -2, "byte_order": "le"}),
+            "ones16",
+            "le",
+            0,
+            5,
+            -2,
+        ),
+        (
+            json!({"kind": "inv_sum8_plus", "start": 1, "end": -1, "at": -1, "constant": 7}),
+            "inv_sum8_plus",
+            "be",
+            7,
+            4,
+            -1,
+        ),
+    ] {
+        let rw = rw_of(&doc_with("1.2.0", ck, adjust, end));
+        let (hdr, even) = (header(6, 3), header(6, 3));
+        let mut odd = hdr.clone();
+        odd.push(1);
+        for inner in [even, odd] {
+            let good = frame_with(kind, order, constant, &inner);
+            let r = rw.decode_request(&good).unwrap_or_else(|| {
+                panic!("{kind} {order} {} bytes is read", good.len());
+            });
+            assert_eq!((r.address, r.count), (6, 3));
+            let mut bad = good.clone();
+            *bad.last_mut().unwrap() ^= 1;
+            assert!(rw.decode_request(&bad).is_none(), "{kind} {order}");
+        }
+    }
+}
+
+#[test]
+fn a_new_checksum_kind_needs_schema_1_2_0_and_an_unknown_kind_is_refused() {
+    let ones = json!({"kind": "ones16", "start": 1, "end": -2, "at": -2, "byte_order": "be"});
+    let plus = json!({"kind": "inv_sum8_plus", "start": 1, "end": -1, "at": -1, "constant": 1});
+    for ck in [ones, plus] {
+        assert!(crate::request_write::load(&doc_with("1.2.0", ck.clone(), 4, -1)).is_ok());
+        let e = crate::request_write::load(&doc_with("1.1.0", ck.clone(), 4, -1))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("env") && e.contains("1.2.0"), "{e}");
+        assert!(e.contains(ck["kind"].as_str().unwrap()), "{e}");
+    }
+    let e = crate::request_write::load(&doc_with(
+        "1.2.0",
+        json!({"kind": "crc8", "start": 1, "end": -1, "at": -1}),
+        4,
+        -1,
+    ))
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("env") && e.contains("crc8"), "{e}");
+}
+
 #[test]
 fn every_part_of_a_request_write_is_in_the_declaration_compare() {
     let base = rw();

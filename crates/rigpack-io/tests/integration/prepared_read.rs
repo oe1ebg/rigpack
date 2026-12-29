@@ -10,11 +10,16 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use rigpack_io::{
-    Driver, DriverError, DriverOptions, FakeOpener, FakePacketOpener, ReadImage, Transcript,
+    run_session, Clock, Driver, DriverError, DriverOptions, FakeOpener, FakePacketOpener,
+    ReadImage, SessionPath, StreamLink, Transcript,
 };
 use rigpack_pack_toyclone::gate::TcGate;
+use rigpack_pack_toyclone::proto::{protocol, TcPrepared, IMAGE_LENGTH};
 use rigpack_pack_toypacket::TpGate;
-use rigpack_proto::{DriverPack, GatePath, Identity, ReadMode, Reason};
+use rigpack_proto::{
+    AnswerError, DriverPack, GatePath, Identity, PreparedHooks, PreparedRead, ReadMode, Reason,
+    Refusal,
+};
 
 use super::driver::Counted;
 use super::root;
@@ -140,6 +145,107 @@ fn a_prepared_read_takes_the_size_from_the_delayed_answer() {
     assert_eq!(fake.sent()[0].entry, "rd_prepare");
     drop(fake);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The recorded scenario with the size in its prepare answer replaced by `size` (big endian).
+fn with_announced_size(s: &Scenario, size: u16) -> Transcript {
+    let mut t = s.transcript.clone();
+    let mut changed = 0;
+    for e in &mut t.events {
+        if let rigpack_io::Event::Recv { bytes, .. } = e {
+            if bytes.starts_with(b"TCPREP=") {
+                bytes[7..9].copy_from_slice(&size.to_be_bytes());
+                changed += 1;
+            }
+        }
+    }
+    assert_eq!(changed, 1);
+    t
+}
+
+#[test]
+fn a_prepare_answer_below_the_image_size_reads_that_size_behind_the_narrowed_gate() {
+    let s = scenario("success");
+    let transcript = with_announced_size(&s, 1024);
+    let mut machine = PreparedRead::read(protocol(), TcPrepared).unwrap();
+    let mut fake = transcript.stream_fake();
+    // the session itself, without the size check of the read entry (the image is shorter than the radio's size)
+    let end = run_session::<TcGate>(
+        "read",
+        SessionPath::Read,
+        &s.identity,
+        &mut machine,
+        &mut StreamLink::new(&mut fake),
+        &mut NoClock,
+    )
+    .unwrap();
+    match end.outcome {
+        Ok(rigpack_proto::Outcome::Image(image)) => assert_eq!(image, s.image[..1024]),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(fake.sent().len(), 1 + 1024 / 256);
+}
+
+/// The hooks of the toyclone prepared read, with every block read shifted by `SHIFT`: the first block read lies
+/// past a size of `SHIFT` but inside the static image length.
+struct Overreach;
+
+const SHIFT: u32 = 1024;
+
+impl PreparedHooks for Overreach {
+    fn size_bound(&self) -> Option<&'static str> {
+        TcPrepared.size_bound()
+    }
+    fn prepare_frame(&self) -> Vec<u8> {
+        TcPrepared.prepare_frame()
+    }
+    fn prepare_answer(&self, frame: &[u8]) -> Result<Vec<u8>, AnswerError> {
+        TcPrepared.prepare_answer(frame)
+    }
+    fn block_frame(&self, address: u32, length: usize) -> Vec<u8> {
+        TcPrepared.block_frame(address + SHIFT, length)
+    }
+    fn block_answer(
+        &self,
+        address: u32,
+        length: usize,
+        frame: &[u8],
+    ) -> Result<Vec<u8>, AnswerError> {
+        TcPrepared.block_answer(address + SHIFT, length, frame)
+    }
+}
+
+#[test]
+fn a_block_read_past_the_announced_size_is_refused_and_never_sent() {
+    let s = scenario("success");
+    let transcript = with_announced_size(&s, SHIFT as u16);
+    let mut machine = PreparedRead::read(protocol(), Overreach).unwrap();
+    let mut fake = transcript.stream_fake();
+    let result = run_session::<TcGate>(
+        "read",
+        SessionPath::Read,
+        &s.identity,
+        &mut machine,
+        &mut StreamLink::new(&mut fake),
+        &mut NoClock,
+    );
+    let e = result.unwrap_err();
+    assert!(
+        matches!(
+            &e,
+            DriverError::GateRefused { path: GatePath::Read, refusal: Refusal::BoundExceeded { bound, .. } } if bound == IMAGE_LENGTH
+        ),
+        "{e:?}"
+    );
+    // the prepare request went out; the block read did not
+    let sent: Vec<String> = fake.sent().iter().map(|f| f.entry.clone()).collect();
+    assert_eq!(sent, ["rd_prepare"]);
+}
+
+struct NoClock;
+
+impl Clock for NoClock {
+    fn sleep(&mut self, _ms: rigpack_proto::Millis) {}
 }
 
 #[test]

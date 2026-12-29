@@ -142,6 +142,33 @@ fn without_a_handle_a_run_is_never_interrupted() {
     assert!(!o.out.contains("\"interrupted\""), "{}", o.out);
 }
 
+/// SPEC R13.14: an extension that opens a radio gets the handle in `run_radio` and ends with `interrupted`, with
+/// exactly the recorded frames and one leave frame; without a handle it is not interrupted.
+#[test]
+fn an_extension_that_opens_a_radio_is_interrupted_through_its_handle_and_leaves_once() {
+    let (rig, first) = rig_of("read_interrupt");
+    let d = Dir::new("interrupt-ext");
+    std::fs::create_dir(d.0.join("bk")).unwrap();
+    let ask = first["interrupt_ask"].as_u64().unwrap() as usize;
+    let model = first["identity"]["model"].as_str().unwrap();
+    let o = rig.run_interrupted(
+        &["hello-read", model, &d.path("img"), &d.path("bk")],
+        Some(ask),
+    );
+    assert_eq!(o.code, 1, "{} {}", o.out, o.err);
+    let j: serde_json::Value = serde_json::from_str(o.out.lines().next().unwrap()).unwrap();
+    assert_eq!(j["code"], "interrupted");
+    let sent: Vec<Vec<u8>> = rig.sent().into_iter().map(|(_, b)| b).collect();
+    let want = recorded("read_interrupt");
+    assert_eq!(sent, want);
+    let leave = want.last().unwrap();
+    assert_eq!(sent.iter().filter(|f| *f == leave).count(), 1);
+
+    let (rig, _) = rig_of("read_interrupt");
+    let o = rig.run_interrupted(&["hello-read", model, &d.path("img2"), &d.path("bk")], None);
+    assert!(!o.out.contains("\"interrupted\""), "{}", o.out);
+}
+
 /// Every frame the host sends in the transcripts of a driver scenario.
 fn scenario_frames(pack: &str, name: &str) -> Vec<Vec<u8>> {
     scenario(pack, name)

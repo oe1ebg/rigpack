@@ -826,6 +826,7 @@ def test_the_safety_document_names_the_identify_and_restore_interrupts_and_the_r
                                                                     'reads are not interrupted by a binding', '')
     api = norm(read('spec/dictionary/binding_api.json'))
     assert 'Python `identify`, `read`, `write` and `restore` check for a pending Ctrl-C' in api
+    assert '`Extension::opens_radio`' in safety
     assert 'Identify reads the event as noted' not in api
 
 
@@ -1036,3 +1037,12 @@ def test_driver_requirements_follow_the_adrs():
         assert section in req('R10.16'), section
     assert 'Requirement: R10.17 ' in r10 and 'turn the declaration check' in req('R10.17')
     assert 'Requirement: R10.18 ' in r10 and 'resolve' in req('R10.18')
+
+
+def test_the_docs_state_the_limits_of_the_discard_window_and_the_connect_order():
+    safety, packs = read('docs/SAFETY.md'), read('docs/PACKS.md')
+    for text in (safety, packs):
+        assert 'empty receive of a USB packet link' in text
+        assert 'older bytes can remain' in text
+        assert 'unlock step comes before the connect frame' in text
+        assert 'only after the line opens' in text
