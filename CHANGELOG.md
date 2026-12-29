@@ -11,6 +11,9 @@ Not yet released:
   selects. The settings edit functions name a setting by its path below `settings`: `settings.level` and `level` are
   the setting `level`, and a grouped setting is `audio.level`. A reference or a derived rule on such a field loads, and
   findings carry the prefix `settings.` once.
+- **toypacket:** the synthetic pack has a dual file `tp_dual` (`.tpd`): a settings record with a prefixed and a grouped
+  doc_key and a list of rows whose record a second region stores too. Edit cases replay the add to that list and the
+  settings set by the names `squelch` and `audio.level`.
 - **errors:** an error no longer quotes file content (R20.10). Import and build name the document key path with the list
   entry (for example `channels[3].name`), the reason and the sizes, never the value. The same holds for capture text,
   transcript, pcapng, YAML and secrets documents. v0.2.0 could show in an error parts of a file (a capture line, a

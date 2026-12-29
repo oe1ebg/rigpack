@@ -1,0 +1,19 @@
+{
+ "base": "files/dual_a.tpd",
+ "call": {
+  "fn": "settings_set",
+  "setting": "audio.level",
+  "value": 0
+ },
+ "covers": [
+  "setting-reference",
+  "setting-grouped"
+ ],
+ "description": "The setting audio.level has the doc_key settings.audio.level: it is set by the name audio.level, and the reference to a live row is kept.",
+ "name": "dual_setting_grouped",
+ "outcome": {
+  "file": "dual_setting_grouped.tpd",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

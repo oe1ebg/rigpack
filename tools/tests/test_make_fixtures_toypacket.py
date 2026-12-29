@@ -907,6 +907,31 @@ def test_the_named_files_hold_groups_members_and_a_reference_by_position(files):
     assert {g for _, g in tp.NAMED_FIXTURES['named_dup'][3]} >= {0, 1}
 
 
+def test_the_dual_file_holds_prefixed_settings_four_places_of_rows_and_a_home_row(files):
+    """ADR 0056: TPDL, the model, two settings, four places of rows and the same record once more."""
+    model, squelch, level, rows, home = tp.DUAL_FIXTURES['dual_a']
+    data = files['toypacket/files/dual_a.tpd']
+    assert len(data) == 30 and data[:8] == b'TPDL' + model.encode() and data[8:10] == bytes([squelch, level])
+    assert data[10:26] == b'Aaa\x0aBbb\x14' + b'\x00\x00\x00\xff' * 2 and data[26:] == b'Hom\x05'
+    plain = json.loads(files['toypacket/files/dual_a.plain.json'])
+    assert plain['settings'] == {'squelch': squelch, 'audio': {'level': level}}
+    assert [r['name'] for r in plain['rows']] == ['Aaa', 'Bbb'] and plain['home'][0]['name'] == 'Hom'
+    assert level < len(rows)   # the level names a live row
+
+
+def test_the_dual_cases_change_only_the_places_that_the_edit_names(files):
+    base = files['toypacket/files/dual_a.tpd']
+    added = files['toypacket/edits/dual_add_second_region.tpd']
+    assert added[:18] == base[:18] and added[18:22] == b'Ccc\x1e' and added[22:] == base[22:]
+    assert json.loads(files['toypacket/edits/dual_add_second_region.json'])['edits'][0]['table'] == 'tp.dual_rows'
+    squelch = files['toypacket/api_edits/dual_setting_prefixed.tpd']
+    assert squelch[8] == 9 and squelch[9:] == base[9:] and squelch[:8] == base[:8]
+    level = files['toypacket/api_edits/dual_setting_grouped.tpd']
+    assert level[9] == 0 and level[:9] == base[:9] and level[10:] == base[10:]
+    refused = json.loads(files['toypacket/api_edits/dual_setting_grouped_dangling.json'])
+    assert refused['outcome']['kind'] == 'refused' and refused['outcome']['findings'][0]['offset'] == 9
+
+
 def test_the_masking_functions_match_hand_computed_vectors_and_are_their_own_inverse():
     """F37: xor_repeat repeats the seed; xor_lcg32 steps state * 1664525 + 1013904223 and takes the top byte."""
     assert tp.mask_repeat(bytes([0x11, 0x22, 0x33]), bytes([0xAA] * 8)) == bytes.fromhex('bb8899bb8899bb88')

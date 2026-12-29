@@ -79,7 +79,7 @@ fn the_pack_is_valid_and_describes_itself() {
     KIT.validate().unwrap();
     assert_eq!(TOYPACKET.id(), "toypacket");
     assert!(TOYPACKET.display_name().contains("synthetic"));
-    assert_eq!(TOYPACKET.formats().len(), 5);
+    assert_eq!(TOYPACKET.formats().len(), 6);
     assert!(TOYPACKET.field_types().is_empty());
     assert_eq!(TOYPACKET.check_rules().len(), 4);
     assert!(!tp_spec().formats.iter().any(|f| f.key.contains("proto")));
@@ -1483,4 +1483,88 @@ fn the_restore_declaration_is_that_of_the_model_tp1a_only() {
 #[test]
 fn the_pack_declares_no_options() {
     assert!(TOYPACKET.options().is_empty());
+}
+
+// ------------------------------------------------------------------------------------ the dual file (ADR 0056)
+
+mod dual {
+    use super::*;
+    use rigpack_codec::edit::{Edit, EditOutcome};
+    use rigpack_codec::edit_api::{channels_get, settings_get, settings_set};
+
+    /// A dual file: two rows, the level names row 1, the home row `Hom`.
+    fn file(rows: &[(&str, u8)]) -> Vec<u8> {
+        let mut b = b"TPDLTP1A".to_vec();
+        b.extend([6, 1]);
+        for i in 0..4 {
+            match rows.get(i) {
+                Some((n, s)) => {
+                    b.extend(n.as_bytes());
+                    b.push(*s);
+                }
+                None => b.extend([0, 0, 0, 0xFF]),
+            }
+        }
+        b.extend(b"Hom");
+        b.push(5);
+        b
+    }
+
+    fn add() -> [Edit; 1] {
+        [Edit::Add {
+            table: "tp.dual_rows".into(),
+            at: None,
+            entry: json!({"name": "Ccc", "step": 30}),
+        }]
+    }
+
+    #[test]
+    fn the_file_rebuilds_byte_for_byte_and_nests_its_settings() {
+        let bytes = file(&[("Aaa", 10), ("Bbb", 20)]);
+        let p = KIT.parse(&bytes).unwrap();
+        assert_eq!(KIT.build(&p).unwrap(), bytes);
+        let d = plain(&p);
+        assert_eq!(d["settings"], json!({"squelch": 6, "audio": {"level": 1}}));
+        assert_eq!(d["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(d["home"][0]["name"], "Hom");
+    }
+
+    #[test]
+    fn the_second_region_gives_the_rows_no_capacity_and_an_add_is_applied() {
+        let p = KIT.parse(&file(&[("Aaa", 10), ("Bbb", 20)])).unwrap();
+        let EditOutcome::Applied(done) = KIT.edit(&p, &add()).unwrap() else {
+            panic!("the list has room");
+        };
+        assert_eq!(done.document["rows"].as_array().unwrap().len(), 3);
+        let got = channels_get(&KIT, &p, "tp.dual_rows").unwrap();
+        assert_eq!(got.limits, None);
+    }
+
+    #[test]
+    fn an_add_to_four_rows_gives_an_error_and_no_bytes() {
+        let full = [("Aaa", 1), ("Bbb", 2), ("Ccc", 3), ("Ddd", 4)];
+        let p = KIT.parse(&file(&full)).unwrap();
+        assert!(KIT.edit(&p, &add()).is_err());
+    }
+
+    #[test]
+    fn the_settings_are_named_by_their_path_below_settings() {
+        let p = KIT.parse(&file(&[("Aaa", 10), ("Bbb", 20)])).unwrap();
+        let names: Vec<String> = settings_get(&KIT, &p, None)
+            .unwrap()
+            .settings
+            .iter()
+            .map(|s| s.field.key.clone())
+            .collect();
+        assert_eq!(names, ["squelch", "audio.level"]);
+        let set = settings_set(&KIT, &p, "audio.level", &json!(0)).unwrap();
+        assert!(set.outcome.applied);
+        let refused = settings_set(&KIT, &p, "audio.level", &json!(3)).unwrap();
+        assert!(!refused.outcome.applied);
+        assert_eq!(refused.outcome.findings[0].code, "dangling-reference");
+        assert_eq!(
+            refused.outcome.findings[0].path.as_deref(),
+            Some("settings.audio.level")
+        );
+    }
 }
