@@ -68,7 +68,7 @@ class Repo:
         log = self.stubs / "log"
         if log.exists():
             log.unlink()
-        environ = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "CI", "RIGPACK_DENY_LIST", "RCF_NESTED_SANDBOX", "RCF_GATE_CHECK", "RCF_CHECK_JOBS", "RIGPACK_CI_JOBS")}
+        environ = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "CI", "RIGPACK_DENY_LIST", "RCF_NESTED_SANDBOX", "RCF_GATE_CHECK", "RCF_CHECK_JOBS", "RIGPACK_CI_JOBS", "PW_TEST_CONNECT_WS_ENDPOINT")}
         environ.update(PATH=str(self.stubs), STUB_DIR=str(self.stubs), RIGPACK_DENY_LIST="zzqx-never-present")
         environ.update(env)
         done = subprocess.run([BASH, "tools/ci.sh", *args], cwd=self.root, env=environ, capture_output=True,
@@ -530,3 +530,107 @@ def test_a_failing_archive_validation_fails_the_run(repo):
     done, calls = repo.run()
     assert done.returncode == 3
     assert "pnpm -r build" not in calls
+
+
+# the two browser tests of the integration tier (R1.8): a Playwright server, a local Chromium, or a skip
+BROWSER_JS = "browser tier (rigpack-js)"
+BROWSER_UI = "UI end-to-end test (rigpack-ui)"
+NO_CHROMIUM = 'case "$line" in *existsSync*) exit 1 ;; esac\n'
+NO_SERVER = 'case "$line" in *chromium.connect*) exit 1 ;; esac\n'
+ENDPOINT = "ws://127.0.0.1:3999/"
+
+
+def browser_calls(calls):
+    return [c for c in calls if "test:browser" in c or "test:e2e" in c]
+
+
+def test_without_integration_the_summary_has_no_browser_line_and_ci_does_not_fail(repo):
+    repo.hook(NO_CHROMIUM)
+    done, calls = repo.run(CI="true")
+    assert done.returncode == 0, done.stdout
+    assert BROWSER_JS not in summary(done.stdout) and BROWSER_UI not in summary(done.stdout)
+    assert not browser_calls(calls)
+
+
+def test_with_a_local_chromium_both_tests_run_and_the_summary_says_ran(repo):
+    done, calls = repo.run("--integration")
+    assert done.returncode == 0, done.stdout
+    assert browser_calls(calls) == ["pnpm --filter rigpack-js run test:browser", "pnpm --filter rigpack-ui run test:e2e"]
+    rows = summary(done.stdout)
+    assert rows[BROWSER_JS] == "ran" and rows[BROWSER_UI] == "ran"
+    assert rows["javascript"] == "ran"
+    assert list(rows)[-3:] == ["javascript", BROWSER_JS, BROWSER_UI]
+
+
+def test_without_a_browser_both_lines_say_skipped_and_the_notes_name_both_ways(repo):
+    repo.hook(NO_CHROMIUM)
+    done, calls = repo.run("--integration")
+    assert done.returncode == 0, done.stdout
+    assert not browser_calls(calls)
+    rows = summary(done.stdout)
+    assert rows[BROWSER_JS] == "skipped" and rows[BROWSER_UI] == "skipped"
+    text = block(done.stdout, "javascript")
+    assert text.count("just browser-tier") == 2 and text.count("PW_TEST_CONNECT_WS_ENDPOINT") == 2
+    assert text.count("just browser-server") == 2
+
+
+def test_with_ci_set_a_skipped_browser_test_fails_the_javascript_step(repo):
+    repo.hook(NO_CHROMIUM)
+    done, calls = repo.run("--integration", CI="true")
+    assert done.returncode == 1 and "all steps done" not in done.stdout
+    rows = summary(done.stdout)
+    assert rows["javascript"] == "failed"
+    assert rows[BROWSER_JS] == "skipped" and rows[BROWSER_UI] == "skipped"
+    text = block(done.stdout, "javascript")
+    assert "browser tier" in text and "UI end-to-end test" in text and "just browser-server" in text
+
+
+def test_an_empty_ci_variable_is_not_set(repo):
+    repo.hook(NO_CHROMIUM)
+    done, _ = repo.run("--integration", CI="")
+    assert done.returncode == 0, done.stdout
+
+
+def test_with_an_endpoint_both_tests_run_after_one_server_check_and_no_local_chromium_is_checked(repo):
+    repo.hook(NO_CHROMIUM)
+    done, calls = repo.run("--integration", CI="true", PW_TEST_CONNECT_WS_ENDPOINT=ENDPOINT)
+    assert done.returncode == 0, done.stdout
+    assert not any("existsSync" in c for c in calls)
+    check = [i for i, c in enumerate(calls) if "chromium.connect" in c]
+    runs = [i for i, c in enumerate(calls) if "test:browser" in c or "test:e2e" in c]
+    assert len(check) == 1 and len(runs) == 2 and check[0] < runs[0]
+    rows = summary(done.stdout)
+    assert rows[BROWSER_JS] == "ran" and rows[BROWSER_UI] == "ran"
+
+
+def test_an_endpoint_without_a_server_fails_with_the_endpoint_and_the_version_and_skips_nothing(repo):
+    manifest = repo.root / "packages" / "rigpack-js" / "package.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text('{\n  "devDependencies": {\n    "@vitest/browser-playwright": "5.0.0",\n    "playwright": "9.8.7"\n  }\n}\n', encoding="utf-8")
+    repo.hook(NO_SERVER)
+    done, calls = repo.run("--integration", PW_TEST_CONNECT_WS_ENDPOINT=ENDPOINT)
+    assert done.returncode == 1
+    text = block(done.stdout, "javascript")
+    assert ENDPOINT in text and "Playwright 9.8.7" in text and "just browser-server" in text
+    assert "no browser" not in text
+    assert not browser_calls(calls)
+    rows = summary(done.stdout)
+    assert rows["javascript"] == "failed"
+    assert rows[BROWSER_JS] == "failed" and rows[BROWSER_UI] == "failed"  # neither one is reported as skipped
+
+
+def test_a_failed_browser_test_is_reported_failed(repo):
+    repo.hook('case "$line" in *test:e2e*) exit 5 ;; esac\n')
+    done, calls = repo.run("--integration")
+    assert done.returncode != 0
+    rows = summary(done.stdout)
+    assert rows[BROWSER_JS] == "ran" and rows[BROWSER_UI] == "failed" and rows["javascript"] == "failed"
+
+
+def test_a_skipped_javascript_step_makes_both_lines_skipped(repo):
+    (repo.stubs / "wasm-pack").unlink()
+    done, _ = repo.run("--integration", CI="true")
+    assert done.returncode == 0, done.stdout
+    rows = summary(done.stdout)
+    assert rows["javascript"] == "skipped"
+    assert rows[BROWSER_JS] == "skipped" and rows[BROWSER_UI] == "skipped"

@@ -78,7 +78,23 @@ skipped. With both, a missing target or a too old Node.js fails the step before 
 it. Its commands have stdin closed and the install uses `--frozen-lockfile`. The step turns off automatic git
 maintenance (`maintenance.auto`, through `GIT_CONFIG_*`) for its commands: a detached repack can remove objects of a test
 repository while it is cloned. The browser tier and the UI end-to-end test
-stay part of `--integration` and need an installed Chromium; the runbook installs no browser.
+stay part of `--integration`; the runbook installs no browser. See "Browser tests" below.
+
+**Browser tests.** The browser tier of rigpack-js and the UI end-to-end test of rigpack-ui get a browser in one of two ways.
+(1) A local Chromium: `just browser-tier` installs it, and each test then runs as before. (2) A Playwright server: set
+`PW_TEST_CONNECT_WS_ENDPOINT` to its WebSocket endpoint and both tests connect to it and launch no local browser; the pages
+that the tests serve on the host's loopback address are exposed to the server, so a server in a container works.
+`just browser-server` starts such a server in a container at the pinned Playwright version and prints the value to use
+(`--engine podman` or `RIGPACK_CONTAINER_ENGINE` chooses another engine than docker; `--print-only` prints the image and the
+version and starts nothing; the tool is `tools/browser_server.py`). The version has one pin, the `playwright` devDependency of
+rigpack-js; the server tool and the messages of `tools/ci.sh` read it from there, and a unit test fails when the
+`@playwright/test` pin of rigpack-ui differs. With the variable set, `tools/ci.sh --integration` first checks that the server can
+be reached and has the pinned version. If not, the step fails with a message that names the endpoint, the version and the
+recipe: it does not skip and does not fall back to a local browser. With the variable unset it checks for a local Chromium.
+In an `--integration` run the timing summary has one line for each test, `browser tier (rigpack-js)` and `UI end-to-end test
+(rigpack-ui)`, with the result `ran`, `skipped` or `failed`; both read `skipped` when the whole javascript step is skipped. A
+skip prints a note that names both ways. When `CI` has a value, a skipped browser test fails the javascript step; without `CI`
+a skip stays a note. A run without `--integration` prints neither line.
 
 ## Requirements (OpenSpec)
 
@@ -223,10 +239,11 @@ published and there is no registry configuration (ADR 0025).
   identify, read and write scenario of both packs (`tests/integration/write.test.ts` for the write); the normal module has no fake. Tests build every path from a directory they create
   (`fs.mkdtemp` in `os.tmpdir()`, `std::env::temp_dir`) or from neutral placeholders, never from a literal home or temp path.
 - The browser tier (`pnpm --filter rigpack-js run test:browser`): a vitest browser project on headless Chromium through
-  playwright 1.64.1 and `@vitest/browser-playwright` 5.1.0, with shims of `navigator.serial` and `navigator.usb` over the
-  test module's fakes and a structural granted directory handle. The browser build comes from `just browser-tier`
-  (`playwright install chromium`), not from `pnpm install`. `tools/ci.sh --integration` runs the tier when Chromium is
-  installed and otherwise prints a skip line.
+  playwright and `@vitest/browser-playwright`, with shims of `navigator.serial` and `navigator.usb` over the
+  test module's fakes and a structural granted directory handle. The browser comes from `just browser-tier`
+  (`playwright install chromium`, not from `pnpm install`) or from a Playwright server (`PW_TEST_CONNECT_WS_ENDPOINT`,
+  `just browser-server`; see "Browser tests"). `tools/ci.sh --integration` runs the tier when one of them is there and
+  otherwise prints a skip line.
 - The optional peer `serialport` (>= 12) of the Node transport is declared, not installed (`autoInstallPeers: false`); the
   tests inject a port constructor.
 - wasm-pack downloads the wasm-bindgen CLI that matches `Cargo.lock` into its cache (set `WASM_PACK_CACHE` to a
@@ -255,9 +272,10 @@ the rendered grid, its keyboard and the focus are tested in Chromium (`tests/e2e
   `packages/rigpack-ui/tests/e2e/harness/` (the App from source with the built rigpack-js and an in-memory Platform, served by
   Vite on one local port per run; no app build). The port is `RIGPACK_UI_E2E_PORT` when set (an integer from 1024 to 65535;
   any other value fails the run at config load with an error that names the variable and the value) and otherwise a free
-  local port found at start, so two runs on one machine do not collide. Run `pnpm -r build` first and `just browser-tier` once to install Chromium (the
-  same Playwright version serves rigpack-js's browser tier). `tools/ci.sh --integration` runs it when that Chromium is installed
-  and otherwise skips it with a message that names `just browser-tier`; `tools/ci.sh` without `--integration` never runs it. It
+  local port found at start, so two runs on one machine do not collide. Run `pnpm -r build` first and `just browser-tier` once to install Chromium, or set
+  `PW_TEST_CONNECT_WS_ENDPOINT` to a Playwright server from `just browser-server` (the same Playwright version serves rigpack-js's
+  browser tier). `tools/ci.sh --integration` runs it when one of them is there and otherwise skips it with a message that names
+  both; `tools/ci.sh` without `--integration` never runs it. It
   is outside coverage: the floor and the vitest coverage scope are unchanged.
   The harness page reads the URL parameters `shell=advanced` or `shell=simplified` (that shell instead of the App; the simplified one with synthetic tasks and an in-memory host), `theme=second`,
   `scheme=dark` and `density=compact`; `/compare.html` is the comparison of three component bases (`docs/UI-PROTOTYPE.md`;

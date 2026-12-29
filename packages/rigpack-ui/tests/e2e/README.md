@@ -40,8 +40,9 @@ Playwright in headless Chromium (one project) over a harness page. SPEC R15, ADR
 - `harness/size.vite.config.ts` measures the bundle size of one candidate per run (the command is in `docs/UI-PROTOTYPE.md`).
 - `support/corpus.ts` reads the synthetic files in Node, relative to this folder.
 
-Run: `pnpm -r build`, then `just browser-tier` (once), then `pnpm --filter rigpack-ui run test:e2e`. `tools/ci.sh --integration`
-runs it when Chromium is installed and skips it otherwise. The vitest projects never collect this folder, and its files are
+Run: `pnpm -r build`, then `just browser-tier` (once), then `pnpm --filter rigpack-ui run test:e2e`. Instead of a local
+Chromium, set `PW_TEST_CONNECT_WS_ENDPOINT` to a Playwright server that `just browser-server` started: the test then connects to
+it. `tools/ci.sh --integration` runs it when one of the two is there and skips it otherwise (with `CI` set, a skip fails the run). The vitest projects never collect this folder, and its files are
 not part of the coverage numbers.
 
 `references.spec.ts` covers the membership, order and reference editors for both synthetic packs: a run without a mouse, the
