@@ -2,9 +2,7 @@
  "document": "document.json",
  "op": "merge",
  "refused": [
-  "layout variant",
-  "b",
-  "a"
+  "layout variant"
  ],
  "template": "template.tcimg"
 }

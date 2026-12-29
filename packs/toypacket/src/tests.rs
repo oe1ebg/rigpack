@@ -252,6 +252,55 @@ fn names_enums_and_ranges_round_trip_in_both_directions() {
     );
 }
 
+/// The error of the build of the standard document after `spoil`; it must not hold the planted text.
+fn planted_error(spoil: impl Fn(&mut Value)) -> String {
+    let mut d = doc_with(16, 20, 4);
+    spoil(&mut d);
+    let e = image::encode(&tp_codec(), &d).unwrap_err();
+    let (shown, debug) = (e.to_string(), format!("{e:?}"));
+    assert!(
+        !shown.contains("ZQXMARK") && !debug.contains("ZQXMARK"),
+        "{shown}"
+    );
+    shown
+}
+
+#[test]
+fn a_directory_error_names_the_entry_and_never_the_table_name() {
+    let shown = planted_error(|d| d["directory"][2]["table"] = json!("ZQXMARK"));
+    assert!(shown.contains("directory[2].table"), "{shown}");
+    let shown = planted_error(|d| d["directory"][1] = json!({"flags": 0}));
+    assert!(shown.contains("directory[1]"), "{shown}");
+    let shown = planted_error(|d| d["directory"][2]["record_size"] = json!(0));
+    assert!(shown.contains("directory[2]"), "{shown}");
+}
+
+#[test]
+fn a_table_entry_error_names_the_table_and_the_index_and_never_the_value() {
+    let shown = planted_error(|d| d["channels"][3]["mode"] = json!("ZQXMARK"));
+    assert!(shown.contains("channels[3]"), "{shown}");
+    let shown = planted_error(|d| d["channels"][3]["unknown_hex"] = json!("ZQXMARK"));
+    assert!(shown.contains("channels[3]"), "{shown}");
+}
+
+#[test]
+fn an_unknown_firmware_version_is_a_finding_without_the_version() {
+    let mut d = doc_with(16, 20, 4);
+    d["header"]["firmware"] = json!("9.9");
+    let bytes = image::encode(&tp_codec(), &d).unwrap();
+    let report = KIT.check(&bytes).unwrap();
+    let f = report
+        .findings
+        .iter()
+        .find(|f| f.code == "unknown-version")
+        .expect("a finding");
+    assert!(f.message.contains("firmware"), "{}", f.message);
+    assert!(!f.message.contains("9.9"), "{}", f.message);
+    // a known version passes
+    let known = image_of(16, 20);
+    assert!(!findings(&known).iter().any(|f| f.0 == "unknown-version"));
+}
+
 #[test]
 fn documents_that_cannot_be_built_are_refused() {
     let codec = tp_codec();

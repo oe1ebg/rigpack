@@ -73,6 +73,35 @@ describe('documents', () => {
     }
   });
 
+  it('refuses a document value without quoting it, in the message or in the error object', () => {
+    const mark = 'ZQXMARK';
+    const image = blankImage();
+    type Doc = { channels: Record<string, unknown>[]; settings: Record<string, unknown> };
+    const edits: [string, (d: Doc) => void][] = [
+      ['channels[3]', (d) => (d.channels[3]!.name = mark + mark)],
+      ['channels[2]', (d) => (d.channels[2]!.mode = mark)],
+      ['squelch', (d) => (d.settings.squelch = mark)],
+      ['squelch', (d) => (d.settings.squelch = 97531864209)],
+      ['lock_code', (d) => (d.settings.lock_code = mark)],
+    ];
+    for (const [place, edit] of edits) {
+      const doc = rigpack.exportDocument(image, { lossless: true }) as unknown as Doc;
+      doc.settings.lock_code = 1234;
+      edit(doc);
+      let error: unknown;
+      try {
+        rigpack.build(doc as never, { template: image, force: true });
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(RigpackError);
+      const shown = `${(error as Error).message} ${JSON.stringify(error)}`;
+      expect(shown).toContain(place);
+      expect(shown).not.toContain(mark);
+      expect(shown).not.toContain('97531864209');
+    }
+  });
+
   it('needs a file for a secret the document hides, as a template or not', () => {
     const doc = rigpack.exportDocument(blankImage(), { lossless: true });
     expect(kindOf(() => rigpack.build(doc))).toBe('document');

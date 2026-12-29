@@ -136,7 +136,11 @@ pub(crate) fn layout_size(spec: &Spec, format: &str, layout: &str) -> Result<usi
     spec.format(format)
         .and_then(|f| f.layout(layout))
         .map(|l| l.size)
-        .ok_or_else(|| Error::Document(format!("unknown layout {layout:?} of {format}")))
+        .ok_or_else(|| {
+            Error::Document(format!(
+                "layout: the layout is not one of the layouts of {format}"
+            ))
+        })
 }
 
 // ---------------------------------------------------------------------------------------------- the image

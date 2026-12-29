@@ -4,6 +4,16 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **errors:** an error no longer quotes file content (R20.10). Import and build name the document key path with the list
+  entry (for example `channels[3].name`), the reason and the sizes, never the value. The same holds for capture text,
+  transcript, pcapng, YAML and secrets documents. v0.2.0 could show in an error parts of a file (a capture line, a
+  pcapng comment), field values of a document (a channel name, an enum name, a number, the model of a document in the
+  template check), the declared `schema_version` of a transcript and, in an import with a secrets document, a secret
+  number. The strict hex decoder says "uppercase digit" only for A to F, and a bad control line in a capture states its
+  reason once. The last four errors that quoted a value now name the key and the reason: the unknown firmware version of
+  the header check, an unknown layout, an unknown pack or format of a document schema or of a channel list request, and
+  an unknown table of a directory entry. The errors of a table entry of a packet image name the table and the entry
+  index. A pack can use `Codec::encode_entry_sized` for sized records.
 - **proto:** the prepared read runs the `connect_step` and `discard_ms` of protocol schema 1.3.0. The connect frame comes first, once, with its own timeout; a failed connect step sends no enter and no leave frame. `discard_ms` is the longest time of a window that drops received bytes before the first frame, on serial and USB packet links. `PreparedHooks` has the provided methods `connect_frame` and `connect_answer`; the machine compares the hooks with the declaration in both directions.
 
 - **gate:** the gate and the reference twin check the checksum kinds `ones16` and `inv_sum8_plus` of protocol schema 1.2.0

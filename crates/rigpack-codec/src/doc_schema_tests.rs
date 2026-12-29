@@ -173,6 +173,20 @@ fn a_layout_schema_is_exact_and_the_default_merges_the_layouts() {
     assert!(KIT
         .document_schema(Some("nope"), &format, false, None)
         .is_err());
+    // an unknown pack or format is named by its key and never quoted
+    for (pack, fmt, key) in [
+        (Some("ZQXPACK"), format.as_str(), "pack:"),
+        (None, "ZQXFORMAT", "format:"),
+    ] {
+        let e = KIT.document_schema(pack, fmt, false, None).unwrap_err();
+        let (shown, debug) = (e.to_string(), format!("{e:?}"));
+        assert!(shown.contains(key), "{shown}");
+        assert!(!shown.contains("ZQX") && !debug.contains("ZQX"), "{shown}");
+    }
+    let e = KIT
+        .document_schema(None, &format, false, Some("ZQXLAYOUT"))
+        .unwrap_err();
+    assert!(!e.to_string().contains("ZQX"), "{e}");
     // merging keeps the keys that every layout requires and takes the larger array limit
     let a = json!({"type": "object", "properties": {"k": {"type": "array", "items": {"type": "integer"}, "maxItems": 2}, "o": {}}, "required": ["k", "o"], "additionalProperties": false});
     let b = json!({"type": "object", "properties": {"k": {"type": "array", "items": {"type": "integer"}, "maxItems": 5}}, "required": ["k"], "additionalProperties": false});

@@ -711,13 +711,15 @@ impl<T: PacketTransport, S: Sink> PacketTransport for Tap<T, S> {
 /// events before it).
 pub fn parse_capture(text: &str, kind: Kind) -> Result<Transcript> {
     let mut events = Vec::new();
-    for line in text
+    for (number, line) in text
         .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .enumerate()
+        .map(|(i, l)| (i + 1, l.trim()))
+        .filter(|(_, l)| !l.is_empty() && !l.starts_with('#'))
     {
         let at = events.len();
-        let bad = |m: &str| IoError::transcript(at, format!("capture line {line:?}: {m}"));
+        // the error names the line number and the fault, never a part of the line
+        let bad = |m: &str| IoError::transcript(at, format!("capture line {number}: {m}"));
         let mut words = line.splitn(3, ' ');
         let time: Millis = words
             .next()
@@ -738,8 +740,12 @@ pub fn parse_capture(text: &str, kind: Kind) -> Result<Transcript> {
             "timeout" => Event::Tick(time),
             "disconnect" => Event::Disconnect,
             "control" => {
-                let v = serde_json::from_str(rest).map_err(|e| bad(&e.to_string()))?;
-                Event::Control(control_from_json(&v, at)?)
+                let v = serde_json::from_str(rest).map_err(|_| bad("bad control"))?;
+                Event::Control(control_from_json(&v, at).map_err(|e| match e {
+                    // state the reason once: the line error adds the place
+                    IoError::Transcript { message, .. } => bad(&message),
+                    e => bad(&e.to_string()),
+                })?)
             }
             _ => return Err(bad("unknown event")),
         });

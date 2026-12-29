@@ -96,6 +96,80 @@ pub fn masked_spec() -> &'static Spec {
     })
 }
 
+/// A spec for the tests of quote-free import errors: the record `q.rec` (23 bytes) holds one field of each kind that a
+/// document value can be refused for (text, half step, number, enum name, BCD, bit list, hex bytes, masked bits, a
+/// special value) and a secret `pin` that the file stores in two parts (`q.rec.pin_a`, `q.rec.pin_b`, joined with `-`),
+/// next to a public `ver` in two parts. The record `q.list` (8 bytes) holds a list `channels` of two `q.ch` entries.
+pub fn quote_spec() -> &'static Spec {
+    static SPEC: OnceLock<Spec> = OnceLock::new();
+    SPEC.get_or_init(|| {
+        let marks = |mut v: Value| {
+            v["evidence"] = json!("E");
+            v["source"] = json!(["capture"]);
+            v
+        };
+        let field = |rec: &str, key: &str, off: usize, size: usize, ty: &str, doc: &str, extra: Value| {
+            let mut v = json!({"key": format!("{rec}.{key}"), "record": rec, "offset": off, "size": size,
+                "type": ty, "kind": "decoded", "doc_key": doc});
+            if let Value::Object(m) = extra {
+                for (k, x) in m {
+                    v[k] = x;
+                }
+            }
+            marks(v)
+        };
+        let fields = json!({
+            "schema_version": "1.0.0", "spec_version": "1.0.0",
+            "formats": [marks(json!({"key": "q_file", "name": "Quote", "radio": "Q",
+                "layouts": [{"name": "main", "size": 31, "models": ["Q1"]}]}))],
+            "regions": [
+                marks(json!({"key": "q_file.rec", "format": "q_file", "layouts": ["main"], "offset": 0,
+                    "size": 23, "kind": "decoded", "name": "Rec", "record": "q.rec"})),
+                marks(json!({"key": "q_file.list", "format": "q_file", "layouts": ["main"], "offset": 23,
+                    "size": 8, "kind": "decoded", "name": "List", "record": "q.list"})),
+            ],
+            "records": [
+                marks(json!({"key": "q.rec", "name": "Rec", "size": 23})),
+                marks(json!({"key": "q.list", "name": "List", "size": 8})),
+                marks(json!({"key": "q.ch", "name": "Ch", "size": 4})),
+            ],
+            "fields": [
+                field("q.rec", "name", 0, 4, "ascii", "name", json!({"chars": 4, "padding": "U+0020"})),
+                field("q.rec", "title", 4, 4, "utf16le", "title", json!({"padding": "U+0020"})),
+                field("q.rec", "half", 8, 1, "s8", "half", json!({"scale": 0.5})),
+                field("q.rec", "level", 9, 1, "u8", "level", json!({})),
+                field("q.rec", "mode", 10, 1, "u8", "mode", json!({"enum": "q.mode"})),
+                field("q.rec", "digits", 11, 1, "bcd_le", "digits", json!({})),
+                field("q.rec", "bits", 12, 1, "bitmap", "bits", json!({})),
+                field("q.rec", "raw", 13, 2, "bytes", "raw", json!({})),
+                field("q.rec", "small", 15, 1, "bits", "small", json!({"mask": "0x03"})),
+                field("q.rec", "pin_a", 16, 1, "u8", "pin", json!({"secret": true, "doc_part": 0, "doc_join": "-"})),
+                field("q.rec", "pin_b", 17, 1, "u8", "pin", json!({"secret": true, "doc_part": 1, "doc_join": "-"})),
+                field("q.rec", "ver_a", 18, 1, "u8", "ver", json!({"doc_part": 0, "doc_join": "."})),
+                field("q.rec", "ver_b", 19, 1, "u8", "ver", json!({"doc_part": 1, "doc_join": "."})),
+                field("q.rec", "zv", 20, 1, "u8", "zv", json!({"scale": 10, "zero_value": "off"})),
+                marks(json!({"key": "q.list.channels", "record": "q.list", "offset": 0, "size": 8, "count": 2,
+                    "type": "record", "element": "q.ch", "kind": "decoded", "doc_key": "channels"})),
+                field("q.ch", "name", 0, 4, "ascii", "name", json!({"chars": 4, "padding": "U+0020"})),
+            ],
+        });
+        let enums = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "enums": [
+            marks(json!({"key": "q.mode", "name": "Mode", "values": [{"value": 1, "name": "Low"}, {"value": 2, "name": "High"}]})),
+        ]});
+        let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01", "radios": ["Q"]});
+        let leak = |v: Value| -> &'static str { Box::leak(v.to_string().into_boxed_str()) };
+        let files: &'static [(&'static str, &'static str)] = Box::leak(
+            vec![
+                ("fields.json", leak(fields)),
+                ("enums.json", leak(enums)),
+                ("version.json", leak(version)),
+            ]
+            .into_boxed_slice(),
+        );
+        Spec::new(files).expect("the quote spec is valid")
+    })
+}
+
 /// A spec of one 8-byte record `toy.head` with a decoded `u16be` `magic` at offset 0 and an opaque record field
 /// `toy.head.blob` (type `record` without `element`, bytes 2 to 7, kind `unknown`). With `listed`, `undecoded.json`
 /// lists the field as an undecoded range of kind `unknown`.
@@ -291,7 +365,7 @@ impl DemoFormat {
         let size = spec
             .format(FORMAT)
             .and_then(|f| f.layout(layout))
-            .ok_or_else(|| Error::Document(format!("unknown layout {layout:?}")))?
+            .ok_or_else(|| Error::Document("the document names an unknown layout".into()))?
             .size;
         let mut buf = vec![0u8; size];
         for r in Self::regions_of(layout) {
@@ -299,10 +373,10 @@ impl DemoFormat {
                 continue;
             };
             let rsize = spec.record(rec).map_or(0, |x| x.size);
-            let entries: Vec<(&Value, usize)> = match rec {
-                "demo.header" => vec![(doc, r.offset)],
-                "demo.settings" => vec![(&doc["settings"], r.offset)],
-                "demo.slot" => vec![(&doc["slot"], r.offset)],
+            let entries: Vec<(&Value, usize, Option<usize>)> = match rec {
+                "demo.header" => vec![(doc, r.offset, None)],
+                "demo.settings" => vec![(&doc["settings"], r.offset, None)],
+                "demo.slot" => vec![(&doc["slot"], r.offset, None)],
                 _ => {
                     let list = doc["channels"]
                         .as_array()
@@ -312,12 +386,23 @@ impl DemoFormat {
                         })?;
                     list.iter()
                         .enumerate()
-                        .map(|(i, e)| (e, r.offset + i * rsize))
+                        .map(|(i, e)| (e, r.offset + i * rsize, Some(i)))
                         .collect()
                 }
             };
-            for (entry, at) in entries {
-                c.encode_record(rec, entry, &mut buf, at, EncodeOptions::STRICT)?;
+            for (entry, at, index) in entries {
+                match index {
+                    Some(i) => c.encode_entry(
+                        rec,
+                        "channels",
+                        i,
+                        entry,
+                        &mut buf,
+                        at,
+                        EncodeOptions::STRICT,
+                    )?,
+                    None => c.encode_record(rec, entry, &mut buf, at, EncodeOptions::STRICT)?,
+                }
                 let key = if rec == "demo.header" {
                     "header_unknown_hex"
                 } else {
@@ -843,7 +928,7 @@ pub mod mini {
                     Error::Document("rows: expected a list of at most 4 entries".into())
                 })?;
             for (i, r) in rows.iter().enumerate() {
-                c.encode_record("mini.row", r, &mut buf, 10 + 4 * i, self.rows)?;
+                c.encode_entry("mini.row", "rows", i, r, &mut buf, 10 + 4 * i, self.rows)?;
             }
             // the places after the last entry are empty
             for i in rows.len()..4 {

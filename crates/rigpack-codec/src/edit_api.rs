@@ -1012,9 +1012,16 @@ pub fn parsed_document(kit: &Kit, document: &Document, template: Option<&[u8]>) 
 
 /// The lists of a pack: every table of its field dictionary.
 pub fn channel_lists(kit: &Kit, pack_id: &str) -> Result<Vec<ChannelList>> {
-    let pack = kit
-        .pack(pack_id)
-        .ok_or_else(|| request(format!("no pack {pack_id:?} in this kit")))?;
+    let pack = kit.pack(pack_id).ok_or_else(|| {
+        request(format!(
+            "pack: the kit has no such pack; the packs are {}",
+            kit.packs()
+                .iter()
+                .map(|p| p.id())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    })?;
     let spec = pack.spec();
     Ok(spec
         .tables
