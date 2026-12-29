@@ -300,7 +300,7 @@ fn int_value(n: i128) -> Option<Value> {
 
 /// The stored integer of the document number `v` of a half-step field: twice the number, which must be an integer.
 fn half_raw(f: &Field, v: &Value) -> Result<i128> {
-    let bad = || Error::Document(format!("{}: {v} is not a multiple of 0.5", f.key));
+    let bad = || Error::Document(format!("{}: the value is not a multiple of 0.5", f.key));
     if !v.is_number() {
         return Err(bad());
     }
@@ -389,8 +389,6 @@ pub enum FieldValue {
 struct Selected<'a> {
     /// Key of the selector field.
     key: &'a str,
-    /// Its stored integer.
-    value: i128,
     case: &'a SelectCase,
 }
 
@@ -501,7 +499,7 @@ pub fn stored_int(f: &Field, b: &[u8]) -> Result<Option<i128>> {
 /// inverse of [`stored_int`]. A masked value clears the mask bits, ORs in `value << shift` and leaves every other
 /// bit of the word alone; a value that does not fit the mask or the width is refused.
 pub fn put_stored_at(f: &Field, buf: &mut [u8], off: usize, value: i128) -> Result<()> {
-    let bad = |what: &str| Error::Document(format!("{}: value {value} {what}", f.key));
+    let bad = |what: &str| Error::Document(format!("{}: the value {what}", f.key));
     let short = || {
         Error::parse(
             off,
@@ -614,7 +612,7 @@ impl Codec<'_> {
                 .ok_or_else(|| at.err(format!("{}: the value is out of range", f.key)));
         }
         let n = self.scaled(f, raw, at)?;
-        int_value(n).ok_or_else(|| at.err(format!("{}: the value {n} is out of range", f.key)))
+        int_value(n).ok_or_else(|| at.err(format!("{}: the value is out of range", f.key)))
     }
 
     /// Text field, decoded strictly; bytes that are not text of the encoding stay `{"hex": ...}`.
@@ -1194,12 +1192,12 @@ pub fn text_field_bytes(f: &Field, v: &Value, size: usize) -> Result<Vec<u8>> {
         (Value::Null, Some(e)) => e.as_str(),
         _ => v
             .as_str()
-            .ok_or_else(|| Error::Document(format!("{}: expected text, got {v}", f.key)))?,
+            .ok_or_else(|| Error::Document(format!("{}: expected text", f.key)))?,
     };
     let pad = pad_unit(f)?;
     let too_long = |n: usize, unit: &str| {
         Error::Document(format!(
-            "{}: {text:?} is longer than the field ({n} {unit})",
+            "{}: the text is longer than the field ({n} {unit})",
             f.key
         ))
     };
@@ -1214,7 +1212,7 @@ pub fn text_field_bytes(f: &Field, v: &Value, size: usize) -> Result<Vec<u8>> {
                     b.push(c as u8);
                 } else {
                     return Err(Error::Document(format!(
-                        "{}: {text:?} has a character that is not printable ASCII (use {{\"hex\"}})",
+                        "{}: the text has a character that is not printable ASCII (use {{\"hex\"}})",
                         f.key
                     )));
                 }
@@ -1268,11 +1266,11 @@ pub fn bitmap_bytes(f: &Field, v: &Value, size: usize) -> Result<Vec<u8>> {
     for x in list {
         let n = x
             .as_u64()
-            .ok_or_else(|| Error::Document(format!("{}: {x} is not a bit number", f.key)))?
+            .ok_or_else(|| Error::Document(format!("{}: an entry is not a bit number", f.key)))?
             as usize;
         let byte = b.get_mut(n / 8).ok_or_else(|| {
             Error::Document(format!(
-                "{}: bit {n} is outside the {} bits of the field",
+                "{}: a bit number is outside the {} bits of the field",
                 f.key,
                 size * 8
             ))
@@ -1324,6 +1322,22 @@ fn missing_key(f: &Field, key: &str, opts: EncodeOptions) -> Result<()> {
     }
 }
 
+/// An error of a document value, located at the document key `key` (the key path of the error grows outward).
+fn in_key(e: Error, key: &str) -> Error {
+    match e {
+        Error::Document(m) => Error::Document(format!("{key}: {m}")),
+        e => e,
+    }
+}
+
+/// An error of a document value, located in entry `i` of the list at `key`.
+fn in_entry(e: Error, key: &str, i: usize) -> Error {
+    match e {
+        Error::Document(m) => Error::Document(format!("{key}[{i}].{m}")),
+        e => e,
+    }
+}
+
 fn short(f: &Field, off: usize) -> Error {
     Error::parse(
         off,
@@ -1371,7 +1385,7 @@ impl<'a> Codec<'a> {
                 .spec
                 .enum_code(e, name)
                 .map(i128::from)
-                .ok_or_else(|| Error::Document(format!("{}: {name:?} is not in enum {e}", f.key)));
+                .ok_or_else(|| Error::Document(format!("{}: the name is not in enum {e}", f.key)));
         }
         if f.ty == "flag" {
             return Ok(i128::from(match v {
@@ -1404,7 +1418,7 @@ impl<'a> Codec<'a> {
     /// The stored integer of a number: `(n - bias) / scale`, which must be exact.
     fn scaled_raw(&self, f: &Field, v: &Value) -> Result<i128> {
         let n = value_int(v)
-            .ok_or_else(|| Error::Document(format!("{}: expected an integer, got {v}", f.key)))?;
+            .ok_or_else(|| Error::Document(format!("{}: expected an integer", f.key)))?;
         let scale = match f.scale {
             Some(Scale::Int(n)) => i128::from(n),
             _ => 1,
@@ -1412,9 +1426,8 @@ impl<'a> Codec<'a> {
         let n = n - i128::from(f.bias.unwrap_or(0));
         if scale != 0 && n % scale != 0 {
             return Err(Error::Document(format!(
-                "{}: {} is not a multiple of {scale} above {}",
+                "{}: the value is not a multiple of {scale} above {}",
                 f.key,
-                n + i128::from(f.bias.unwrap_or(0)),
                 f.bias.unwrap_or(0)
             )));
         }
@@ -1441,7 +1454,7 @@ impl<'a> Codec<'a> {
     fn bcd_bytes(&self, f: &Field, v: &Value, size: usize) -> Result<Vec<u8>> {
         let raw = self.to_raw(f, v)?;
         let mut n = u128::try_from(raw)
-            .map_err(|_| Error::Document(format!("{}: {raw} is negative", f.key)))?;
+            .map_err(|_| Error::Document(format!("{}: the value is negative", f.key)))?;
         let mut b = vec![0u8; size];
         // least significant byte first, then turned for big endian
         for x in b.iter_mut() {
@@ -1453,7 +1466,7 @@ impl<'a> Codec<'a> {
         }
         if n != 0 {
             return Err(Error::Document(format!(
-                "{}: {raw} has more digits than {size} bytes of BCD hold",
+                "{}: the value has more digits than {size} bytes of BCD hold",
                 f.key
             )));
         }
@@ -1507,9 +1520,8 @@ impl<'a> Codec<'a> {
                 let raw = self.selected_raw(f, v, sel)?;
                 put_stored_at(f, buf, off, raw).map_err(|e| match e {
                     Error::Document(m) => Error::Document(format!(
-                        "{m} (selector {} is {}, offset {})",
+                        "{m} (selector {}, offset {})",
                         sel.key,
-                        sel.value,
                         sel.case.offset.unwrap_or(0)
                     )),
                     e => e,
@@ -1817,13 +1829,12 @@ impl<'a> Codec<'a> {
         };
         let case = vs.case(value).ok_or_else(|| {
             Error::Document(format!(
-                "{}: the selector {} is {value}, which no case of its value_select names",
+                "{}: the value of the selector {} matches no case of its value_select",
                 f.key, sel.key
             ))
         })?;
         Ok(Selected {
             key: &vs.selector,
-            value,
             case,
         })
     }
@@ -1831,11 +1842,10 @@ impl<'a> Codec<'a> {
     /// The stored integer of the document value `v` of `f` in the case `sel` picked: the case's enum turns a name into
     /// its code, a number is taken as is, then the case's offset is subtracted.
     fn selected_raw(&self, f: &Field, v: &Value, sel: Selected) -> Result<i128> {
-        let at =
-            |m: String| Error::Document(format!("{m} (selector {} is {})", sel.key, sel.value));
+        let at = |m: String| Error::Document(format!("{m} (selector {})", sel.key));
         if sel.case.enum_key.is_none() && v.is_string() {
             return Err(at(format!(
-                "{}: {v} is a name, the case of the selector value has no enum",
+                "{}: the value is a name, the case of the selector value has no enum",
                 f.key
             )));
         }
@@ -1879,7 +1889,7 @@ impl<'a> Codec<'a> {
         };
         let case = vs.case(value).ok_or_else(|| {
             Error::Document(format!(
-                "{}: the selector {} is {value}, which no case of its value_select names",
+                "{}: the value of the selector {} matches no case of its value_select",
                 s.key, t.key
             ))
         })?;
@@ -1888,7 +1898,6 @@ impl<'a> Codec<'a> {
             v,
             Selected {
                 key: &vs.selector,
-                value,
                 case,
             },
         )
@@ -1951,7 +1960,7 @@ impl<'a> Codec<'a> {
                 .filter(|b| b.len() == f.size)
                 .ok_or_else(|| {
                     Error::Document(format!(
-                        "{}: the tag {tag} names no case, the value needs unknown_hex of {} bytes",
+                        "{}: the tag names no case, the value needs unknown_hex of {} bytes",
                         f.key, f.size
                     ))
                 })?;
@@ -2041,7 +2050,8 @@ impl<'a> Codec<'a> {
                                     buf,
                                     base + f.offset + i * size,
                                     opts,
-                                )?;
+                                )
+                                .map_err(|e| in_entry(e, k, i))?;
                             }
                             self.write_live_count(f, list.len(), buf, base)?;
                             self.encode_tail(f, doc, k, list.len(), buf, base)?;
@@ -2049,7 +2059,9 @@ impl<'a> Codec<'a> {
                     },
                     (Some(k), None) => match get_path(doc, k) {
                         None => missing_key(f, k, opts)?,
-                        Some(v) => self.encode_fields(&sub, v, buf, base + f.offset, opts)?,
+                        Some(v) => self
+                            .encode_fields(&sub, v, buf, base + f.offset, opts)
+                            .map_err(|e| in_key(e, k))?,
                     },
                     (None, None) => self.encode_fields(&sub, doc, buf, base + f.offset, opts)?,
                     (None, Some(_)) => {}
@@ -2072,7 +2084,8 @@ impl<'a> Codec<'a> {
                             Some(vs) => self.selector_from_doc(f, vs, doc)?,
                             None => None,
                         };
-                        self.encode_field_sel(f, v, buf, base, selector)?;
+                        self.encode_field_sel(f, v, buf, base, selector)
+                            .map_err(|e| in_key(e, k))?;
                         if let (Some(_), Some(a)) = (&f.count_from, v.as_array()) {
                             self.encode_tail(f, doc, k, a.len(), buf, base)?;
                         }
@@ -2095,20 +2108,22 @@ impl<'a> Codec<'a> {
             };
             if pieces.len() != group.len() {
                 return Err(Error::Document(format!(
-                    "{key}: {text:?} has {} parts joined with {join:?}, the file stores {}",
+                    "{key}: the text has {} parts joined with {join:?}, the file stores {}",
                     pieces.len(),
                     group.len()
                 )));
             }
             for (piece, f) in pieces.into_iter().zip(group.values()) {
-                let val = if int_shape(&f.ty).is_some() && f.enum_key.is_none() {
-                    Value::from(piece.parse::<i64>().map_err(|_| {
-                        Error::Document(format!("{key}: part {piece:?} is not a number"))
-                    })?)
-                } else {
-                    Value::String(piece.to_owned())
-                };
-                self.encode_field(f, &val, buf, base)?;
+                let val =
+                    if int_shape(&f.ty).is_some() && f.enum_key.is_none() {
+                        Value::from(piece.parse::<i64>().map_err(|_| {
+                            Error::Document(format!("{key}: a part is not a number"))
+                        })?)
+                    } else {
+                        Value::String(piece.to_owned())
+                    };
+                self.encode_field(f, &val, buf, base)
+                    .map_err(|e| in_key(e, key))?;
             }
         }
         for f in unions {
@@ -2117,7 +2132,9 @@ impl<'a> Codec<'a> {
             };
             match get_path(doc, k) {
                 None => missing_key(f, k, opts)?,
-                Some(v) => self.encode_union(f, u, v, buf, base, opts)?,
+                Some(v) => self
+                    .encode_union(f, u, v, buf, base, opts)
+                    .map_err(|e| in_key(e, k))?,
             }
         }
         // masked fields (schema 0.1.13) are masked with the seed that the record now holds
@@ -2145,6 +2162,23 @@ impl<'a> Codec<'a> {
         self.encode_fields(&self.spec.record_fields(record), doc, buf, base, opts)
     }
 
+    /// [`Codec::encode_record`] for entry `index` of the list `section` of the document: an error about a value of the
+    /// entry names it (`section[index].key`), so that a refusal never needs the value to say where it is.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_entry(
+        &self,
+        record: &str,
+        section: &str,
+        index: usize,
+        doc: &Value,
+        buf: &mut [u8],
+        base: usize,
+        opts: EncodeOptions,
+    ) -> Result<()> {
+        self.encode_record(record, doc, buf, base, opts)
+            .map_err(|e| in_entry(e, section, index))
+    }
+
     /// Like [`Codec::encode_record`] for a record whose size the pack found at run time: only the fields that lie
     /// completely inside `size` bytes from `base` are written; the others are skipped.
     pub fn encode_record_sized(
@@ -2167,6 +2201,24 @@ impl<'a> Codec<'a> {
             opts,
             Some(base + size),
         )
+    }
+
+    /// [`Codec::encode_record_sized`] for entry `index` of the list `section`: an error about a value of the entry
+    /// names it (`section[index].key`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_entry_sized(
+        &self,
+        record: &str,
+        section: &str,
+        index: usize,
+        doc: &Value,
+        buf: &mut [u8],
+        base: usize,
+        size: usize,
+        opts: EncodeOptions,
+    ) -> Result<()> {
+        self.encode_record_sized(record, doc, buf, base, size, opts)
+            .map_err(|e| in_entry(e, section, index))
     }
 
     /// Put the bits of `unknown` (the `unknown_hex` of an entry; `None` = all zero) into the bits of `buf` that no
@@ -2428,3 +2480,7 @@ mod ext_tests;
 #[cfg(test)]
 #[path = "select_tests.rs"]
 mod select_tests;
+
+#[cfg(test)]
+#[path = "quote_tests.rs"]
+mod quote_tests;

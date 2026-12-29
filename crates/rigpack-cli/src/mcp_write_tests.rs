@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::Instant;
 
 use serde_json::{json, Value};
 
@@ -23,6 +23,14 @@ fn image_plan(file: &str, sha: &str) -> PlanKind {
         file: file.into(),
         sha256: sha.into(),
         options: WriteOptions::default(),
+    }
+}
+
+/// Make every plan of the tier expire now, without a wait and without a short lifetime.
+fn expire_all(t: &WriteTier) {
+    let now = Instant::now();
+    for p in t.plans.lock().unwrap().values_mut() {
+        p.expires = now;
     }
 }
 
@@ -50,9 +58,10 @@ fn a_token_is_single_use() {
 
 #[test]
 fn an_expired_token_is_refused_and_gone() {
-    let t = WriteTier::with_lifetime(PathBuf::from("."), Duration::from_millis(10));
+    let t = WriteTier::new(PathBuf::from("."));
     let token = t.issue(image_plan("f", "s")).unwrap();
-    std::thread::sleep(Duration::from_millis(40));
+    assert_eq!(t.open_plans(), 1);
+    expire_all(&t);
     assert_eq!(t.open_plans(), 0);
     assert_eq!(t.take(&token).unwrap_err(), TokenError::Expired);
     assert_eq!(t.take(&token).unwrap_err(), TokenError::Unknown);
@@ -71,13 +80,13 @@ fn at_most_16_plans_wait_and_a_used_or_expired_one_makes_room() {
     assert!(e.contains("Nothing was opened or sent"));
     t.take(&tokens[0]).unwrap();
     assert!(t.issue(image_plan("f", "s")).is_ok());
-    let short = WriteTier::with_lifetime(PathBuf::from("."), Duration::from_millis(10));
+    let full = WriteTier::new(PathBuf::from("."));
     for _ in 0..MAX_OPEN_PLANS {
-        short.issue(image_plan("f", "s")).unwrap();
+        full.issue(image_plan("f", "s")).unwrap();
     }
-    assert!(short.issue(image_plan("f", "s")).is_err());
-    std::thread::sleep(Duration::from_millis(40));
-    assert!(short.issue(image_plan("f", "s")).is_ok());
+    assert!(full.issue(image_plan("f", "s")).is_err());
+    expire_all(&full);
+    assert!(full.issue(image_plan("f", "s")).is_ok());
 }
 
 #[test]
@@ -218,9 +227,9 @@ fn every_refusal_before_the_live_write_says_nothing_was_opened_or_sent() {
     let (r, _) = run_tool(Some(&tier), &PLAIN, "radio_write", json!({"token": token}));
     assert!(r.unwrap_err().contains("unknown plan token"));
     // an expired token
-    let short = WriteTier::with_lifetime(backup.0.clone(), Duration::from_millis(5));
+    let short = WriteTier::new(backup.0.clone());
     let token = short.issue(image_plan(&file, &sha)).unwrap();
-    std::thread::sleep(Duration::from_millis(30));
+    expire_all(&short);
     let (r, opened) = run_tool(Some(&short), &PLAIN, "radio_write", json!({"token": token}));
     assert!(r.clone().unwrap_err().contains("expired"));
     says_nothing_was_sent(r);

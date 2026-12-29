@@ -575,9 +575,9 @@ impl Kit {
             })
             .collect();
         let [p] = owners.as_slice() else {
-            return Err(Error::UnknownFormat(format!(
-                "the document of radio {radio:?} belongs to no pack, or to more than one"
-            )));
+            return Err(Error::UnknownFormat(
+                "the document of the radio belongs to no pack, or to more than one".to_string(),
+            ));
         };
         let ctx = Ctx {
             spec: p.spec(),

@@ -144,7 +144,10 @@ fn a_document_of_another_model_is_refused_after_the_template() {
     let (kit, _) = mini::default_kit();
     let doc = json!({"header": {"model_code": "M2"}});
     let e = err(kit.build_from_defaults("mini", "mini_image", "M1", &params(), &doc));
-    assert!(e.contains("M2") && e.contains("M1"), "{e}");
+    assert!(
+        e.contains("model") && !e.contains("M2") && !e.contains("M1"),
+        "{e}"
+    );
 }
 
 #[test]

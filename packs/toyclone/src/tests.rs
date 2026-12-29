@@ -351,10 +351,20 @@ fn import_refuses_documents_that_do_not_fit() {
         .contains("no layout"));
     let mut bad_layout = good.clone();
     bad_layout["layout"] = json!("zz");
-    assert!(import(&bad_layout)
-        .unwrap_err()
-        .to_string()
-        .contains("unknown layout"));
+    let shown = import(&bad_layout).unwrap_err().to_string();
+    assert!(shown.contains("layout:"), "{shown}");
+    // the layout of the document is never quoted
+    bad_layout["layout"] = json!("ZQXMARK");
+    let e = import(&bad_layout).unwrap_err();
+    let (shown, debug) = (e.to_string(), format!("{e:?}"));
+    assert!(
+        shown.contains("layout:") && shown.contains("tc_image"),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains("ZQXMARK") && !debug.contains("ZQXMARK"),
+        "{shown}"
+    );
     let mut no_section = good.clone();
     no_section.as_object_mut().unwrap().remove("settings");
     assert!(import(&no_section)

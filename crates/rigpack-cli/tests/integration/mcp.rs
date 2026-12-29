@@ -648,6 +648,84 @@ fn an_import_with_a_wrong_load_length_returns_the_rewritten_note_in_the_cli_and_
     assert_eq!(e.code, 0, "{}", e.err);
 }
 
+/// R20.10: `file_import` refuses a document with a planted value and the result holds the key path and the reason, not
+/// the value; a planted secret of a secrets document shows nowhere.
+#[test]
+fn file_import_refusals_hold_no_planted_value() {
+    const MARK: &str = "ZQXMARK";
+    let work = Dir::new("mcp-import-quote");
+    let src = conformance("toyclone/files/image_a_basic.lossless.json");
+    let base: Value = serde_json::from_slice(&std::fs::read(src).unwrap()).unwrap();
+    let mut cases: Vec<(String, Value, &str)> = Vec::new();
+    for (name, edit, place) in [
+        (
+            "name",
+            json!({"channels": {"3": {"name": format!("{MARK}{MARK}")}}}),
+            "channels[3]",
+        ),
+        (
+            "mode",
+            json!({"channels": {"2": {"mode": MARK}}}),
+            "channels[2]",
+        ),
+        ("int", json!({"settings": {"squelch": MARK}}), "squelch"),
+    ] {
+        let mut doc = base.clone();
+        for (section, change) in edit.as_object().unwrap() {
+            for (k, v) in change.as_object().unwrap() {
+                match k.parse::<usize>() {
+                    Ok(i) => {
+                        for (f, x) in v.as_object().unwrap() {
+                            doc[section.as_str()][i][f.as_str()] = x.clone();
+                        }
+                    }
+                    Err(_) => doc[section.as_str()][k.as_str()] = v.clone(),
+                }
+            }
+        }
+        cases.push((name.to_owned(), doc, place));
+    }
+    let secrets = work.path("secrets.json");
+    std::fs::write(
+        &secrets,
+        json!({"radio": "TC-1", "secrets": {"settings.lock_code": 1234}}).to_string(),
+    )
+    .unwrap();
+    let planted = work.path("planted-secret.json");
+    std::fs::write(
+        &planted,
+        json!({"radio": "TC-1", "secrets": {"settings.lock_code": MARK}}).to_string(),
+    )
+    .unwrap();
+    let mut files = Vec::new();
+    for (name, doc, place) in &cases {
+        let path = work.path(&format!("{name}.json"));
+        std::fs::write(&path, doc.to_string()).unwrap();
+        files.push((path, *place));
+    }
+    let clean = work.path("clean.json");
+    std::fs::write(&clean, base.to_string()).unwrap();
+    let rig = Rig::none();
+    let out = work.path("never.bin");
+    let e = session(&rig, &[], move |c| {
+        for (path, place) in &files {
+            let t = c.err(
+                "file_import",
+                json!({"document": path, "output": out, "secrets": secrets}),
+            );
+            assert!(!t.contains(MARK), "{t}");
+            assert!(t.contains(place), "{t}");
+        }
+        let t = c.err(
+            "file_import",
+            json!({"document": clean, "output": out, "secrets": planted}),
+        );
+        assert!(!t.contains(MARK), "{t}");
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    assert!(!work.has("never.bin"));
+}
+
 // ---- the radio tools ---------------------------------------------------------------------------------------------------
 
 #[test]

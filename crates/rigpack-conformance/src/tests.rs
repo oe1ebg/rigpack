@@ -457,11 +457,7 @@ mod convert_harness {
                 &[("t.tcimg", image.clone()), ("d.json", doc.to_string().into_bytes())],
             )
         };
-        let ok = merge(
-            "refusal",
-            json!({"layout": "b"}),
-            json!(["layout variant", "b"]),
-        );
+        let ok = merge("refusal", json!({"layout": "b"}), json!(["layout variant"]));
         assert_eq!(run_case(&KIT, &ok), Ok("merge"));
         let bad = merge("bad_words", json!({"layout": "b"}), json!(["zebra"]));
         assert!(run_case(&KIT, &bad).unwrap_err().contains("zebra"));

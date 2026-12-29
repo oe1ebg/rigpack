@@ -528,23 +528,27 @@ pub fn encode(codec: &Codec, doc: &Value) -> Result<Vec<u8>> {
         .ok_or_else(|| Error::Document("directory: expected a list".into()))?;
     struct Plan<'a> {
         rec: String,
+        table: String,
+        array: bool,
         size: usize,
         items: Vec<&'a Value>,
     }
     let mut plans = Vec::new();
-    for entry in dir {
-        let table = entry
-            .get("table")
-            .and_then(Value::as_str)
-            .ok_or_else(|| Error::Document("directory: an entry names no table".into()))?;
-        let (rec, array) = table_def(spec, table)
-            .ok_or_else(|| Error::Document(format!("directory: unknown table {table:?}")))?;
+    for (k, entry) in dir.iter().enumerate() {
+        let table = entry.get("table").and_then(Value::as_str).ok_or_else(|| {
+            Error::Document(format!("directory[{k}].table: the entry names no table"))
+        })?;
+        let (rec, array) = table_def(spec, table).ok_or_else(|| {
+            Error::Document(format!(
+                "directory[{k}].table: the table is not one of the tables of the pack"
+            ))
+        })?;
         let size = entry
             .get("record_size")
             .and_then(Value::as_u64)
             .filter(|&n| n > 0 && n <= u64::from(u16::MAX))
             .ok_or_else(|| {
-                Error::Document(format!("directory: {table}: record_size is not a size"))
+                Error::Document(format!("directory[{k}].record_size: not a record size"))
             })? as usize;
         let node = section(doc, table)?;
         let items: Vec<&Value> = if array {
@@ -555,7 +559,13 @@ pub fn encode(codec: &Codec, doc: &Value) -> Result<Vec<u8>> {
         } else {
             vec![node]
         };
-        plans.push(Plan { rec, size, items });
+        plans.push(Plan {
+            rec,
+            table: table.to_owned(),
+            array,
+            size,
+            items,
+        });
     }
     let dir_end = head + esize * plans.len();
     let total = dir_end + plans.iter().map(|p| p.size * p.items.len()).sum::<usize>();
@@ -573,21 +583,48 @@ pub fn encode(codec: &Codec, doc: &Value) -> Result<Vec<u8>> {
     let mut offset = dir_end;
     for (i, (p, entry)) in plans.iter().zip(dir).enumerate() {
         let at = head + i * esize;
-        codec.encode_record("tp.dir_entry", entry, &mut buf, at, EncodeOptions::STRICT)?;
+        codec.encode_entry(
+            "tp.dir_entry",
+            "directory",
+            i,
+            entry,
+            &mut buf,
+            at,
+            EncodeOptions::STRICT,
+        )?;
         put_number(spec, "tp.dir_entry.offset", &mut buf, at, offset)?;
         put_number(spec, "tp.dir_entry.count", &mut buf, at, p.items.len())?;
         for (k, item) in p.items.iter().enumerate() {
             let start = offset + k * p.size;
-            codec.encode_record_sized(
-                &p.rec,
-                item,
-                &mut buf,
-                start,
-                p.size,
-                EncodeOptions::STRICT,
-            )?;
+            let name = p.table.as_str();
+            let entry = |e: Error| match (e, p.array) {
+                (Error::Document(m), true) => Error::Document(format!("{name}[{k}].{m}")),
+                (e, _) => e,
+            };
+            if p.array {
+                codec.encode_entry_sized(
+                    &p.rec,
+                    name,
+                    k,
+                    item,
+                    &mut buf,
+                    start,
+                    p.size,
+                    EncodeOptions::STRICT,
+                )?;
+            } else {
+                codec.encode_record_sized(
+                    &p.rec,
+                    item,
+                    &mut buf,
+                    start,
+                    p.size,
+                    EncodeOptions::STRICT,
+                )?;
+            }
             let unknown = item.get("unknown_hex").and_then(Value::as_str);
-            apply_residual(codec, &p.rec, &mut buf[start..start + p.size], unknown)?;
+            apply_residual(codec, &p.rec, &mut buf[start..start + p.size], unknown)
+                .map_err(entry)?;
         }
         offset += p.size * p.items.len();
     }

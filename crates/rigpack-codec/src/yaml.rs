@@ -383,13 +383,33 @@ impl<'a> Reader<'a> {
                     let (ev, vl) = self.next()?;
                     let value = self.node(ev, vl, depth + 1)?;
                     if map.contains_key(&key) {
-                        return Err(bad(format!("duplicate key `{key}` (line {l})")));
+                        return Err(bad(format!("duplicate key (line {l})")));
                     }
                     map.insert(key, value);
                 }
             }
-            other => Err(bad(format!("unexpected {other:?} (line {line})"))),
+            other => Err(bad(format!(
+                "unexpected {} (line {line})",
+                event_kind(&other)
+            ))),
         }
+    }
+}
+
+/// The kind of a parser event, never its text.
+fn event_kind(ev: &Event<'_>) -> &'static str {
+    match ev {
+        Event::Nothing => "nothing",
+        Event::StreamStart => "stream start",
+        Event::StreamEnd => "stream end",
+        Event::DocumentStart(_) => "document start",
+        Event::DocumentEnd => "document end",
+        Event::Alias(_) => "alias",
+        Event::Scalar(..) => "scalar",
+        Event::SequenceStart(..) => "sequence start",
+        Event::SequenceEnd => "sequence end",
+        Event::MappingStart(..) => "mapping start",
+        Event::MappingEnd => "mapping end",
     }
 }
 
@@ -412,17 +432,9 @@ fn scalar_value(text: &str, style: ScalarStyle, line: usize) -> Result<Value> {
         Resolved::Int(n) => Value::Number(n),
         Resolved::Float(f) => Number::from_f64(f)
             .map(Value::Number)
-            .ok_or_else(|| bad(format!("`{text}` is not a finite number (line {line})")))?,
-        Resolved::NonFinite => {
-            return Err(bad(format!(
-                "`{text}` is not a finite number (line {line})"
-            )))
-        }
-        Resolved::TooBig => {
-            return Err(bad(format!(
-                "the integer `{text}` is out of range (line {line})"
-            )))
-        }
+            .ok_or_else(|| bad(format!("a number is not finite (line {line})")))?,
+        Resolved::NonFinite => return Err(bad(format!("a number is not finite (line {line})"))),
+        Resolved::TooBig => return Err(bad(format!("an integer is out of range (line {line})"))),
         Resolved::Str => Value::String(text.to_owned()),
     })
 }
@@ -447,7 +459,7 @@ pub fn document_from_yaml(text: &str) -> Result<Value> {
     let value = r.node(ev, line, 0)?;
     let (ev, line) = r.next()?;
     if !matches!(ev, Event::DocumentEnd) {
-        return Err(bad(format!("unexpected {ev:?} (line {line})")));
+        return Err(bad(format!("unexpected {} (line {line})", event_kind(&ev))));
     }
     let (ev, line) = r.next()?;
     match ev {
@@ -455,7 +467,10 @@ pub fn document_from_yaml(text: &str) -> Result<Value> {
         Event::DocumentStart(_) => Err(bad(format!(
             "more than one document (second starts at line {line})"
         ))),
-        other => Err(bad(format!("unexpected {other:?} (line {line})"))),
+        other => Err(bad(format!(
+            "unexpected {} (line {line})",
+            event_kind(&other)
+        ))),
     }
 }
 
@@ -811,5 +826,33 @@ mod tests {
     fn oversized_text_is_not_sniffed() {
         let big = vec![b' '; MAX_DOCUMENT_BYTES + 1];
         assert!(text_of(&big).is_none());
+    }
+
+    #[test]
+    fn a_non_finite_number_is_refused_with_its_line_and_never_quoted() {
+        // a float literal and a plain scalar that read as a non-finite number, each on a later line
+        for text in [
+            "radio: Demo\nlevel: .inf\n",
+            "radio: Demo\nlevel: -.INF\n",
+            "radio: Demo\nlevel: .nan\n",
+            "radio: Demo\nlist: [1, 1e999]\n",
+        ] {
+            let e = document_from_yaml(text).unwrap_err().to_string();
+            assert!(e.contains("not finite") && e.contains("(line 2)"), "{e}");
+            assert!(!e.contains("inf") && !e.contains("1e999"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_second_document_or_content_after_the_end_marker_is_refused_without_the_content() {
+        for (text, line) in [
+            ("radio: Demo\n---\nPLANTEDKEY: 1\n", "line 2"),
+            ("radio: Demo\n...\n---\nPLANTEDKEY: 1\n", "line 3"),
+            ("radio: Demo\n... PLANTEDKEY\n", "line 2"),
+        ] {
+            let e = document_from_yaml(text).unwrap_err().to_string();
+            assert!(e.contains(line), "{e}");
+            assert!(!e.contains("PLANTEDKEY"), "{e}");
+        }
     }
 }

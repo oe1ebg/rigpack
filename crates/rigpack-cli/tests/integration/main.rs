@@ -18,6 +18,7 @@ mod interrupt;
 mod lost_enter;
 mod mcp;
 mod options;
+mod quoted_content;
 mod radio;
 mod read;
 mod report;

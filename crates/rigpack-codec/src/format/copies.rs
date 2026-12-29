@@ -427,20 +427,30 @@ pub fn kept_to_value(kept: &[Kept]) -> Value {
 /// Write the kept spans of a lossless document into the part at `base` of `buf` (after [`derive`]).
 pub fn apply_kept(spec: &Spec, buf: &mut [u8], base: usize, list: Option<&Value>) -> Result<()> {
     let Some(list) = list else { return Ok(()) };
-    let bad = |m: String| Error::Document(format!("stored_derived: {m}"));
-    for e in list.as_array().ok_or_else(|| bad("not a list".into()))? {
+    let bad = |i: Option<usize>, m: &str| {
+        Error::Document(match i {
+            Some(i) => format!("stored_derived[{i}]: {m}"),
+            None => format!("stored_derived: {m}"),
+        })
+    };
+    for (i, e) in list
+        .as_array()
+        .ok_or_else(|| bad(None, "not a list"))?
+        .iter()
+        .enumerate()
+    {
         let key = e.get("region").and_then(Value::as_str);
         let off = e.get("offset").and_then(Value::as_u64);
         let data = e.get("hex").and_then(Value::as_str).and_then(from_hex);
         let (Some(key), Some(off), Some(data)) = (key, off, data) else {
-            return Err(bad("an entry needs region, offset and hex".into()));
+            return Err(bad(Some(i), "an entry needs region, offset and hex"));
         };
         let r = spec
             .region(key)
-            .ok_or_else(|| bad(format!("unknown region {key}")))?;
+            .ok_or_else(|| bad(Some(i), "the entry names an unknown region"))?;
         let at = base + r.offset + off as usize;
         buf.get_mut(at..at + data.len())
-            .ok_or_else(|| bad(format!("{key}: the span lies outside the file")))?
+            .ok_or_else(|| bad(Some(i), "the span lies outside the file"))?
             .copy_from_slice(&data);
     }
     Ok(())

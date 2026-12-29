@@ -408,7 +408,7 @@ fn packet(
         } else if c == "disconnect" {
             event = Some(Event::Disconnect);
         } else if let Some(json) = c.strip_prefix("control ") {
-            let v = serde_json::from_str(json).map_err(|e| bad(format!("control: {e}")))?;
+            let v = serde_json::from_str(json).map_err(|_| bad("control: bad JSON".to_string()))?;
             let control = control_from_json(&v, index).map_err(|e| bad(e.to_string()))?;
             event = Some(Event::Control(control));
         } else if let Some(rest) = c.strip_prefix("redacted ") {
@@ -426,7 +426,7 @@ fn packet(
                     }),
                 _ => None,
             };
-            spans.push(parsed.ok_or_else(|| bad(format!("bad redaction comment {c:?}")))?);
+            spans.push(parsed.ok_or_else(|| bad("bad redaction comment".to_string()))?);
         }
     }
     let event = match (event, flags) {

@@ -257,15 +257,14 @@ fn compatible(declared: (u64, u64, u64), kit: (u64, u64, u64)) -> bool {
 pub fn check_schema_version(declared: &str, schema_name: &str, what: &str) -> Result<()> {
     let kit = schema_version(schema_name)?;
     let bad = |why: String| Error::Spec(format!("{what}: {why}"));
-    let d = parse_semver(declared)
-        .ok_or_else(|| bad(format!("schema_version {declared:?} is not x.y.z")))?;
+    let d = parse_semver(declared).ok_or_else(|| bad("schema_version is not x.y.z".to_string()))?;
     let k = parse_semver(kit)
         .ok_or_else(|| Error::Spec(format!("{schema_name}: bad x-schema-version {kit:?}")))?;
     if compatible(d, k) {
         Ok(())
     } else {
         Err(bad(format!(
-            "schema_version {declared} is not supported by {schema_name} {kit}"
+            "the declared schema_version is not supported by {schema_name} {kit}"
         )))
     }
 }
@@ -328,8 +327,8 @@ mod tests {
                 let e = check_schema_version(v, name, "d").unwrap_err().to_string();
                 assert!(
                     e.contains(&format!(
-                        "schema_version {v} is not supported by {name} {kit}"
-                    )),
+                        "the declared schema_version is not supported by {name} {kit}"
+                    )) && !e.contains(v),
                     "{e}"
                 );
             }
@@ -1202,9 +1201,9 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(
-                e.contains(&format!(
-                    "schema_version {v} is not supported by protocol.schema.json 1.3.0"
-                )),
+                e.contains(
+                    "the declared schema_version is not supported by protocol.schema.json 1.3.0"
+                ) && !e.contains(v),
                 "{e}"
             );
         }
