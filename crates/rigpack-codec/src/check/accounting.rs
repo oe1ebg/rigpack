@@ -379,10 +379,12 @@ impl DocLoc {
             return Some(format!("{p}.{k}"));
         }
         // the rule of the settings edit functions
+        // a doc_key `settings.<path>` is the setting `<path>`: the prefix is in the path once
+        let name = crate::edit_api::setting_name(k);
         (self.settings
-            && f.record.rsplit('.').next() == Some("settings")
-            && crate::edit_api::setting_field(spec, k).is_some_and(|s| s.key == f.key))
-        .then(|| format!("settings.{k}"))
+            && (f.record.rsplit('.').next() == Some("settings") || name != k)
+            && crate::edit_api::setting_field(spec, name).is_some_and(|s| s.key == f.key))
+        .then(|| format!("settings.{name}"))
     }
 
     /// The location of element `i` of the sub-record field `f`.

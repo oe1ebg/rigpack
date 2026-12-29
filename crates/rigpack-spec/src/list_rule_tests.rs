@@ -632,7 +632,51 @@ fn a_table_takes_the_count_of_the_list_at_its_path() {
     // the record of the region is in no table: its section of the document is not known
     assert_eq!(count("head.inner"), (Some(2), Some(2)));
     assert_eq!(count("head.spare"), (Some(1), Some(1)));
-    // no list at the path: the smallest count of all places
-    assert_eq!(count("other"), (Some(1), None));
-    assert_eq!(count("inner"), (Some(1), None));
+    // no list at the path and several places with different counts: no place is the table's own (ADR 0056)
+    assert_eq!(count("other"), (None, None));
+    assert_eq!(count("inner"), (None, None));
+}
+
+/// The dictionary of the table test above: a counted record with two lists of `demo.item` (`inner` of 2, `spare` of 1)
+/// and the table at `path`, with `capacity` declared when it is `Some`.
+fn two_lists(path: &str, capacity: Option<usize>) -> crate::Result<crate::Spec> {
+    build(with(with_rules(), "fields.json", |f| {
+        f["records"]
+            .as_array_mut()
+            .unwrap()
+            .push(marks(json!({"key": "demo.outer", "name": "O", "size": 12})));
+        for (key, offset, count) in [("inner", 0, 2), ("spare", 8, 1)] {
+            f["fields"].as_array_mut().unwrap().push(marks(
+                json!({"key": format!("demo.outer.{key}"), "record": "demo.outer", "offset": offset,
+                    "size": 4 * count, "count": count, "type": "record", "element": "demo.item",
+                    "kind": "decoded", "doc_key": key}),
+            ));
+        }
+        f["regions"][1]["record"] = json!("demo.outer");
+        f["regions"][1]["count"] = json!(5);
+        f["schema_version"] = json!("1.2.0");
+        f["tables"][0]["path"] = json!(path);
+        if let Some(c) = capacity {
+            f["tables"][0]["capacity"] = json!(c);
+        }
+    }))
+}
+
+/// Several places store the record and the path selects none: no place is the table's own, so the pack may declare
+/// the capacity (ADR 0056). A path that selects a place has its count, and a declaration is refused.
+#[test]
+fn a_capacity_is_allowed_when_no_place_is_the_tables_own() {
+    let s = two_lists("other", Some(3)).expect("the capacity loads");
+    assert_eq!(
+        s.table("demo.items").unwrap().capacity,
+        Some(Capacity::All(3))
+    );
+    two_lists("other", None).expect("no declaration loads");
+    for path in ["head.inner", "head.spare"] {
+        let e = two_lists(path, Some(3)).expect_err("refused").to_string();
+        assert!(
+            e.contains("demo.items") && e.contains("stored with a count"),
+            "{e}"
+        );
+    }
 }

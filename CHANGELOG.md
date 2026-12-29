@@ -4,6 +4,13 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **codec:** the capacity of a list comes from the list's own place only (ADR 0056). When several places of a layout store
+  the record of a position or id list with different counts and the table path selects none of them, the list has no
+  capacity from the file (before, the smallest count limited it, for example to 1). A pack may declare `capacity` on
+  such a list, and the loader still refuses it on a slot table and on a list with one place or a place that its path
+  selects. The settings edit functions name a setting by its path below `settings`: `settings.level` and `level` are
+  the setting `level`, and a grouped setting is `audio.level`. A reference or a derived rule on such a field loads, and
+  findings carry the prefix `settings.` once.
 - **errors:** an error no longer quotes file content (R20.10). Import and build name the document key path with the list
   entry (for example `channels[3].name`), the reason and the sizes, never the value. The same holds for capture text,
   transcript, pcapng, YAML and secrets documents. v0.2.0 could show in an error parts of a file (a capture line, a

@@ -461,3 +461,93 @@ fn a_record_held_in_a_second_place_does_not_shrink_the_list() {
     };
     assert_eq!(found[0].code, codes::TABLE_FULL);
 }
+
+/// The mini rows (4) with a second region that stores the record of the rows with a count of 1 (a home record): the
+/// path of the table selects neither region. `capacity` is declared on the table when it is `Some`.
+fn with_home(capacity: Option<usize>) -> crate::pack::Kit {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    let mut table = marked(
+        json!({"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position"}),
+    );
+    if let Some(c) = capacity {
+        table["capacity"] = json!(c);
+    }
+    f["tables"] = json!([table]);
+    let tail = &mut f["regions"][2];
+    tail["kind"] = json!("decoded");
+    tail["record"] = json!("mini.row");
+    tail["count"] = json!(1);
+    tail.as_object_mut().unwrap().remove("fill");
+    mini::kit(vec![mini::pack("mini", files)])
+}
+
+fn rows_image(last: u8) -> Vec<u8> {
+    mini::image(
+        "M1",
+        [(1, 0, b'a'), (2, 0, b'b'), (3, 0, b'c'), (4, 0, last)],
+        [0; 4],
+    )
+}
+
+fn add_one() -> [Edit; 1] {
+    [Edit::Add {
+        table: "t.rows".into(),
+        at: None,
+        entry: json!({"freq": 9, "mode": "a", "tag": "n"}),
+    }]
+}
+
+/// The home record is not a place of the list: the list has no capacity of its own, and an add to a list with room is
+/// applied (ADR 0056).
+#[test]
+fn a_second_region_with_a_count_gives_the_list_no_capacity() {
+    let kit = with_home(None);
+    let parsed = kit.parse(&rows_image(0xFF)).unwrap();
+    let done = kit.edit(&parsed, &add_one()).unwrap();
+    assert!(
+        matches!(done, crate::edit::EditOutcome::Applied(_)),
+        "{done:?}"
+    );
+    let (pack, _) = kit.format_of(&parsed).unwrap();
+    let t = pack.spec().table("t.rows").unwrap();
+    assert_eq!(
+        super::file_capacity(&kit, &parsed, pack.spec(), t).unwrap(),
+        None
+    );
+    assert_eq!(pack.spec().common_stored_count_of_table(t), None);
+    let lists = crate::edit_api::channels_get(&kit, &parsed, "t.rows").unwrap();
+    assert_eq!(lists.limits, None);
+}
+
+/// A list that does not fit gives an error and no bytes.
+#[test]
+fn an_add_to_a_full_list_without_a_known_capacity_builds_nothing() {
+    let kit = with_home(None);
+    let parsed = kit.parse(&rows_image(b'd')).unwrap();
+    let done = kit.edit(&parsed, &add_one());
+    assert!(done.is_err(), "{done:?}");
+}
+
+/// The pack may declare the capacity of such a list, and the declared number is the limit.
+#[test]
+fn the_declared_capacity_of_such_a_list_is_the_limit() {
+    let kit = with_home(Some(4));
+    let parsed = kit.parse(&rows_image(0xFF)).unwrap();
+    assert!(matches!(
+        kit.edit(&parsed, &add_one()).unwrap(),
+        crate::edit::EditOutcome::Applied(_)
+    ));
+    let (pack, _) = kit.format_of(&parsed).unwrap();
+    let t = pack.spec().table("t.rows").unwrap();
+    assert_eq!(
+        super::file_capacity(&kit, &parsed, pack.spec(), t).unwrap(),
+        Some(4)
+    );
+    let parsed = kit.parse(&rows_image(b'd')).unwrap();
+    let crate::edit::EditOutcome::Refused(found) = kit.edit(&parsed, &add_one()).unwrap() else {
+        panic!("a full list takes no entry");
+    };
+    assert_eq!(found[0].code, codes::TABLE_FULL);
+}

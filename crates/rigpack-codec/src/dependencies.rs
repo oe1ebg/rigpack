@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use rigpack_spec::{Comparison, DependencyDef, Field, Spec};
 
-use crate::edit_api::held;
+use crate::edit_api::{held, name_of};
 
 /// A declared comparison, as the edit API shows it: both value slots always present.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -70,8 +70,9 @@ pub struct Blocked {
     pub by: String,
 }
 
+/// The key of a field in this module's results: its doc_key, and for a setting its path below `settings`.
 fn doc_key<'a>(spec: &'a Spec, key: &str) -> Option<&'a str> {
-    spec.field(key)?.doc_key.as_deref()
+    name_of(spec.field(key)?)
 }
 
 /// The rules of `record` that govern the field with the document key `key`.
@@ -111,7 +112,7 @@ pub fn blocked_by(
 
 /// The declared condition of a field (the first rule that has one).
 pub fn condition_info(spec: &Spec, f: &Field) -> Option<ConditionInfo> {
-    let key = f.doc_key.as_deref()?;
+    let key = name_of(f)?;
     rules_of(spec, &f.record, key).find_map(|d| {
         let c = d.condition.as_ref()?;
         Some(ConditionInfo {
@@ -123,7 +124,7 @@ pub fn condition_info(spec: &Spec, f: &Field) -> Option<ConditionInfo> {
 
 /// The declared side effects of a field.
 pub fn effect_infos(spec: &Spec, f: &Field) -> Vec<EffectInfo> {
-    let Some(key) = f.doc_key.as_deref() else {
+    let Some(key) = name_of(f) else {
         return Vec::new();
     };
     rules_of(spec, &f.record, key)
@@ -159,7 +160,7 @@ pub fn side_effects(
                 let Some(t) = spec.field(&e.target) else {
                     continue;
                 };
-                let Some(tk) = t.doc_key.as_deref() else {
+                let Some(tk) = name_of(t) else {
                     continue;
                 };
                 if requested.contains_key(tk) || out.iter().any(|a| a.target == tk) {

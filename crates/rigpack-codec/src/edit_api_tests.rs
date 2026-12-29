@@ -1269,3 +1269,104 @@ fn an_edit_accepts_exactly_the_unset_value_besides_the_range() {
         outside
     );
 }
+
+/// The mini rows with the header as the document root (`mini.root`): the doc_key of each of its fields is
+/// `prefix` and its name, and `change` edits the files.
+fn rooted(prefix: &str, change: impl FnOnce(&mut Value)) -> (Kit, Parsed) {
+    let mut files = mini::files();
+    files.retain(|(name, _)| *name != "conversion.json");
+    let fields = files[0].1.to_string().replace("mini.header", "mini.root");
+    files[0].1 = serde_json::from_str(&fields).unwrap();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([{"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position",
+        "evidence": "E", "source": ["capture"]}]);
+    for field in f["fields"].as_array_mut().unwrap() {
+        if field["record"] == "mini.root" {
+            let key = field["doc_key"].as_str().unwrap().to_owned();
+            field["doc_key"] = json!(format!("{prefix}{key}"));
+        }
+    }
+    change(f);
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let rows = [(0, 0, b'p'), (1, 1, b'q'), (2, 0, b'r'), (3, 2, b's')];
+    let parsed = kit
+        .parse(&mini::image("M1", rows, [0x5A; 4]))
+        .expect("parses");
+    (kit, parsed)
+}
+
+fn level_reference(path: &str) -> Value {
+    json!([{"key": "r.a", "field": "mini.root.level", "path": path, "table": "t.rows", "base": 0,
+        "none": [9], "on_delete": "refuse", "evidence": "E", "source": ["capture"]}])
+}
+
+/// A doc_key `settings.<path>` and a doc_key `<path>` name the same setting (ADR 0056).
+#[test]
+fn a_prefixed_doc_key_names_the_setting_by_its_path_below_settings() {
+    let names = |kit: &Kit, p: &Parsed| -> Vec<String> {
+        settings_get(kit, p, None)
+            .unwrap()
+            .settings
+            .iter()
+            .map(|s| s.field.key.clone())
+            .collect()
+    };
+    let (kit, p) = rooted("settings.", |_| {});
+    let (bare_kit, bare) = tagged_settings(|_| {});
+    assert_eq!(names(&kit, &p).len(), 6);
+    assert_eq!(names(&kit, &p), names(&bare_kit, &bare));
+    let one = settings_get(&kit, &p, Some("level")).unwrap();
+    assert_eq!(one.settings[0].value, json!(5));
+    let set = settings_set(&kit, &p, "level", &json!(7)).unwrap();
+    let want = settings_set(&bare_kit, &bare, "level", &json!(7)).unwrap();
+    assert!(set.outcome.applied);
+    assert_eq!(set.outcome.bytes, want.outcome.bytes);
+    // the spelling with the prefix names nothing
+    assert!(request_error(settings_set(&kit, &p, "settings.level", &json!(7))).contains("unknown"));
+}
+
+/// A setting in a group has the name `<group>.<name>`, and its rules apply (references, read-only).
+#[test]
+fn a_grouped_setting_is_found_by_its_path_and_its_rules_apply() {
+    let (kit, p) = rooted("settings.audio.", |f| {
+        f["references"] = level_reference("settings.audio.level");
+        // a derived copy of the level: read-only
+        let mut extra = json!({"key": "mini.root.extra", "record": "mini.root", "offset": 9, "size": 1,
+            "type": "u8", "kind": "decoded", "doc_key": "settings.audio.extra", "default": 0,
+            "evidence": "E", "source": ["capture"]});
+        extra["range"] = json!({"min": 0, "max": 9});
+        f["fields"].as_array_mut().unwrap().push(extra);
+        f["derived"] = json!([{"key": "d.extra", "kind": "copy", "field": "mini.root.extra",
+            "target": "settings.audio.extra", "from": "settings.audio.level",
+            "evidence": "E", "source": ["capture"]}]);
+    });
+    let all = settings_get(&kit, &p, None).unwrap();
+    let level = all
+        .settings
+        .iter()
+        .find(|s| s.field.key == "audio.level")
+        .expect("the grouped setting is listed");
+    assert_eq!(level.value, json!(5));
+    let refs = level.field.references.as_ref().expect("references");
+    assert_eq!(refs[0].list, "t.rows");
+    assert!(
+        settings_set(&kit, &p, "audio.level", &json!(3))
+            .unwrap()
+            .outcome
+            .applied
+    );
+    // row 4 is not live: the finding path has the prefix once
+    let refused = settings_set(&kit, &p, "audio.level", &json!(4))
+        .unwrap()
+        .outcome;
+    assert_eq!(refused.findings[0].code, codes::DANGLING_REFERENCE);
+    assert_eq!(
+        refused.findings[0].path.as_deref(),
+        Some("settings.audio.level")
+    );
+    let e = request_error(settings_set(&kit, &p, "audio.extra", &json!(1)));
+    assert!(e.contains("read-only"), "{e}");
+    // the bare name of a grouped setting is no setting
+    assert!(request_error(settings_set(&kit, &p, "level", &json!(3))).contains("unknown"));
+}
