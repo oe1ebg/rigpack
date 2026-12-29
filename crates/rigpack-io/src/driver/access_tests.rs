@@ -407,6 +407,9 @@ fn a_live_set_follows_the_same_rule_after_its_backup_identity_check() {
 }
 
 // ------------------------------------------------------------------ status against the version dictionary (ADR 0056)
+// REQ-1 (R10.16, R10.21): a better hook status ends the run with `pack` naming `model_access`; equal or worse passes.
+// REQ-2 (R10.20): the comparison runs at every entry of the declaration check (write, restore, live set, the radio's
+// identity before the backup is saved). REQ-4 (R7.3): the declared status comes only from `DriverPack::spec()`.
 
 fn declared_verified(_: &str) -> ModelStatus {
     ModelStatus::Verified
@@ -457,6 +460,7 @@ fn names_model_access(e: &DriverError) {
     assert!(text.contains("model_access"), "{text}");
 }
 
+/// REQ-4 (R7.3): the driver's declared status is `DriverPack::spec()`, the pack's embedded spec, and nothing else.
 #[test]
 fn the_driver_takes_the_declared_status_from_the_pack_s_embedded_spec() {
     let fns = Driver::<TcGate>::fns();
@@ -630,6 +634,85 @@ fn a_live_set_with_a_better_hook_status_is_refused_live_or_dry_and_sends_no_fram
         }
     }
 }
+
+// ------------------------------------------------------------------ REQ-3: a hook that agrees behaves as before
+
+/// A write of `img` to a radio holding `img` (one channel byte changed) with toyclone's own pack table, unchanged.
+fn own_write(
+    pack: &PackFns,
+    model: &str,
+    name: &str,
+    live: bool,
+    flag: bool,
+    expected_plan: Option<String>,
+) -> (Result<Report, DriverError>, Bench, usize) {
+    let radio = image(model, "1.01", SIZE_A);
+    let mut img = radio.clone();
+    img[200] = 0x5a;
+    let d = dir(name);
+    let b = Bench::new(FakeRadio::new(radio));
+    let mut opener = b.clone();
+    let mut o = options(&d, live, flag);
+    o.expected_plan = expected_plan;
+    let r = run(pack, &o, img, &mut opener, &mut b.clock());
+    let saved = files(&d);
+    fs::remove_dir_all(&d).unwrap();
+    (r, b, saved)
+}
+
+fn plan_of(r: Result<Report, DriverError>) -> super::DryRunPlan {
+    match r {
+        Ok(Report::DryRun(plan)) => plan,
+        r => panic!("expected a dry run, got {r:?}"),
+    }
+}
+
+#[test]
+fn req3_toyclone_s_own_hook_writes_an_unverified_model_only_with_the_flag_as_before() {
+    let own = Driver::<TcGate>::fns();
+    // the comparison cannot refuse here: the same table with the declared status taken from the hook itself is the
+    // behaviour before the comparison existed
+    let before = PackFns {
+        declared_status: |m| (Driver::<TcGate>::fns().model_access)(m).status,
+        ..own
+    };
+    // TC1F is listed without verified: true; without the flag the write ends with model-unverified, no write frame
+    let (r, b, saved) = own_write(&own, "TC1F", "own-unverified", true, false, None);
+    assert_eq!(refusal(r).code(), "model-unverified");
+    assert_eq!((b.write_frames(), saved), (0, 0));
+    // with the flag: the same plan digest as before the change, and the write runs, is read back and is reported
+    let plan = plan_of(own_write(&own, "TC1F", "own-dry", false, true, None).0);
+    let old = plan_of(own_write(&before, "TC1F", "before-dry", false, true, None).0);
+    assert_eq!(plan, old);
+    assert_eq!(
+        super::digest::plan_digest(&plan),
+        super::digest::plan_digest(&old)
+    );
+    assert_eq!(plan.model_status, ModelStatus::Unverified);
+    let digest = Some(super::digest::plan_digest(&plan));
+    let (r, b, saved) = own_write(&own, "TC1F", "own-flag", true, true, digest.clone());
+    let (r0, b0, _) = own_write(&before, "TC1F", "before-flag", true, true, digest);
+    let (Ok(Report::Written(w)), Ok(Report::Written(w0))) = (r, r0) else {
+        panic!("both writes run")
+    };
+    assert!(b.write_frames() > 0 && saved == 4);
+    assert_eq!(b.write_frames(), b0.write_frames());
+    assert_eq!(
+        (w.identity, w.sha256, w.blocks_written),
+        (w0.identity, w0.sha256, w0.blocks_written)
+    );
+}
+
+#[test]
+fn req3_toyclone_s_own_hook_writes_a_verified_model_without_the_flag() {
+    let own = Driver::<TcGate>::fns();
+    let (r, b, saved) = own_write(&own, "TC1A", "own-verified", true, false, None);
+    assert!(matches!(r, Ok(Report::Written(_))), "{r:?}");
+    assert!(b.write_frames() > 0);
+    assert_eq!(saved, 4);
+}
+
+// ------------------------------------------------------------------ REQ-2: read, identify and live get are unchanged
 
 #[test]
 fn a_read_an_identify_and_a_live_get_with_a_better_hook_status_run_as_before() {

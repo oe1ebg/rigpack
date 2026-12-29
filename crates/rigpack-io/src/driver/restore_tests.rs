@@ -1307,7 +1307,7 @@ fn declared_unknown(_: &str) -> rigpack_spec::ModelStatus {
 #[test]
 fn a_restore_whose_hook_gives_a_better_status_than_the_version_dictionary_ends_its_write_step_with_pack(
 ) {
-    // toyclone's hook says TC1A is verified; the double's version dictionary does not list it (ADR 0056)
+    // REQ-2 (R10.20): toyclone's hook says TC1A is verified; the double's version dictionary does not list it (ADR 0056)
     for live in [true, false] {
         let mut pack = declared_pack();
         pack.declared_status = declared_unknown;

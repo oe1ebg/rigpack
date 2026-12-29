@@ -457,8 +457,9 @@ The check has these limits:
 - It compares every part of a declaration except the layout of `Readback`, the resolved marker position, and the frame
   layouts that an operator slot and a `request_write` declaration resolve their fields against. The gate still checks
   every frame.
-- It does not compare the model status that the `model_access` hook also returns. The status comes from the version
-  dictionary.
+- It compares the model status that the `model_access` hook returns only in one direction: a hook status that is better
+  than the status of the version dictionary (verified, unverified, unknown) ends the run. An equal or worse hook status
+  passes. The dictionary status comes from the compile-time `DriverPack::spec()` (ADR 0056).
 - It does not catch a pack that resolves a hook against a second spec.
 
 ### Secret guard (ADR 0033 WP18, P48)
