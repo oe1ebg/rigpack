@@ -970,6 +970,39 @@ fn a_record_that_is_no_table_and_no_setting_has_no_path() {
     assert!(f.iter().all(|x| x.path.is_none()));
 }
 
+#[test]
+fn a_setting_with_a_settings_prefixed_doc_key_has_the_prefix_once_in_its_path() {
+    let s = build_ranges(
+        &|f| {
+            for (key, offset, doc_key) in [
+                ("acct.head.vol", 1, "settings.vol"),
+                ("acct.head.gain", 2, "settings.audio.gain"),
+                ("acct.head.bare", 3, "bare"),
+            ] {
+                f["fields"].as_array_mut().unwrap().push(marks(json!({
+                    "key": key, "record": "acct.head", "offset": offset, "size": 1,
+                    "type": "u8", "kind": "decoded", "doc_key": doc_key, "range": {"max": 3}})));
+            }
+        },
+        &|_| {},
+    );
+    let mut b = good();
+    b[1] = 9;
+    b[2] = 9;
+    b[3] = 9;
+    let f = findings(s, &b, 0);
+    let paths: Vec<Option<&str>> = f
+        .iter()
+        .filter(|x| x.rule == "field_range")
+        .map(|x| x.path.as_deref())
+        .collect();
+    // a bare doc_key of a field outside a `settings` record names no setting of the document
+    assert_eq!(
+        paths,
+        [Some("settings.vol"), Some("settings.audio.gain"), None]
+    );
+}
+
 // ---------------------------------------------------------------------------------------------- in_use (0.1.15)
 
 /// The accounting spec with `in_use` on the items region: from the `bitmap` field `acct.head.used` (bit order
