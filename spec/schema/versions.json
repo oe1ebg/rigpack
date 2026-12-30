@@ -34,8 +34,8 @@
       "sha256": "200e42cea5f4b95c10d56d1314979841f8e77d55a955333ca9236509522d4f9b"
     },
     "conversion.schema.json": {
-      "version": "1.0.0",
-      "sha256": "1ad5d4a51de4ec8ba9727a7d301f57688d13e14c434d32b262610f7d75beac70"
+      "version": "1.1.0",
+      "sha256": "52fbfdff60c38a06201c3d42e9edd0ec23a89d1e7cd7de453f3ad4d4e99aef0e"
     },
     "convert.schema.json": {
       "version": "1.0.0",

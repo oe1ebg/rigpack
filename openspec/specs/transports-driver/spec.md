@@ -248,8 +248,16 @@ Tests: crates/rigpack-io/src/tests/declaration_hooks.rs, crates/rigpack-io/src/t
 - **WHEN** the dictionary forbids the write to a model and the `model_access` hook allows it, or the hook forbids a read or a write that the dictionary allows, and a write runs, live or as a dry run
 - **THEN** the run ends with a `pack` error that names `model_access`, no line opens, the backup folder is not touched and no frame is sent
 
+#### Scenario: A hook with a better status than the dictionary is refused
+- **WHEN** the `model_access` hook returns verified for a model that the version dictionary lists without `verified: true`, or verified or unverified for a model that the dictionary does not list, and a write runs, with or without the allow-unverified flag, live or as a dry run
+- **THEN** the run ends with a `pack` error that names `model_access`, no line opens, the backup folder is not touched and no frame is sent
+
+#### Scenario: A hook with the declared status or a worse one is not refused for the status
+- **WHEN** the `model_access` hook returns the status of the version dictionary, or a worse one
+- **THEN** the check does not refuse the run for the status, and an unverified model still needs the allow-unverified flag and an unknown model is still refused
+
 #### Scenario: A restore or a live set with a differing hook is refused
-- **WHEN** a restore, or a live set, live or as a dry run, uses a pack whose hook differs from its dictionary
+- **WHEN** a restore, or a live set, live or as a dry run, uses a pack whose hook differs from its dictionary, or returns a better model status than the version dictionary
 - **THEN** the restore's write step, or the live set, ends with a `pack` error that names the section, and no frame is sent
 
 #### Scenario: A protocol text that does not load is refused
@@ -257,7 +265,7 @@ Tests: crates/rigpack-io/src/tests/declaration_hooks.rs, crates/rigpack-io/src/t
 - **THEN** the run ends with a `pack` error before any line opens
 
 #### Scenario: The radio's identity differs from the image's
-- **WHEN** the hooks match the dictionary for the image's identity and differ for the radio's identity
+- **WHEN** the hooks match the dictionary for the image's identity and differ for the radio's identity, or return a better model status for the radio's model than the dictionary
 - **THEN** the run ends with a `pack` error after the backup read and before the backup is saved
 
 #### Scenario: A matching pack runs as before
@@ -267,7 +275,7 @@ Tests: crates/rigpack-io/src/tests/declaration_hooks.rs, crates/rigpack-io/src/t
 ### Requirement: R10.17 Nothing turns the declaration check off
 No option, binding, client or environment variable SHALL turn the declaration check of R10.16 off, and no test-only switch SHALL turn it off in a product build. A test double SHALL pass the check because its protocol text matches its hooks.
 
-Tests: crates/rigpack-io/src/tests/declaration_hooks.rs, crates/rigpack-io/src/tests/owned_hook.rs
+Tests: crates/rigpack-io/src/tests/declaration_hooks.rs, crates/rigpack-io/src/tests/owned_hook.rs, crates/rigpack-io/src/driver/access_tests.rs, crates/rigpack-io/tests/integration/model_access.rs
 
 #### Scenario: The check has no switch
 - **WHEN** the driver options, the CLI, the MCP server and the Python and wasm bindings are searched for an option that skips the check
@@ -335,7 +343,7 @@ Tests: crates/rigpack-proto/src/tests/preserve.rs, crates/rigpack-proto/src/test
 - **THEN** the run is refused with a `pack` error that names the section
 
 #### Scenario: The excepted parts are not compared
-- **WHEN** a hook differs from the dictionary only in the layout of `Readback`, in the resolved marker position or in the frame layouts of an operator slot or of a `request_write` declaration, or its `model_access` hook returns another model status
+- **WHEN** a hook differs from the dictionary only in the layout of `Readback`, in the resolved marker position or in the frame layouts of an operator slot or of a `request_write` declaration
 - **THEN** the check does not refuse the run for that difference
 
 ### Requirement: R10.22 An accepted answer narrows a read-path session bound

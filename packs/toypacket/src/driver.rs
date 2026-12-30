@@ -212,6 +212,10 @@ impl DriverPack for TpGate {
             .access(model, tp_spec().model_status(model))
     }
 
+    fn spec() -> &'static rigpack_spec::Spec {
+        tp_spec()
+    }
+
     fn event_defs() -> Vec<rigpack_proto::EventDef> {
         protocol().events().to_vec()
     }

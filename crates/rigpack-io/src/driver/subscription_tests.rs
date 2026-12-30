@@ -176,6 +176,9 @@ impl DriverPack for TpSubs {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TpGate::model_access(model)
     }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TpGate as DriverPack>::spec()
+    }
     fn readback(identity: &Identity) -> Readback {
         TpGate::readback(identity)
     }
@@ -729,6 +732,44 @@ fn a_read_subscribes_after_enter_and_cancels_before_leave_and_keeps_its_image() 
     );
     assert!(warnings(&events).is_empty());
     assert_eq!(b.opens.get(), 1);
+}
+
+/// REQ-2 (R10.20, ADR 0056): the status comparison of the declaration check is not part of a read. A subscribing
+/// read whose `model_access` hook gives a better status than the version dictionary runs as before: same image, same
+/// frames, the subscribe and cancel frames included.
+#[test]
+fn a_subscribing_read_with_a_better_hook_status_runs_as_before() {
+    let (want, plain) = plain_read("better-plain");
+    for declared in [
+        (|_| rigpack_spec::ModelStatus::Unknown) as fn(&str) -> rigpack_spec::ModelStatus,
+        |_| rigpack_spec::ModelStatus::Unverified,
+    ] {
+        let fns = PackFns {
+            declared_status: declared,
+            ..Driver::<TpSubs>::fns()
+        };
+        assert_eq!(
+            (fns.model_access)(&tp_id().model).status,
+            rigpack_spec::ModelStatus::Verified
+        );
+        let dir = folder("better-subscribed");
+        let b = Bench::holding();
+        let r = super::read_packets(
+            &fns,
+            &options(&dir),
+            &tp_id(),
+            &mut b.clone(),
+            &mut b.clock(),
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        let r = r.unwrap();
+        assert_eq!(
+            (r.image, r.sha256),
+            (want.image.clone(), want.sha256.clone())
+        );
+        subscribed_shape(&b);
+        assert_eq!(b.radio_frames(), plain.frames());
+    }
 }
 
 #[test]

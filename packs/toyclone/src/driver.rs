@@ -192,6 +192,10 @@ impl DriverPack for TcGate {
             .access(model, toyclone_spec().model_status(model))
     }
 
+    fn spec() -> &'static rigpack_spec::Spec {
+        toyclone_spec()
+    }
+
     fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
         match generation_key(identity)? {
             "g2" => clone_read_g2().map(|m| Box::new(m) as _),

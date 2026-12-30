@@ -240,6 +240,9 @@ Three calls of `rigpack-codec` build a file without reading a radio. They never 
   the value), checked before any mapping. The loader refuses a duplicate key, a `multiply_param` that names no param,
   a mapping with both `multiply` and `multiply_param`, a param that no mapping uses and `min` above `max`; each error
   names the rule. Toyclone's rule `image_scaled` shows it.
+  Conversion schema 1.1.0 also declares `number_map`, `constants`, `fixed_entries` and `calculated` of a rule,
+  `enum_fallback`, `enum_note` and `text` of a field mapping, and `min`, `max`, `in` and `note` of a filter. The kit does
+  not run them yet: the loader refuses a rule that has one of them and names the rule and the property (issue 516).
 
 A source value that equals the `unset_value` of its source field (the field that the document path of the rule line's
 `from` names in the source pack) means "not set". If the target field has an `unset_value`, the target gets it; `multiply`
@@ -2059,6 +2062,16 @@ by default. The two allowances must be those of the dictionary for the model: th
 live set with a `pack` error that names `model_access` when the hook allows more or less (R10.16). A model that is
 unverified is written only with the operator's explicit flag for that write; an unknown model and a model whose
 allowance is false are refused with or without it.
+
+The driver also compares the status that the hook returns with the status of the version dictionary for the same model
+(order verified, unverified, unknown), and refuses a hook whose status is better with a `pack` error that names
+`model_access`, before any line opens, any backup or any frame; an equal or worse status passes. It takes the
+dictionary's status from the required method `DriverPack::spec()`.
+
+**Breaking change of the pack interface (ADR 0056):** `DriverPack` has the required method `spec() -> &'static Spec`,
+with no default. The one step a product takes: implement `spec()` and return the pack's embedded `Spec`, the one its
+codec uses (for example `fn spec() -> &'static Spec { my_pack_spec() }`). No caller, file or environment variable
+supplies the spec at run time.
 
 ### Radio-owned parts (schema 0.3.26, P44)
 

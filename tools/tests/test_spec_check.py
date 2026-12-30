@@ -489,13 +489,62 @@ def test_the_conversion_dictionary_is_validated_against_its_schema(tree):
 
 def test_the_conversion_schema_is_versioned_and_a_change_needs_a_bump(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
-    assert versions['conversion.schema.json']['version'] == '1.0.0'
+    assert versions['conversion.schema.json']['version'] == '1.1.0'
     assert versions['fields.schema.json']['version'] == '1.4.0'
     p = tree / 'spec' / 'schema' / 'conversion.schema.json'
     schema = load(p)
     schema['description'] += ' (changed)'
     save(p, schema)
     assert any('conversion.schema.json' in x and 'without a version bump' in x for x in problems_of(tree))
+
+
+def _conversion_problems(tree, edit, version='1.1.0'):
+    edit_dictionary(tree, 'conversion.json', lambda d: (d.update(schema_version=version), edit(d['rules'][0])))
+    return problems_of(tree)
+
+
+NUMBER_MAP = {'list': 'channels', 'source_key': 'n', 'target_key': 'n', 'ranges': [{'from': 200, 'count': 20, 'to': 999}]}
+TARGET = {'to': 'tc.channel_a.rx', 'to_path': 'channels[].rx_hz'}
+SIGNED = {'from': 'channels[].rx_hz', 'plus': 'channels[].offset_khz', 'sign_by': 'channels[].mode', 'sign_map': {'-': 'minus'}}
+
+
+@pytest.mark.parametrize('members', [
+    {'number_map': [NUMBER_MAP, dict(NUMBER_MAP, list='edges', note='number {value} left out')]},
+    # the loader refuses a count below 1 and an empty character set, so that the error can name the rule
+    {'number_map': [dict(NUMBER_MAP, ranges=[{'from': 0, 'count': 0, 'to': 0}])]},
+    {'constants': [dict(TARGET, value=1)]},
+    {'fixed_entries': [{'list': 'home', 'entry': {'n': 1}}]},
+    {'calculated': [dict(TARGET, sources=[SIGNED, {'from': 'a', 'minus': 600}, {'from': 'a'}], note='no value')]},
+    {'filters': [{'path': 'channels[].rx_hz', 'min': 1, 'max': 2}, {'path': 'channels[].rx_hz', 'max': 2},
+                 {'path': 'channels[].mode', 'in': ['a'], 'note': 'mode {value}'}, {'path': 'channels[].mode', 'equals': 'a'}]},
+    {'fields': [dict(TARGET, **{'from': 'channels[].name', 'text': {'upper': True, 'charset': '', 'note': 'changed'}})]},
+    {'fields': [dict(TARGET, **{'from': 'channels[].mode', 'enum_map': {}, 'enum_fallback': 'x', 'enum_note': 'y'})]},
+])
+def test_a_conversion_rule_takes_the_parts_of_schema_1_1_0(tree, members):
+    assert _conversion_problems(tree, lambda r: r.update(members)) == []
+
+
+@pytest.mark.parametrize('members', [
+    {'number_map': NUMBER_MAP}, {'number_map': [dict(NUMBER_MAP, ranges=[])]}, {'number_map': [dict(NUMBER_MAP, list='a[]')]},
+    {'constants': [TARGET]}, {'fixed_entries': [{'list': 'home'}]}, {'calculated': [dict(TARGET, sources=[])]},
+    {'calculated': [dict(TARGET, sources=[{'from': 'a', 'plus': 1, 'minus': 1}])]},
+    {'calculated': [dict(TARGET, sources=[{'from': 'a', 'plus': 1.5}])]},
+    {'calculated': [dict(TARGET, sources=[{'from': 'a', 'minus': 1, 'sign_by': 'b', 'sign_map': {}}])]},
+    {'calculated': [dict(TARGET, sources=[{'from': 'a', 'plus': 1, 'sign_by': 'b'}])]},
+    {'calculated': [dict(TARGET, sources=[dict(SIGNED, sign_map={'-': '-'})])]},
+    {'filters': [{'path': 'a[].b'}]}, {'filters': [{'path': 'a[].b', 'equals': 1, 'min': 1}]},
+    {'filters': [{'path': 'a[].b', 'in': [1], 'max': 1}]}, {'filters': [{'path': 'a[].b', 'in': []}]},
+    {'fields': [dict(TARGET, **{'from': 'a', 'text': {}})]}, {'fields': [dict(TARGET, **{'from': 'a', 'enum_note': 'y'})]},
+    {'number_maps': [NUMBER_MAP]},
+])
+def test_a_conversion_rule_with_a_wrong_part_does_not_follow_the_schema(tree, members):
+    assert any('conversion.json: does not follow conversion.schema.json' in x
+               for x in _conversion_problems(tree, lambda r: r.update(members)))
+
+
+def test_a_1_0_0_conversion_dictionary_stays_valid_unchanged(tree):
+    assert load(tree / 'packs' / 'toyclone' / 'spec' / 'conversion.json')['schema_version'] == '1.0.0'
+    assert problems_of(tree) == []
 
 
 def test_a_field_with_a_default_and_a_default_param_does_not_follow_the_schema(tree):

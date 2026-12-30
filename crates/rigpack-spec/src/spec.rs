@@ -1070,6 +1070,40 @@ fn index<T>(items: &[T], key: impl Fn(&T) -> &str, what: &str) -> Result<HashMap
     Ok(m)
 }
 
+/// Schema 1.1.0 of the conversion dictionary admits properties that the conversion does not run yet (issue 516). They are
+/// refused at load, under every declared version: a rule without its declared parts would convert wrongly and say nothing.
+fn refuse_unrun_conversion(v: &Value) -> Result<()> {
+    const RULE: [&str; 4] = ["number_map", "constants", "fixed_entries", "calculated"];
+    const FIELD: [&str; 3] = ["enum_fallback", "enum_note", "text"];
+    const FILTER: [&str; 4] = ["min", "max", "in", "note"];
+    let list = |v: &Value, k: &str| v[k].as_array().cloned().unwrap_or_default();
+    let used =
+        |v: &Value, names: &[&'static str]| names.iter().copied().find(|n| v.get(n).is_some());
+    for r in list(v, "rules") {
+        let found = used(&r, &RULE)
+            .map(|n| ("", n))
+            .or_else(|| {
+                let mut fields = list(&r, "fields").into_iter();
+                fields
+                    .find_map(|f| used(&f, &FIELD))
+                    .map(|n| ("fields: ", n))
+            })
+            .or_else(|| {
+                let mut filters = list(&r, "filters").into_iter();
+                filters
+                    .find_map(|f| used(&f, &FILTER))
+                    .map(|n| ("filters: ", n))
+            });
+        if let Some((place, name)) = found {
+            return Err(Error::Spec(format!(
+                "conversion.json: rule {}: {place}{name} is declared, but this kit does not run it yet (issue 516)",
+                r["key"].as_str().unwrap_or_default()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The mask of a field as a number (`None` without a mask).
 pub fn mask_of(f: &Field) -> Result<Option<u64>> {
     match &f.mask {
@@ -1195,7 +1229,10 @@ impl Spec {
             })
             .collect();
         let conv: ConversionFile = match raw.get("conversion.json") {
-            Some(v) => parse_file("conversion.json", v)?,
+            Some(v) => {
+                refuse_unrun_conversion(v)?;
+                parse_file("conversion.json", v)?
+            }
             None => ConversionFile { rules: Vec::new() },
         };
         let normalisation = raw

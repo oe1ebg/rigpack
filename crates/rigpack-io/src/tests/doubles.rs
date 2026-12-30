@@ -166,6 +166,9 @@ impl DriverPack for TcNarrowRead {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TcGate::model_access(model)
     }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TcGate as DriverPack>::spec()
+    }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
     }
@@ -230,6 +233,9 @@ impl Machine for Tampered {
 impl DriverPack for TcTamperedBackup {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TcGate::model_access(model)
+    }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TcGate as DriverPack>::spec()
     }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
@@ -305,6 +311,9 @@ impl Machine for Resend {
 impl DriverPack for TcSendAfterDisconnect {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TcGate::model_access(model)
+    }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TcGate as DriverPack>::spec()
     }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
@@ -385,6 +394,9 @@ impl GatePack for TcBadPlan {
 impl DriverPack for TcBadPlan {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TcGate::model_access(model)
+    }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TcGate as DriverPack>::spec()
     }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
@@ -544,6 +556,9 @@ macro_rules! pack {
         impl DriverPack for $t {
             fn model_access(model: &str) -> rigpack_proto::ModelAccess {
                 TcGate::model_access(model)
+            }
+            fn spec() -> &'static rigpack_spec::Spec {
+                <TcGate as DriverPack>::spec()
             }
             fn identity(image: &[u8]) -> Option<Identity> {
                 TcGate::identity(image)
@@ -720,6 +735,9 @@ macro_rules! access_double {
                     write: $write,
                 }
             }
+            fn spec() -> &'static rigpack_spec::Spec {
+                <TcGate as DriverPack>::spec()
+            }
             fn identity(image: &[u8]) -> Option<Identity> {
                 TcGate::identity(image)
             }
@@ -780,6 +798,15 @@ access_double!(
     TcGate::PROTOCOL
 );
 access_double!(
+    /// A hook that says verified for every model, also for TC1F that the dictionary lists as unverified: the hook's
+    /// status is better than the declared one, refused by the declaration check (R10.16).
+    TcStatusBetter,
+    rigpack_spec::ModelStatus::Verified,
+    true,
+    true,
+    TcGate::PROTOCOL
+);
+access_double!(
     /// The dictionary forbids the write and the hook allows it: refused by the declaration check.
     TcAccessMore,
     rigpack_spec::ModelStatus::Verified,
@@ -807,6 +834,9 @@ macro_rules! compat_double {
         impl DriverPack for $t {
             fn model_access(model: &str) -> rigpack_proto::ModelAccess {
                 TcGate::model_access(model)
+            }
+            fn spec() -> &'static rigpack_spec::Spec {
+                <TcGate as DriverPack>::spec()
             }
             fn identity(image: &[u8]) -> Option<Identity> {
                 TcGate::identity(image)
@@ -857,6 +887,9 @@ macro_rules! owned_double {
             fn model_access(model: &str) -> rigpack_proto::ModelAccess {
                 TcGate::model_access(model)
             }
+            fn spec() -> &'static rigpack_spec::Spec {
+                <TcGate as DriverPack>::spec()
+            }
             fn identity(image: &[u8]) -> Option<Identity> {
                 TcGate::identity(image)
             }
@@ -891,6 +924,9 @@ same_rules!(TcNoOwnedHook);
 impl DriverPack for TcNoOwnedHook {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TcGate::model_access(model)
+    }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TcGate as DriverPack>::spec()
     }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)

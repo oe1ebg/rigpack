@@ -46,8 +46,8 @@
       "sha256": "200e42cea5f4b95c10d56d1314979841f8e77d55a955333ca9236509522d4f9b"
     },
     "conversion.schema.json": {
-      "version": "1.0.0",
-      "sha256": "1ad5d4a51de4ec8ba9727a7d301f57688d13e14c434d32b262610f7d75beac70"
+      "version": "1.1.0",
+      "sha256": "52fbfdff60c38a06201c3d42e9edd0ec23a89d1e7cd7de453f3ad4d4e99aef0e"
     },
     "convert.schema.json": {
       "version": "1.0.0",
@@ -264,6 +264,12 @@
       "date": "2026-12-28",
       "schema": "protocol.schema.json",
       "change": "1.3.0 additive: the optional connect_step and discard_ms (1 to 1000) of prepared_read (issue 492)"
+    },
+    {
+      "owner": "owner",
+      "date": "2026-12-30",
+      "schema": "conversion.schema.json",
+      "change": "1.1.0 additive: the optional number_map, constants, fixed_entries and calculated of a rule, enum_fallback, enum_note and text of a field, and min, max, in and note of a filter (issue 516)"
     }
   ]
 }
