@@ -240,6 +240,9 @@ Three calls of `rigpack-codec` build a file without reading a radio. They never 
   the value), checked before any mapping. The loader refuses a duplicate key, a `multiply_param` that names no param,
   a mapping with both `multiply` and `multiply_param`, a param that no mapping uses and `min` above `max`; each error
   names the rule. Toyclone's rule `image_scaled` shows it.
+  Conversion schema 1.1.0 also declares `number_map`, `constants`, `fixed_entries` and `calculated` of a rule,
+  `enum_fallback`, `enum_note` and `text` of a field mapping, and `min`, `max`, `in` and `note` of a filter. The kit does
+  not run them yet: the loader refuses a rule that has one of them and names the rule and the property (issue 516).
 
 A source value that equals the `unset_value` of its source field (the field that the document path of the rule line's
 `from` names in the source pack) means "not set". If the target field has an `unset_value`, the target gets it; `multiply`
