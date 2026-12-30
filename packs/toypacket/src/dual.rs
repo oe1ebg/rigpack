@@ -1,8 +1,8 @@
 //! The dual file `tp_dual` (`.tpd`): a header, a settings record whose fields have a prefixed or grouped doc_key, four
 //! rows of one record and, in a second region, that record once more (a home row). The settings record is decoded into
-//! the document root: the doc_key of each field begins with `settings` (`settings.volume`, `settings.audio.level`), so
-//! the settings edit functions name the settings `volume` and `audio.level`. The list of rows has no capacity of its
-//! own, because a second region stores its record with another count (ADR 0056). Every fact (offsets, sizes, counts)
+//! the document root: the doc_key of each field begins with `settings` (`settings.squelch`, `settings.audio.level`), so
+//! the settings edit functions name the settings `squelch` and `audio.level`. The list of rows has no capacity of its
+//! own, because a second region stores its record with another count (ADR 0057). Every fact (offsets, sizes, counts)
 //! comes from the spec; this module only places the records.
 //!
 //! A row whose last byte is 0xFF is an empty place and no entry of the document. A build writes an empty place as three

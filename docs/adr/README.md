@@ -60,4 +60,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0053](0053-configuration-over-a-base-image.md) | A configuration document applied over a base image | accepted (owner, 2026-12-27) | 2026-12-26 |
 | [0054](0054-ctrl-c-for-extensions-that-open-a-radio.md) | Ctrl-C for extensions that open a radio | proposed | 2026-12-28 |
 | [0055](0055-answer-narrows-a-read-session-bound.md) | An accepted answer narrows a read-path session bound | proposed | 2026-12-27 |
-| [0056](0056-list-capacity-from-its-own-place.md) | List capacity from the list's own place, settings named by their path | accepted (owner, 2026-12-29) | 2026-12-29 |
+| [0057](0057-list-capacity-from-its-own-place.md) | List capacity from the list's own place, settings named by their path | accepted (owner, 2026-12-29) | 2026-12-29 |

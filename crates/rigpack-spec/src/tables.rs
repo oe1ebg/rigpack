@@ -376,13 +376,52 @@ fn last_segment(path: &str) -> &str {
     path.rsplit('.').next().unwrap_or(path)
 }
 
-/// Whether the doc_key of a field ends a document path: it is the last segment, or the whole path, or its end after a
-/// dot. A doc_key `settings.audio.level` is the whole path of the setting `audio.level` (ADR 0056).
+/// Whether the doc_key of a field of a settings record ends a document path: it is the last segment, or the whole
+/// path, or its end after a dot. A doc_key `settings.audio.level` is the whole path of the setting `audio.level`
+/// (ADR 0057).
 fn ends_path(doc_key: &str, path: &str) -> bool {
     doc_key == last_segment(path) || path == doc_key || path.ends_with(&format!(".{doc_key}"))
 }
 
+/// The name of the setting that the doc_key of a settings field gives: its path below `settings` (ADR 0057).
+pub fn strip_settings_prefix(doc_key: &str) -> &str {
+    doc_key.strip_prefix("settings.").unwrap_or(doc_key)
+}
+
 impl Spec {
+    /// Whether the fields of `record` are settings: the record is neither a table record nor held inline by one. Only
+    /// the doc_keys of such fields lose a leading `settings.` (ADR 0057).
+    pub fn is_settings_record(&self, record: &str) -> bool {
+        self.tables.iter().all(|t| {
+            self.inline_records(&t.record)
+                .iter()
+                .all(|(r, _)| *r != record)
+        })
+    }
+
+    /// The name of the field in the document: for a field of a settings record, its doc_key without a leading
+    /// `settings.`; for any other field, its full doc_key (ADR 0057).
+    pub fn doc_name<'a>(&self, f: &'a Field) -> Option<&'a str> {
+        let k = f.doc_key.as_deref()?;
+        Some(if self.is_settings_record(&f.record) {
+            strip_settings_prefix(k)
+        } else {
+            k
+        })
+    }
+
+    /// Whether the doc_key of the field `f` ends the document path `path`. A field of a table record ends it only as
+    /// its last segment.
+    fn field_ends_path(&self, f: &Field, path: &str) -> bool {
+        f.doc_key.as_deref().is_some_and(|k| {
+            if self.is_settings_record(&f.record) {
+                ends_path(k, path)
+            } else {
+                k == last_segment(path)
+            }
+        })
+    }
+
     /// The semantic checks of `tables`, `references` and `derived`.
     pub(crate) fn check_edit_rules(&self) -> Result<()> {
         let mut seen: HashSet<&str> = HashSet::new();
@@ -707,7 +746,7 @@ impl Spec {
                             .iter()
                             .any(|(r, _)| *r == f.record.as_str())
                     })
-                    && holder.doc_key.as_deref() == Some(last_segment(list))
+                    && self.field_ends_path(holder, list)
                 {
                     out.push(MemberList {
                         field: holder,
@@ -795,7 +834,7 @@ impl Spec {
     /// Whether the list of the table `t` is stored with a count that the table owns. A count is owned when a layout
     /// has it at the table's own place, or when no layout is open (below) and a record field or region has it. In a
     /// layout that stores the record at several places with different counts and where the path selects none, no place
-    /// is the table's own: that layout is open, and the pack may declare a capacity (ADR 0056).
+    /// is the table's own: that layout is open, and the pack may declare a capacity (ADR 0057).
     fn has_own_stored_count(&self, t: &TableDef) -> bool {
         let layouts = || {
             self.formats
@@ -914,7 +953,7 @@ impl Spec {
 
     /// The count that `layout` of `format` stores the list of the table `t` with: that of the table's own place. When
     /// the table path selects no place and more than one place is left, no place is the table's own and the count is
-    /// known only if all of them have the same one (ADR 0056).
+    /// known only if all of them have the same one (ADR 0057).
     pub fn stored_count_of_table(&self, format: &str, layout: &str, t: &TableDef) -> Option<usize> {
         let (places, by_path) = self.select_places(self.places(format, layout, &t.record), t);
         if by_path {
@@ -950,7 +989,7 @@ impl Spec {
         if !(is_bitmap || f.ty == "bits" || is_integer_type(&f.ty)) {
             return bad("the field is neither an integer nor a bitmap");
         }
-        if !f.doc_key.as_deref().is_some_and(|k| ends_path(k, &r.path)) {
+        if !self.field_ends_path(f, &r.path) {
             return bad("the doc_key of the field is not the last segment of path");
         }
         let Some(t) = self.table(&r.table) else {
@@ -1123,7 +1162,7 @@ impl Spec {
         if d.kind != DerivedKind::ClassBitmap {
             need(&d.target, "target")?;
             let ends = match (f.doc_key.as_deref(), d.target.as_deref()) {
-                (Some(k), Some(t)) => ends_path(k, t),
+                (Some(_), Some(t)) => self.field_ends_path(f, t),
                 (k, t) => k == t,
             };
             if !ends {

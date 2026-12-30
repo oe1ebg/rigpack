@@ -1253,7 +1253,7 @@ def edit(data, at, value):
     return bytes(b)
 
 
-# The dual files (ADR 0056): a settings record whose doc_keys carry the prefix `settings` and a group, four rows of one
+# The dual files (ADR 0057): a settings record whose doc_keys carry the prefix `settings` and a group, four rows of one
 # record and the same record once more in a second region (a home row), so the list of rows has no capacity of its own.
 DUAL_ROWS = 4
 DUAL_NO_ROW = 255   # the level value that names no row
@@ -1388,7 +1388,7 @@ def build_fixtures():
         put_fixture(name, '.tpk', blob, masked_docs(blob, *args),
                     detect_doc(blob, 'tp_masked', args[0]), findings_doc(name, 'tp_masked', name, 'none', []))
 
-    # the dual files (ADR 0056): prefixed and grouped settings, a list whose record a second region stores too
+    # the dual files (ADR 0057): prefixed and grouped settings, a list whose record a second region stores too
     for name, args in DUAL_FIXTURES.items():
         blob = dual_bytes(*args)
         put_fixture(name, '.tpd', blob, dual_docs(blob, *args), detect_doc(blob, 'tp_dual', args[0]),

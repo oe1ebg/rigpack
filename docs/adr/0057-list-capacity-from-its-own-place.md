@@ -1,4 +1,4 @@
-# 0056. List capacity from the list's own place, settings named by their path
+# 0057. List capacity from the list's own place, settings named by their path
 
 **Status:** accepted (owner, 2026-12-29)
 **Date:** 2026-12-29
@@ -43,7 +43,8 @@ Option 3.
 - A setting is named by its path below `settings`. The `doc_key` `settings.<path>` and the `doc_key` `<path>` name the
   setting `<path>`. When two fields give one name, the field of a record named settings wins, else the first field. The
   loader accepts a reference whose path ends with the whole `doc_key` of its field. Paths in results and findings carry
-  the prefix `settings.` once.
+  the prefix `settings.` once. The prefix is stripped only for a field of a settings record, that is a record that is not
+  a table record and not held inline by one. A field of a table record keeps its full `doc_key`.
 
 ## Consequences
 

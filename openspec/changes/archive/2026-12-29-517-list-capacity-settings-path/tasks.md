@@ -10,6 +10,6 @@
 
 ## 3. Docs and log
 
-- [x] 3.1 ADR 0056, the ADR index, `docs/PACKS.md` and `CHANGELOG.md` (R21.6, R21.7)
+- [x] 3.1 ADR 0057, the ADR index, `docs/PACKS.md` and `CHANGELOG.md` (R21.6, R21.7)
 - [x] 3.2 Append the line to `openspec/notes.md`
 - [x] 3.3 Validate with `just reqs-validate`, run `tools/ci.sh` and archive the change

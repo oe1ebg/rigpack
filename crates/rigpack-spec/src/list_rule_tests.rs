@@ -632,7 +632,7 @@ fn a_table_takes_the_count_of_the_list_at_its_path() {
     // the record of the region is in no table: its section of the document is not known
     assert_eq!(count("head.inner"), (Some(2), Some(2)));
     assert_eq!(count("head.spare"), (Some(1), Some(1)));
-    // no list at the path and several places with different counts: no place is the table's own (ADR 0056)
+    // no list at the path and several places with different counts: no place is the table's own (ADR 0057)
     assert_eq!(count("other"), (None, None));
     assert_eq!(count("inner"), (None, None));
 }
@@ -663,7 +663,7 @@ fn two_lists(path: &str, capacity: Option<usize>) -> crate::Result<crate::Spec> 
 }
 
 /// Several places store the record and the path selects none: no place is the table's own, so the pack may declare
-/// the capacity (ADR 0056). A path that selects a place has its count, and a declaration is refused.
+/// the capacity (ADR 0057). A path that selects a place has its count, and a declaration is refused.
 #[test]
 fn a_capacity_is_allowed_when_no_place_is_the_tables_own() {
     let s = two_lists("other", Some(3)).expect("the capacity loads");

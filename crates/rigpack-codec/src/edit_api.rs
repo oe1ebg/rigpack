@@ -529,15 +529,16 @@ fn is_seed(spec: &Spec, f: &Field) -> bool {
     spec.masks.iter().any(|m| m.seed == f.key)
 }
 
-/// The name of the setting that a doc_key gives: its path below `settings` (ADR 0056). `settings.level` and `level`
+/// The name of the setting that a doc_key gives: its path below `settings` (ADR 0057). `settings.level` and `level`
 /// name the same setting `level`; `settings.audio.level` and `audio.level` name `audio.level`.
 pub(crate) fn setting_name(doc_key: &str) -> &str {
-    doc_key.strip_prefix("settings.").unwrap_or(doc_key)
+    rigpack_spec::strip_settings_prefix(doc_key)
 }
 
-/// [`setting_name`] of the doc_key of a field.
-pub(crate) fn name_of(f: &Field) -> Option<&str> {
-    f.doc_key.as_deref().map(setting_name)
+/// The name of a field in the document: [`setting_name`] of its doc_key for a field of a settings record, the full
+/// doc_key for a field of a table record or a record inline in one (ADR 0057).
+pub(crate) fn name_of<'a>(spec: &Spec, f: &'a Field) -> Option<&'a str> {
+    spec.doc_name(f)
 }
 
 /// The field of the document's `settings` section named `key`.
@@ -546,7 +547,7 @@ pub(crate) fn setting_field<'a>(spec: &'a Spec, key: &str) -> Option<&'a Field> 
     let mut hits = spec
         .fields
         .iter()
-        .filter(|f| name_of(f) == Some(key) && !table_records.contains(&f.record.as_str()));
+        .filter(|f| name_of(spec, f) == Some(key) && !table_records.contains(&f.record.as_str()));
     let first = hits.next()?;
     let own = |f: &&Field| f.record.rsplit('.').next() == Some("settings");
     Some(
@@ -668,7 +669,7 @@ fn not_editable(
         };
         let at = spec
             .fields_of(record)
-            .find(|f| name_of(f) == Some(k.as_str()))
+            .find(|f| name_of(spec, f) == Some(k.as_str()))
             .and_then(|f| loc.field(record, element, f.offset))
             .unwrap_or((0, String::new()));
         let mut fi = finding(
@@ -737,7 +738,7 @@ fn dangling(
     for (k, v) in values {
         let Some(f) = spec
             .fields_of(record)
-            .find(|f| name_of(f) == Some(k.as_str()))
+            .find(|f| name_of(spec, f) == Some(k.as_str()))
         else {
             continue;
         };
@@ -829,7 +830,7 @@ fn tag_needs_target(
         };
         let (Some(tag_key), Some(target)) = (
             spec.field(&t.field).and_then(|f| f.doc_key.as_deref()),
-            spec.field(&r.field).and_then(name_of),
+            spec.field(&r.field).and_then(|f| name_of(spec, f)),
         ) else {
             continue;
         };
@@ -2031,7 +2032,8 @@ fn clearing_effects(
         let Some(f) = spec.field(&r.field) else {
             continue;
         };
-        let Some(key) = f.doc_key.as_deref() else {
+        // the name in the document: a setting is a key below `settings`, whichever way the dictionary spells it
+        let Some(key) = name_of(spec, f) else {
             continue;
         };
         let Some(&none) = r.none.first() else {
@@ -2116,7 +2118,7 @@ pub fn settings_get(kit: &Kit, parsed: &Parsed, setting: Option<&str>) -> Result
     let mut settings = Vec::new();
     let mut seen = BTreeSet::new();
     for f in &spec.fields {
-        let Some(k) = name_of(f) else {
+        let Some(k) = name_of(spec, f) else {
             continue;
         };
         // the seed of a masked field is file bookkeeping, never a setting
@@ -2218,7 +2220,7 @@ pub fn settings_set(
         set_path(&mut resulting, &a.target, a.new.clone());
         let tagged = spec
             .fields_of(&f.record)
-            .filter(|f| name_of(f) == Some(a.target.as_str()))
+            .filter(|f| name_of(spec, f) == Some(a.target.as_str()))
             .any(|f| {
                 spec.references
                     .iter()

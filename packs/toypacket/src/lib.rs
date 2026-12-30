@@ -13,7 +13,7 @@
 //! * `tp_named` (`.tpn`): groups and members whose group is named by position. `tp_masked` (`.tpk`): a settings record
 //!   whose text and secret are stored masked with a seed beside each (keyed masking, schema 0.1.13).
 //!   `tp_dual` (`.tpd`): a settings record with prefixed and grouped doc_keys and a list whose record a second region
-//!   stores too (ADR 0056).
+//!   stores too (ADR 0057).
 //!
 //! The radio side is a packet protocol over USB (`spec/protocol.json`, schema 0.3.1, no serial transport):
 //!

@@ -908,7 +908,7 @@ def test_the_named_files_hold_groups_members_and_a_reference_by_position(files):
 
 
 def test_the_dual_file_holds_prefixed_settings_four_places_of_rows_and_a_home_row(files):
-    """ADR 0056: TPDL, the model, two settings, four places of rows and the same record once more."""
+    """ADR 0057: TPDL, the model, two settings, four places of rows and the same record once more."""
     model, squelch, level, rows, home = tp.DUAL_FIXTURES['dual_a']
     data = files['toypacket/files/dual_a.tpd']
     assert len(data) == 30 and data[:8] == b'TPDL' + model.encode() and data[8:10] == bytes([squelch, level])

@@ -500,7 +500,7 @@ fn add_one() -> [Edit; 1] {
 }
 
 /// The home record is not a place of the list: the list has no capacity of its own, and an add to a list with room is
-/// applied (ADR 0056).
+/// applied (ADR 0057).
 #[test]
 fn a_second_region_with_a_count_gives_the_list_no_capacity() {
     let kit = with_home(None);

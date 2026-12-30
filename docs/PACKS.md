@@ -1435,19 +1435,21 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   capacity already: the count of the place that holds the list at the table's own path, in the layout of the file. A
   record that the format holds in more than one place (for example a second, smaller list of the same record in a
   header) does not shrink the list of the table. When the table path selects none of several places and their counts
-  differ, no place is the list's own (ADR 0056): the list has no capacity from the file, `channel_lists` and
+  differ, no place is the list's own (ADR 0057): the list has no capacity from the file, `channel_lists` and
   `channels_get` report none, and the pack may declare `capacity`, which is then the limit. Without a declaration, an
   add that does not fit gives an error and no bytes. The loader refuses `capacity` on a slot table, on a list with one
   place and on a list whose path selects its counted place, a model that `version.json` does not list and a model that
   is named twice. An add at the capacity is refused with `table-full`. A file that already holds more entries parses
   and builds as before and accepts every edit but an add.
-- **The name of a setting (ADR 0056).** The settings edit functions name a setting by its path below `settings`. A field
+- **The name of a setting (ADR 0057).** The settings edit functions name a setting by its path below `settings`. A field
   with the `doc_key` `settings.level` and a field with the `doc_key` `level` (in a record named settings) are both the
   setting `level`; a setting in a group is `audio.level` for the `doc_key` `settings.audio.level`. When two fields give
   one name, the field of a record named settings wins, else the first field. References, side effects, conditions,
   read-only and derived rules apply to a grouped setting, and the loader accepts a reference or a derived `target`
-  whose path ends with the whole `doc_key` of its field (`settings.audio.level`). Results and findings carry the path
-  `settings.<name>`.
+  whose path ends with the whole `doc_key` of its field (`settings.audio.level`). The prefix counts only for a field of a
+  settings record, a record that is not a table record and not held inline by one. A field of a table record keeps its
+  full `doc_key`, so a row with the `doc_key` `settings.freq` is edited by that key and a loader rule compares the full
+  `doc_key`. Results and findings carry the path `settings.<name>`.
 - **Member lists and their minimum (ADR 0046).** A member list is a counted field whose elements a reference names:
   plain values, or member records of which one field is the reference. An edit that gives it more elements than its
   `count` is refused with `table-full`. `min_members` on the field is `{"count": 2, "below": "refuse"}` or `{"count":

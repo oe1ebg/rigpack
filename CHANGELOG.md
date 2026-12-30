@@ -4,13 +4,15 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
-- **codec:** the capacity of a list comes from the list's own place only (ADR 0056). When several places of a layout store
+- **codec:** the capacity of a list comes from the list's own place only (ADR 0057). When several places of a layout store
   the record of a position or id list with different counts and the table path selects none of them, the list has no
   capacity from the file (before, the smallest count limited it, for example to 1). A pack may declare `capacity` on
   such a list, and the loader still refuses it on a slot table and on a list with one place or a place that its path
   selects. The settings edit functions name a setting by its path below `settings`: `settings.level` and `level` are
   the setting `level`, and a grouped setting is `audio.level`. A reference or a derived rule on such a field loads, and
-  findings carry the prefix `settings.` once.
+  findings carry the prefix `settings.` once. The prefix is stripped only for a field of a settings record: a tagged
+  reference, a member list and a delete that clears a prefixed setting follow the rules of the bare doc_key, and a table
+  record keeps its full doc_key.
 - **toypacket:** the synthetic pack has a dual file `tp_dual` (`.tpd`): a settings record with a prefixed and a grouped
   doc_key and a list of rows whose record a second region stores too. Edit cases replay the add to that list and the
   settings set by the names `squelch` and `audio.level`.
