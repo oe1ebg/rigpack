@@ -1,0 +1,60 @@
+{
+ "base": {
+  "defaults": {
+   "model": "TC1B",
+   "params": {
+    "model": "TC1B"
+   }
+  }
+ },
+ "expect": "expected.bin",
+ "notes": "expected.notes.json",
+ "op": "convert",
+ "options": {
+  "region": "b"
+ },
+ "rule": "image_numbered",
+ "source": "source.tpimg",
+ "summary": [
+  "a list without a priority from 1 to 6 is left out (3 entries)",
+  "tc.bitmaps.skip: the default of the spec is used",
+  "tc.bitmaps.used: the default of the spec is used",
+  "tc.channel_a.busy_lock: the default of the spec is used",
+  "tc.channel_a.high_power: the default of the spec is used",
+  "tc.channel_a.mode: the default of the spec is used",
+  "tc.channel_a.name: the default of the spec is used",
+  "tc.channel_a.offset: the default of the spec is used",
+  "tc.channel_a.rx: the default of the spec is used",
+  "tc.channel_a.scramble: the default of the spec is used",
+  "tc.channel_a.tone: the default of the spec is used",
+  "tc.channel_a.tone_mode: the default of the spec is used",
+  "tc.channel_b.dtmf: the default of the spec is used",
+  "tc.channel_b.group: the default of the spec is used",
+  "tc.channel_b.label: the default of the spec is used",
+  "tc.channel_b.priority: the default of the spec is used",
+  "tc.channel_b.talkback: the default of the spec is used",
+  "tc.header.backlight: the default of the spec is used",
+  "tc.header.beep: the default of the spec is used",
+  "tc.header.build: the default of the spec is used",
+  "tc.header.firmware: the default of the spec is used",
+  "tc.header.magic: the default of the spec is used",
+  "tc.header.model_code: the parameter model is used",
+  "tc.header.serial: the default of the spec is used",
+  "tc.settings.lock_code: the default of the spec is used",
+  "tc.settings.scan_list: the default of the spec is used",
+  "tc.settings.squelch: the default of the spec is used",
+  "tc.settings.step: the default of the spec is used",
+  "tc.settings.timeout: the default of the spec is used",
+  "tc.settings.title: the default of the spec is used",
+  "tc_image.spare_b: filled with 0x00",
+  "tc_image.vendor_b: filled with 0x00",
+  "the list number 15 is in no range of the map",
+  "the list number 40 is in no range of the map",
+  "the list size 5 is too large",
+  "the name Ab c is changed to capital letters and digits",
+  "the name cats is changed to capital letters and digits",
+  "the squelch has no source; the value of the target stays"
+ ],
+ "target_format": "tc_image",
+ "target_pack": "toyclone"
+}

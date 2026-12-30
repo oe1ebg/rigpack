@@ -273,6 +273,7 @@ fn text_the_target_cannot_hold_is_replaced_or_removed_and_cut() {
         rule: &rule,
         factors: BTreeMap::new(),
         notes: Vec::new(),
+        src_secret: false,
     };
     let out = cx.text(name, with, "é", "p").unwrap();
     assert_eq!(out, Some(json!("?")));
@@ -305,6 +306,7 @@ fn text_the_target_cannot_hold_is_replaced_or_removed_and_cut() {
         rule: &strict,
         factors: BTreeMap::new(),
         notes: Vec::new(),
+        src_secret: false,
     };
     let e = cx
         .text(name, with, "abcd", "header.name")
@@ -324,6 +326,7 @@ fn text_the_target_cannot_hold_is_replaced_or_removed_and_cut() {
         rule: &other,
         factors: BTreeMap::new(),
         notes: Vec::new(),
+        src_secret: false,
     };
     assert_eq!(
         cx.text(name, with, "abcd", "header.name").unwrap(),
@@ -877,4 +880,347 @@ fn a_derived_key_that_a_plain_document_leaves_out_does_not_hide_the_source_field
     };
     let doc = json!({"header": a_header()});
     assert_eq!(found_unset(derived, "main", doc, "header.level"), Some(0));
+}
+
+// ---------------------------------------------------------------------------------------------- schema 1.1.0 parts
+
+/// The mini kit with the rule `copy` changed by `edit`, in a conversion file of schema 1.1.0.
+fn kit_rule(edit: impl FnOnce(&mut Value)) -> crate::pack::Kit {
+    kit_edit(|f| {
+        f["schema_version"] = json!("1.1.0");
+        let i = rule_of(f, "copy");
+        edit(&mut f["rules"][i]);
+    })
+}
+
+fn rows_map(ranges: Value) -> Value {
+    json!([{"list": "rows", "source_key": "freq", "target_key": "index", "ranges": ranges}])
+}
+
+fn dropped(notes: &[Note]) -> Vec<&str> {
+    notes
+        .iter()
+        .filter(|n| n.code == code::ENTRY_DROPPED)
+        .map(|n| n.path.as_str())
+        .collect()
+}
+
+fn convert_defaults(kit: &crate::pack::Kit, source: &[u8]) -> Result<(Vec<u8>, Vec<Note>)> {
+    let p = params();
+    kit.convert(
+        &kit.parse(source).unwrap(),
+        "mini",
+        "mini_image",
+        &defaults(&p),
+    )
+}
+
+#[test]
+fn a_number_map_keeps_the_mapped_entries_in_order_and_drops_each_other_entry_once() {
+    // 400 -> 3 and 100 -> 1: the entry 300 is outside every range and also fails the filter of the rule; it gives
+    // the note of the map only
+    let kit = kit_rule(|r| {
+        r["number_map"] = rows_map(json!([
+            {"from": 400, "count": 1, "to": 3}, {"from": 100, "count": 1, "to": 1}]));
+    });
+    let (bytes, notes) = convert_defaults(&kit, &src()).unwrap();
+    let mut want = mini::image(
+        "M1",
+        [
+            (100, 0, b'a'),
+            (400, 0, b'd'),
+            (1000, 0, b'.'),
+            (1000, 0, b'.'),
+        ],
+        [0x5A; 4],
+    );
+    want[..4].copy_from_slice(b"MN\x4d\x31");
+    assert_eq!(bytes, want);
+    assert_eq!(dropped(&notes), ["rows[1]", "rows[2]"]);
+    // without a rule text the note says why
+    assert!(
+        notes[0].text.contains("outside every range"),
+        "{:?}",
+        notes[0]
+    );
+}
+
+#[test]
+fn the_first_of_two_entries_with_one_target_number_stays() {
+    // the entries 0 and 3 both have the number 100
+    let kit = kit_rule(|r| {
+        r["number_map"] = rows_map(json!([
+            {"from": 100, "count": 1, "to": 0}, {"from": 200, "count": 1, "to": 1}]));
+    });
+    let source = mini::image(
+        "M1",
+        [
+            (100, 0, b'a'),
+            (200, 1, b'b'),
+            (300, 0, b'c'),
+            (100, 0, b'd'),
+        ],
+        [1, 2, 3, 4],
+    );
+    let (bytes, notes) = convert_defaults(&kit, &source).unwrap();
+    assert_eq!(&bytes[10..14], &[0, 100, 0, b'a']);
+    assert_eq!(&bytes[14..18], &[0, 200, 0, b'b']);
+    assert_eq!(dropped(&notes), ["rows[2]", "rows[3]"]);
+}
+
+#[test]
+fn a_mapped_list_replaces_the_template_list_and_a_missing_key_takes_the_default() {
+    let kit = kit_rule(|r| {
+        r["number_map"] = rows_map(json!([{"from": 100, "count": 1, "to": 0}]));
+        // the rule maps the tag, not the mode
+        r["number_map"][0]["ranges"][0]["to"] = json!(0);
+    });
+    let template = kit
+        .parse(&mini::image("M1", [(7, 1, b'q'); 4], [9, 9, 9, 9]))
+        .unwrap();
+    let source = kit.parse(&src()).unwrap();
+    let (bytes, notes) = kit
+        .convert(
+            &source,
+            "mini",
+            "mini_image",
+            &ConvertBase::Template(&template, &Params::new()),
+        )
+        .unwrap();
+    // the mode of the template (1) is not in the mapped entry: the default (a, 0) is
+    assert_eq!(&bytes[10..14], &[0, 100, 0, b'a']);
+    let defaulted: Vec<&str> = notes
+        .iter()
+        .filter(|n| n.code == code::DEFAULTED)
+        .map(|n| n.path.as_str())
+        .collect();
+    // the list has a fixed count of 4: the entries after the mapped one hold only defaults
+    assert_eq!(&bytes[14..18], &[3, 232, 0, b'.']);
+    assert_eq!(defaulted, ["mini.row.freq", "mini.row.mode", "mini.row.tag"]);
+}
+
+#[test]
+fn a_source_without_the_mapped_list_leaves_the_template_list() {
+    let kit = kit_rule(|r| {
+        r["number_map"] = json!([{"list": "nothing", "source_key": "freq", "target_key": "index",
+            "ranges": [{"from": 1, "count": 1, "to": 0}]}]);
+        r["fields"].as_array_mut().unwrap().push(
+            json!({"from": "nothing[].freq", "to": "mini.row.freq", "to_path": "nothing[].freq"}),
+        );
+    });
+    let template = kit
+        .parse(&mini::image("M1", [(7, 1, b'q'); 4], [9, 9, 9, 9]))
+        .unwrap();
+    let (bytes, _) = kit
+        .convert(
+            &kit.parse(&src()).unwrap(),
+            "mini",
+            "mini_image",
+            &ConvertBase::Template(&template, &Params::new()),
+        )
+        .unwrap();
+    assert_eq!(&bytes[10..14], &[0, 100, 1, b'a']);
+    assert_eq!(&bytes[14..18], &[0, 200, 1, b'b']);
+}
+
+#[test]
+fn an_acceptance_check_drops_by_range_or_list_and_the_first_failing_check_gives_the_note() {
+    let kit = kit_rule(|r| {
+        r["filters"] = json!([
+            {"path": "rows[].freq", "min": 200, "max": 300, "note": "freq {value} is not accepted"},
+            {"path": "rows[].tag", "in": ["b", "d"]}]);
+    });
+    let (bytes, notes) = convert_defaults(&kit, &src()).unwrap();
+    // 100 fails the range, 200 and 300 are on the bounds, 300 fails the list, 400 fails the range
+    assert_eq!(dropped(&notes), ["rows[0]", "rows[3]", "rows[2]"]);
+    assert_eq!(notes[0].text, "freq 100 is not accepted");
+    assert_eq!(&bytes[14..16], 200u16.to_be_bytes());
+    assert!(notes[2].text.contains("rows[].tag"), "{:?}", notes[2]);
+    // a missing value is dropped too
+    let kit = kit_rule(|r| r["filters"] = json!([{"path": "rows[].nothing", "in": [1]}]));
+    let (_, notes) = convert_defaults(&kit, &src()).unwrap();
+    assert_eq!(dropped(&notes).len(), 4);
+}
+
+#[test]
+fn the_summary_counts_the_equal_texts_of_a_rule() {
+    let kit = kit_rule(|r| {
+        r["filters"] = json!([{"path": "rows[].freq", "max": 100, "note": "too high"}]);
+    });
+    let (_, notes) = convert_defaults(&kit, &src()).unwrap();
+    assert!(crate::notes::summary(&notes).contains(&"too high (3 entries)".to_owned()));
+}
+
+#[test]
+fn constants_and_fixed_entries_fill_what_the_source_does_not_give() {
+    let kit = kit_rule(|r| {
+        r["number_map"] = rows_map(json!([
+            {"from": 100, "count": 1, "to": 0}, {"from": 400, "count": 1, "to": 2}]));
+        r["constants"] = json!([
+            {"to": "mini.row.mode", "to_path": "rows[].mode", "value": "b"},
+            {"to": "mini.header.level", "to_path": "header.level", "value": 9}]);
+        // the number 1 sits between the mapped numbers
+        r["fixed_entries"] =
+            json!([{"list": "rows", "entry": {"index": 1, "freq": 555, "tag": "f"}}]);
+        r["ignore"] = json!(["header.magic", "header.model_code", "rows[].mode"]);
+    });
+    let (bytes, _) = convert_defaults(&kit, &src()).unwrap();
+    // the level 5 of the source wins over the constant 9: a value from the source replaces a constant
+    assert_eq!(bytes[4], 5);
+    assert_eq!(&bytes[10..14], &[0, 100, 1, b'a']);
+    assert_eq!(&bytes[14..18], &[2, 43, 0, b'f']);
+    assert_eq!(&bytes[18..22], &[1, 144, 1, b'd']);
+}
+
+#[test]
+fn an_enum_fallback_takes_the_value_and_gives_its_note() {
+    let kit = kit_rule(|r| {
+        r["fields"][1]["enum_map"] = json!({});
+        r["fields"][1]["enum_fallback"] = json!("a");
+        r["fields"][1]["enum_note"] = json!("mode {value} has no partner");
+        r["fields"][1]["from"] = json!("header.name");
+    });
+    let (bytes, notes) = convert_defaults(&kit, &src()).unwrap();
+    assert_eq!(bytes[5], 0);
+    let n = notes
+        .iter()
+        .find(|n| n.code == code::ENUM_UNMAPPED)
+        .unwrap();
+    assert_eq!(
+        (n.text.as_str(), &n.to),
+        ("mode xy has no partner", &json!("a"))
+    );
+    // without a fallback the old note stays
+    let kit = kit_rule(|r| r["fields"][1]["from"] = json!("header.name"));
+    let (_, notes) = convert_defaults(&kit, &src()).unwrap();
+    let n = notes
+        .iter()
+        .find(|n| n.code == code::ENUM_UNMAPPED)
+        .unwrap();
+    assert!(
+        n.text.contains("the default or the template's value"),
+        "{n:?}"
+    );
+}
+
+#[test]
+fn a_text_rule_changes_the_text_before_the_cut_and_gives_one_note() {
+    let kit = kit_rule(|r| {
+        r["fields"][2]["text"] =
+            json!({"upper": true, "charset": "ABXY", "note": "name {value} changed"});
+    });
+    let lower = {
+        let mut b = src();
+        b[6..8].copy_from_slice(b"ax");
+        b
+    };
+    let (bytes, notes) = convert_defaults(&kit, &lower).unwrap();
+    assert_eq!(&bytes[6..8], b"AX");
+    let t: Vec<&Note> = notes
+        .iter()
+        .filter(|n| n.code == code::TEXT_CHARSET)
+        .collect();
+    assert_eq!(t.len(), 1);
+    assert_eq!(t[0].text, "name ax changed");
+    // a text that the rule does not change gives no note
+    let mut same = src();
+    same[6..8].copy_from_slice(b"XY");
+    let (_, notes) = convert_defaults(&kit, &same).unwrap();
+    assert!(notes.iter().all(|n| n.code != code::TEXT_CHARSET));
+}
+
+#[test]
+fn a_calculated_value_takes_the_first_source_that_applies() {
+    // the level = the first row's frequency step: freq plus the tag number... here: header.level +/- rows.0 by the mode
+    let kit = kit_rule(|r| {
+        r["fields"] = json!([]);
+        r["calculated"] = json!([{"to": "mini.row.freq", "to_path": "rows[].freq", "sources": [
+            {"from": "rows[].freq", "plus": 5, "sign_by": "rows[].mode", "sign_map": {"a": "plus", "b": "minus"}},
+            {"from": "rows[].freq"}]}]);
+        r["ignore"] = json!(["header", "rows"]);
+    });
+    let (bytes, notes) = convert_defaults(&kit, &src()).unwrap();
+    // mode 0: +5, mode 1: -5, mode 2 (no sign): the next source, the plain value
+    assert_eq!(&bytes[10..12], 105u16.to_be_bytes());
+    assert_eq!(&bytes[14..16], 195u16.to_be_bytes());
+    // the entry of mode c is left out by the filter of the rule: its row keeps the default
+    assert_eq!(&bytes[18..20], 1000u16.to_be_bytes());
+    assert_eq!(&bytes[22..24], 405u16.to_be_bytes());
+    assert!(notes.iter().all(|n| !n.text.contains("no source")));
+    // no source applies: the default stays and one note says so, with the rule text
+    let kit = kit_rule(|r| {
+        r["fields"] = json!([]);
+        r["calculated"] = json!([{"to": "mini.header.level", "to_path": "header.level",
+            "sources": [{"from": "header.nothing"}], "note": "no level"}]);
+        r["ignore"] = json!(["header", "rows"]);
+    });
+    let (bytes, notes) = convert_defaults(&kit, &src()).unwrap();
+    assert_eq!(bytes[4], 5);
+    let n = notes
+        .iter()
+        .find(|n| n.code == code::FIELD_MISSING)
+        .unwrap();
+    assert_eq!(n.text, "no level");
+    // a result outside the target range is clamped, with a note
+    let kit = kit_rule(|r| {
+        r["fields"] = json!([]);
+        r["calculated"] = json!([{"to": "mini.header.level", "to_path": "header.level",
+            "sources": [{"from": "header.level", "plus": 50}]}]);
+        r["ignore"] = json!(["header", "rows"]);
+    });
+    let (bytes, notes) = convert_defaults(&kit, &src()).unwrap();
+    assert_eq!(bytes[4], 9);
+    assert!(notes.iter().any(|n| n.code == code::OUT_OF_RANGE));
+}
+
+#[test]
+fn a_rule_text_never_shows_a_secret_value() {
+    // the source pin is secret: the plain document holds a marker, the note text shows no value
+    let kit = kit_rule(|r| {
+        r["fields"] = json!([]);
+        r["calculated"] = json!([{"to": "mini.header.level", "to_path": "header.level",
+            "sources": [{"from": "header.pin", "plus": "header.nothing"}], "note": "level from {value}"}]);
+        r["ignore"] = json!(["header", "rows"]);
+    });
+    let (_, notes) = convert_defaults(&kit, &src()).unwrap();
+    let n = notes
+        .iter()
+        .find(|n| n.code == code::FIELD_MISSING)
+        .unwrap();
+    assert_eq!(n.text, "level from (value not shown)");
+    assert_eq!((&n.from, &n.to), (&Value::Null, &Value::Null));
+    // a secret target field: the number outside its range gives a note without a value
+    let kit = kit_rule(|r| r["fields"][3]["multiply"] = json!(100));
+    let (_, notes) = convert_defaults(&kit, &src()).unwrap();
+    let n = notes.iter().find(|n| n.code == code::OUT_OF_RANGE).unwrap();
+    assert_eq!((&n.from, &n.to), (&Value::Null, &Value::Null));
+    assert!(!n.text.contains("700"), "{n:?}");
+}
+
+#[test]
+fn the_options_of_a_conversion_are_checked_and_an_unknown_name_is_a_request_error() {
+    let (kit, _) = mini::default_kit();
+    let source = kit.parse(&src()).unwrap();
+    let p = params();
+    let options = PackOptions::from([("colour".to_owned(), "red".to_owned())]);
+    let e = kit
+        .convert_with_options(&source, "mini", "mini_image", None, &defaults(&p), &options)
+        .unwrap_err();
+    assert!(matches!(e, Error::Request(_)), "{e}");
+    assert!(e.to_string().contains("colour"), "{e}");
+    // no options: the same result as convert
+    let a = kit
+        .convert_with_options(
+            &source,
+            "mini",
+            "mini_image",
+            Some("copy"),
+            &defaults(&p),
+            &PackOptions::new(),
+        )
+        .unwrap();
+    let b = kit
+        .convert_by_key(&source, "mini", "mini_image", "copy", &defaults(&p))
+        .unwrap();
+    assert_eq!(a, b);
 }

@@ -14,6 +14,8 @@ interface Case {
   expect: string;
   notes: string;
   refused?: string[];
+  options?: Record<string, string>;
+  rule?: string;
 }
 
 describe('convert cases', () => {
@@ -27,6 +29,8 @@ describe('convert cases', () => {
     const dir = ['convert', c.name];
     const spec = readJson<Case>(c.pack, ...dir, 'case.json');
     expect(spec.op).toBe('convert');
+    // the case names a rule by key; the binding picks the first rule of the pair of formats
+    if (spec.rule !== undefined) return;
     const source = readBytes(c.pack, ...dir, spec.source);
     const base = spec.base;
     const options: rigpack.ConvertOptions =
@@ -36,6 +40,7 @@ describe('convert cases', () => {
             template: readBytes(c.pack, ...dir, base.template ?? ''),
             ...(base.params === undefined ? {} : { params: base.params }),
           };
+    if (spec.options !== undefined) options.options = spec.options;
     if (spec.refused !== undefined) {
       let message = '';
       let kind = '';

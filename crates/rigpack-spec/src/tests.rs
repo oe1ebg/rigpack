@@ -1306,10 +1306,9 @@ fn a_conversion_rule_that_names_nothing_real_is_refused_by_rule_and_key() {
     assert!(err(build(with_conversion(r))).contains("does not follow conversion.schema.json"));
 }
 
-/// Schema 1.1.0 admits rule parts that the conversion does not run yet (issue 516): they are refused at load, never
-/// ignored, whatever version the dictionary declares.
+/// Rule parts of schema 1.1.0 in a file that declares 1.0.x are refused, by rule and name; under 1.1.0 they load.
 #[test]
-fn a_conversion_rule_part_that_the_kit_does_not_run_is_refused_by_rule_and_name() {
+fn a_new_conversion_part_in_a_file_of_schema_1_0_is_refused_by_rule_and_name() {
     let load = |version: &str, rule: Value| {
         let mut files = with_conversion(rule);
         files.last_mut().unwrap().1["schema_version"] = json!(version);
@@ -1348,12 +1347,6 @@ fn a_conversion_rule_part_that_the_kit_does_not_run_is_refused_by_rule_and_name(
             json!({"calculated": [target(json!({"sources": [source]}))]}),
         ),
         ("fields", "enum_fallback", json!({"enum_fallback": "off"})),
-        // a note of a fallback needs the fallback, so the fallback is named
-        (
-            "fields",
-            "enum_fallback",
-            json!({"enum_fallback": "off", "enum_note": "a"}),
-        ),
         ("fields", "text", json!({"text": {"upper": true}})),
         ("filters", "min", json!({"min": 1})),
         ("filters", "max", json!({"max": 1})),
@@ -1364,38 +1357,140 @@ fn a_conversion_rule_part_that_the_kit_does_not_run_is_refused_by_rule_and_name(
             json!({"equals": "a", "note": "left out"}),
         ),
     ];
-    for version in ["1.0.0", "1.1.0"] {
-        // the parts of schema 1.0.0 load as before
-        let mut old = rule();
-        old["filters"] = json!([{"path": "items[].mode", "equals": "a"}]);
-        assert!(load(version, old).is_ok(), "{version}");
-        for (at, name, members) in &cases {
-            let mut r = rule();
-            r["filters"] = json!([{"path": "items[].mode"}]);
-            if *at != "filters" {
-                r["filters"][0]["equals"] = json!("a");
-            }
-            let place = if at.is_empty() {
-                &mut r
-            } else {
-                &mut r[*at][0]
-            };
-            place
-                .as_object_mut()
-                .unwrap()
-                .extend(members.as_object().unwrap().clone());
-            let e = err(load(version, r));
-            let at = if at.is_empty() {
-                String::new()
-            } else {
-                format!("{at}: ")
-            };
-            let want = format!(
-                "rule from_other: {at}{name} is declared, but this kit does not run it yet"
-            );
-            assert!(e.contains(&want), "{version}: {e}");
+    // the parts of schema 1.0.0 load as before
+    let mut old = rule();
+    old["filters"] = json!([{"path": "items[].mode", "equals": "a"}]);
+    assert!(load("1.0.0", old).is_ok());
+    for (at, name, members) in &cases {
+        let mut r = rule();
+        r["filters"] = json!([{"path": "items[].mode"}]);
+        if *at != "filters" {
+            r["filters"][0]["equals"] = json!("a");
         }
+        let place = if at.is_empty() {
+            &mut r
+        } else {
+            &mut r[*at][0]
+        };
+        place
+            .as_object_mut()
+            .unwrap()
+            .extend(members.as_object().unwrap().clone());
+        let e = err(load("1.0.0", r));
+        let at = if at.is_empty() {
+            String::new()
+        } else {
+            format!("{at}: ")
+        };
+        let want = format!("rule from_other: {at}{name} needs conversion schema 1.1.0");
+        assert!(e.contains(&want), "{e}");
     }
+}
+
+/// The inconsistent parts of a 1.1.0 rule are refused at load, with the rule key and the property, and without a value.
+#[test]
+fn inconsistent_new_conversion_parts_are_refused_by_rule_key() {
+    let load = |rule: Value| {
+        let mut files = with_conversion(rule);
+        files.last_mut().unwrap().1["schema_version"] = json!("1.1.0");
+        build(files)
+    };
+    let list_rule = || {
+        let mut r = rule();
+        r["fields"] = json!([{"from": "items[].v", "to": "demo.item.v", "to_path": "items[].v"}]);
+        r
+    };
+    let map = |ranges: Value| json!({"list": "items", "source_key": "n", "target_key": "index", "ranges": ranges});
+    let with_part = |key: &str, v: Value| {
+        let mut r = list_rule();
+        r[key] = v;
+        r
+    };
+    // a good one loads
+    let good = with_part(
+        "number_map",
+        json!([map(
+            json!([{"from": 1, "count": 2, "to": 0}, {"from": 9, "count": 2, "to": 2}])
+        )]),
+    );
+    assert!(load(good).is_ok());
+    let cases = [
+        (
+            "number_map",
+            json!([map(
+                json!([{"from": 1, "count": 3, "to": 0}, {"from": 3, "count": 2, "to": 8}])
+            )]),
+            "overlap in the source numbers",
+        ),
+        (
+            "number_map",
+            json!([map(
+                json!([{"from": 1, "count": 3, "to": 0}, {"from": 9, "count": 2, "to": 2}])
+            )]),
+            "overlap in the target numbers",
+        ),
+        (
+            "number_map",
+            json!([map(json!([{"from": 1, "count": 0, "to": 0}]))]),
+            "count below 1",
+        ),
+        (
+            "number_map",
+            json!([
+                map(json!([{"from": 1, "count": 1, "to": 0}])),
+                map(json!([{"from": 5, "count": 1, "to": 5}]))
+            ]),
+            "two maps for the list items",
+        ),
+        (
+            "constants",
+            json!([{"to": "demo.head.nope", "to_path": "count", "value": 1}]),
+            "unknown target field demo.head.nope",
+        ),
+        (
+            "constants",
+            json!([{"to": "demo.head.magic", "to_path": "magic", "value": "THREE"}]),
+            "is not accepted by field demo.head.magic",
+        ),
+        (
+            "calculated",
+            json!([{"to": "demo.head.nope", "to_path": "count", "sources": [{"from": "a"}]}]),
+            "unknown target field demo.head.nope",
+        ),
+        (
+            "fixed_entries",
+            json!([{"list": "items", "entry": {"index": 1}}]),
+            "has no number map",
+        ),
+    ];
+    for (key, part, what) in cases {
+        let e = err(load(with_part(key, part)));
+        assert!(
+            e.contains("rule from_other") && e.contains(what),
+            "{what}: {e}"
+        );
+    }
+    // the fields: an empty character set, a fallback that is no enum value
+    let mut r = list_rule();
+    r["fields"][0]["text"] = json!({"charset": ""});
+    let e = err(load(r));
+    assert!(
+        e.contains("rule from_other") && e.contains("charset is empty"),
+        "{e}"
+    );
+    let mut r = rule();
+    r["fields"][0]["enum_fallback"] = json!("THREE");
+    assert!(err(load(r)).contains("enum_fallback"));
+    let mut r = rule();
+    r["fields"][0]["to"] = json!("demo.head.magic");
+    r["fields"][0]["to_path"] = json!("magic");
+    r["fields"][0]["enum_fallback"] = json!("TWO");
+    assert!(load(r).is_ok());
+    // a filter with two kinds of check
+    let mut r = list_rule();
+    r["filters"] = json!([{"path": "items[].v", "equals": 1, "min": 0}]);
+    // the schema refuses it first
+    assert!(err(load(r)).contains("conversion.schema.json"));
 }
 
 // ---------------------------------------------------------------------------------------------- container items (0.1.6)

@@ -8,6 +8,7 @@ import { FUNCTION_OPTIONS } from './generated/contract.js';
 import type {
   BuildOptions as ContractBuildOptions,
   BuiltFile,
+  ConvertOptions as ContractConvertOptions,
   ChannelListsResult,
   ChannelsAddOptions,
   ChannelsAddResult,
@@ -87,9 +88,10 @@ export interface BuildOptions extends ContractBuildOptions {
 
 /**
  * Options of `convert` beyond the contract's arguments (ADR 0024: `convert` takes the base it needs, exactly one of
- * `template` and `model`, and `force` as `build` does).
+ * `template` and `model`, and `force` as `build` does), and the contract's `options`: the pack options of the target
+ * pack (ADR 0047), option name to string value.
  */
-export interface ConvertOptions {
+export interface ConvertOptions extends ContractConvertOptions {
   /** A file, or a document of the target format, that the target is built over. */
   template?: Uint8Array | RigpackDocument;
   /** A model of the target pack whose defaults the target is built over. */
@@ -254,6 +256,7 @@ export function convert(
       optionalText(o.model, 'model'),
       params,
       flag(o.force, 'force'),
+      packOptions(o.options),
     ) as BuiltFile<ConvertResult>;
   });
 }

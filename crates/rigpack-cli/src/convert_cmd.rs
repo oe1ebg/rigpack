@@ -1,16 +1,16 @@
 //! `convert INPUT --to-pack PACK --to FORMAT -o OUT (--template FILE | --model MODEL [--param KEY=VALUE]...)
-//! [--force]`.
+//! [--option NAME=VALUE]... [--force]`.
 
 use rigpack_codec::notes::convert_json;
 use rigpack_codec::yaml::sniff_document;
-use rigpack_codec::{ConvertBase, ImportOptions, Parsed};
+use rigpack_codec::{ConvertBase, ImportOptions, PackOptions, Parsed};
 
-use crate::util::{failed, known_pack, line, params, read};
+use crate::util::{failed, known_pack, line, pack_options, params, read};
 use crate::verify::finish;
 use crate::{Call, FAILED, NOT_IMPLEMENTED};
 
 /// The input as a parsed file: a file by content, else a JSON or YAML document built first.
-fn input(call: &mut Call, path: &str) -> Result<Parsed, u8> {
+fn input(call: &mut Call, path: &str, options: &PackOptions) -> Result<Parsed, u8> {
     let bytes = read(call, path).ok_or(FAILED)?;
     let first = match call.kit.parse(&bytes) {
         Ok(p) => return Ok(p),
@@ -21,7 +21,13 @@ fn input(call: &mut Call, path: &str) -> Result<Parsed, u8> {
     };
     let built = call
         .kit
-        .import(&doc, &ImportOptions::default())
+        .import(
+            &doc,
+            &ImportOptions {
+                options: options.clone(),
+                ..ImportOptions::default()
+            },
+        )
         .map_err(|e| failed(call, path, &e))?;
     call.kit.parse(&built).map_err(|e| failed(call, path, &e))
 }
@@ -41,7 +47,11 @@ pub(crate) fn convert(call: &mut Call) -> u8 {
         Ok(p) => p,
         Err(c) => return c,
     };
-    let source = match input(call, &path) {
+    let options = match pack_options(call) {
+        Ok(o) => o,
+        Err(c) => return c,
+    };
+    let source = match input(call, &path, &options) {
         Ok(p) => p,
         Err(c) => return c,
     };
@@ -54,21 +64,25 @@ pub(crate) fn convert(call: &mut Call) -> u8 {
                 Ok(p) => p,
                 Err(e) => return failed(call, &t, &e),
             };
-            call.kit.convert(
+            call.kit.convert_with_options(
                 &source,
                 &pack,
                 &format,
+                None,
                 &ConvertBase::Template(&template, &params),
+                &options,
             )
         }
-        (None, Some(model)) => call.kit.convert(
+        (None, Some(model)) => call.kit.convert_with_options(
             &source,
             &pack,
             &format,
+            None,
             &ConvertBase::Defaults {
                 model: &model,
                 params: &params,
             },
+            &options,
         ),
         _ => {
             line(

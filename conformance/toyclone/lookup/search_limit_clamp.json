@@ -667,14 +667,26 @@
      "section": "rules"
     },
     {
+     "dictionary": "toyclone/conversion",
+     "doc": "A toypacket image into a toyclone image by the numbers of its lists (made up): each list becomes a channel at its target number; a fixed channel and constants stay.",
+     "key": "image_numbered",
+     "section": "rules"
+    },
+    {
+     "dictionary": "toyclone/conversion",
+     "doc": "A toypacket image into a toyclone image by position (made up): a mode the target lacks takes a fixed mode, and channels fail the checks of the power and the dwell.",
+     "key": "image_fallback",
+     "section": "rules"
+    },
+    {
      "dictionary": "toyclone/normalisation",
      "doc": "The made-up vendor program TC Writer accepts only these steps; the radio stores any multiple of 125 Hz.",
      "key": "writer_step",
      "section": "rules"
     }
    ],
-   "shown": 109,
-   "total": 109
+   "shown": 111,
+   "total": 111
   }
  },
  "name": "search_limit_clamp",

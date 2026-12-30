@@ -11,16 +11,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
-use rigpack_spec::{ConversionMap, ConversionRule, Error, Field, Result, Spec};
+use rigpack_spec::{
+    Calculated, ConversionMap, ConversionRule, Error, Field, Operand, Result, Spec,
+};
 
 use crate::defaults::{parts, record_keys, Params};
 use crate::detect::Detected;
-use crate::document::{ExportMode, ExportOptions, Parsed};
+use crate::document::{ExportMode, ExportOptions, ImportOptions, Parsed};
 use crate::format::copies::derived_fields;
 use crate::format::walker::{get_path, set_path};
 use crate::notes::{code, Note};
+use crate::options::{self, PackOptions};
 use crate::pack::Kit;
 use crate::secrets::is_marker;
+use crate::template::merged_document;
 
 /// What a converted document is built over.
 #[derive(Debug, Clone, Copy)]
@@ -170,11 +174,10 @@ fn fields_at<'a>(spec: &'a Spec, record: &str, rest: &str, out: &mut Vec<&'a Fie
     }
 }
 
-/// The `unset_value` of the source field that the document path `from` of a rule line names (ADR 0052): the one field
-/// at that path in the records that the layout of the file `d` places, whose record keys the section of the path
-/// holds in `doc`. `None`: no such field, more than one, or it has no `unset_value`; the value then converts as any
-/// other.
-fn source_unset(spec: &Spec, d: &Detected, doc: &Value, from: &str) -> Option<i64> {
+/// The source field that the document path `from` names (ADR 0052): the one field at that path in the records that the
+/// layout of the file `d` places, whose record keys the section of the path holds in `doc`. `None`: no such field, or
+/// more than one.
+fn source_field<'a>(spec: &'a Spec, d: &Detected, doc: &Value, from: &str) -> Option<&'a Field> {
     let (section, rest) = from.split_at(from.find(['.', '['])?);
     let (list, rest) = match rest.strip_prefix("[]") {
         Some(r) => (true, r),
@@ -207,11 +210,48 @@ fn source_unset(spec: &Spec, d: &Detected, doc: &Value, from: &str) -> Option<i6
             }
         }
     }
-    let first = found.first()?;
-    found
-        .iter()
-        .all(|f| f.key == first.key)
-        .then_some(first.unset_value)?
+    let first = *found.first()?;
+    found.iter().all(|f| f.key == first.key).then_some(first)
+}
+
+/// The `unset_value` of the source field of `from` (ADR 0052). `None`: no such field, or it has none; the value then
+/// converts as any other.
+fn source_unset(spec: &Spec, d: &Detected, doc: &Value, from: &str) -> Option<i64> {
+    source_field(spec, d, doc, from)?.unset_value
+}
+
+/// A note text of a rule with its placeholder `{value}` filled in. A secret value is never shown.
+fn render(text: &str, v: Option<&Value>, secret: bool) -> String {
+    let shown = match v {
+        _ if secret => "(value not shown)".to_owned(),
+        Some(Value::String(s)) => s.clone(),
+        Some(x) => x.to_string(),
+        None => String::new(),
+    };
+    text.replace("{value}", &shown)
+}
+
+/// The key of a selector value in a `sign_map`: a text as it is, an integer in decimal digits, a boolean as `true` or
+/// `false`.
+fn selector_key(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => n.as_i64().map(|i| i.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+/// The integer at a source path. A path with `[]` is read in `entry`, any other in the whole document.
+fn int_at(sdoc: &Value, entry: Option<&Value>, path: &str) -> Option<i64> {
+    let v = match (split_path(path), entry) {
+        ((Some(_), rest), Some(e)) => get_path(e, rest)?,
+        _ => get_path(sdoc, path)?,
+    };
+    if is_marker(v) {
+        return None;
+    }
+    v.as_i64()
 }
 
 struct Ctx<'a> {
@@ -220,6 +260,8 @@ struct Ctx<'a> {
     /// The values of the rule's caller parameters.
     factors: BTreeMap<String, i64>,
     notes: Vec<Note>,
+    /// The source field of the value at hand is secret: no note shows its value.
+    src_secret: bool,
 }
 
 impl Ctx<'_> {
@@ -239,7 +281,7 @@ impl Ctx<'_> {
     }
 
     fn make(&self, f: &Field, c: &str, path: &str, from: &Value, to: &Value, text: String) -> Note {
-        if f.secret {
+        if f.secret || self.src_secret {
             Note::secret(c, path, text)
         } else {
             Note::new(c, path, from.clone(), to.clone(), text)
@@ -281,6 +323,18 @@ impl Ctx<'_> {
             };
             return match name.filter(|n| self.spec.enum_code(e, n).is_some()) {
                 Some(n) => Ok(Some(Value::String(n))),
+                None if m.enum_fallback.is_some() => {
+                    let fb = m.enum_fallback.clone().unwrap_or_default();
+                    let secret = f.secret || self.src_secret;
+                    let text = match &m.enum_note {
+                        Some(t) => render(t, Some(v), secret),
+                        None => format!("{path}: no value of enum {e} for it; {fb} is used"),
+                    };
+                    let to = Value::String(fb);
+                    let n = self.make(f, code::ENUM_UNMAPPED, path, v, &to, text);
+                    self.note(n)?;
+                    Ok(Some(to))
+                }
                 None => {
                     let text = format!("{path}: no value of enum {e} for it; the default or the template's value is used");
                     let n = self.make(f, code::ENUM_UNMAPPED, path, v, &Value::Null, text);
@@ -300,31 +354,7 @@ impl Ctx<'_> {
                 {
                     x *= *k as f64;
                 }
-                let r = f.range.as_ref();
-                let min = r.and_then(|r| r.get("min")).and_then(Value::as_f64);
-                let max = r.and_then(|r| r.get("max")).and_then(Value::as_f64);
-                let clamped = x.max(min.unwrap_or(f64::MIN)).min(max.unwrap_or(f64::MAX));
-                let out = Value::from(clamped as i64);
-                if clamped != x {
-                    let text = if f.secret {
-                        format!("{path}: outside the target range (value not shown)")
-                    } else {
-                        format!(
-                            "{path}: {} is outside the target range; {out} is used",
-                            x as i64
-                        )
-                    };
-                    let n = self.make(
-                        f,
-                        code::OUT_OF_RANGE,
-                        path,
-                        &Value::from(x as i64),
-                        &out,
-                        text,
-                    );
-                    self.note(n)?;
-                }
-                Ok(Some(out))
+                self.clamp(f, x, path).map(Some)
             }
             (Value::String(s), "ascii" | "utf8" | "utf16le" | "utf16be") => {
                 self.text(f, m, s, path)
@@ -333,7 +363,49 @@ impl Ctx<'_> {
         }
     }
 
+    /// `x` as an integer of the target range: the nearest allowed one, with an out-of-range note.
+    fn clamp(&mut self, f: &Field, x: f64, path: &str) -> Result<Value> {
+        let r = f.range.as_ref();
+        let min = r.and_then(|r| r.get("min")).and_then(Value::as_f64);
+        let max = r.and_then(|r| r.get("max")).and_then(Value::as_f64);
+        let clamped = x.max(min.unwrap_or(f64::MIN)).min(max.unwrap_or(f64::MAX));
+        let out = Value::from(clamped as i64);
+        if clamped != x {
+            let text = if f.secret || self.src_secret {
+                format!("{path}: outside the target range (value not shown)")
+            } else {
+                format!(
+                    "{path}: {} is outside the target range; {out} is used",
+                    x as i64
+                )
+            };
+            let n = self.make(
+                f,
+                code::OUT_OF_RANGE,
+                path,
+                &Value::from(x as i64),
+                &out,
+                text,
+            );
+            self.note(n)?;
+        }
+        Ok(out)
+    }
+
     fn text(&mut self, f: &Field, m: &ConversionMap, s: &str, path: &str) -> Result<Option<Value>> {
+        // the text rule of the line: upper case, then the declared characters
+        let mut ruled = s.to_owned();
+        if let Some(t) = &m.text {
+            if t.upper {
+                ruled = ruled.to_uppercase();
+            }
+            if let Some(cs) = &t.charset {
+                ruled.retain(|c| cs.contains(c));
+            }
+        }
+        let by_rule = ruled != s;
+        let s_in = s;
+        let s = ruled.as_str();
         let allowed = |c: char| match f.ty.as_str() {
             "ascii" => {
                 (' '..='~').contains(&c)
@@ -354,13 +426,22 @@ impl Ctx<'_> {
                 }
             })
             .collect();
-        if filtered != s {
-            let text = format!("{path}: characters the target cannot hold are replaced or removed");
+        if filtered != s_in {
+            let rule_text = m.text.as_ref().and_then(|t| t.note.as_deref());
+            let text = match rule_text {
+                Some(t) if by_rule => {
+                    render(t, Some(&Value::from(s_in)), f.secret || self.src_secret)
+                }
+                _ if by_rule => {
+                    format!("{path}: the text is changed to the characters of the rule")
+                }
+                _ => format!("{path}: characters the target cannot hold are replaced or removed"),
+            };
             let n = self.make(
                 f,
                 code::TEXT_CHARSET,
                 path,
-                &Value::from(s),
+                &Value::from(s_in),
                 &Value::from(filtered.clone()),
                 text,
             );
@@ -394,6 +475,456 @@ impl Ctx<'_> {
         }
         Ok(Some(Value::from(cut)))
     }
+}
+
+/// One mapped list: the source entries with their target numbers and positions.
+struct MappedList {
+    target_list: String,
+    target_key: String,
+    /// The first field line from the list: it gives the capacity of the target.
+    cap: Option<usize>,
+    /// The target number of each accepted source entry (before the checks).
+    numbers: BTreeMap<usize, i64>,
+    /// Fixed entries of the target list, by number.
+    fixed: Vec<(i64, Value)>,
+    /// Source entry -> (position in the target list, number).
+    entries: BTreeMap<usize, (usize, i64)>,
+    /// Position -> fixed entry that stays.
+    placed_fixed: Vec<(usize, Value)>,
+}
+
+struct Plan {
+    dropped: BTreeSet<(String, usize)>,
+    slots: BTreeMap<String, MappedList>,
+}
+
+/// The entries that a calculated value skips.
+struct Skip<'a> {
+    slots: &'a BTreeMap<String, MappedList>,
+    dropped: &'a BTreeSet<(String, usize)>,
+    beyond: &'a BTreeSet<(String, usize)>,
+}
+
+fn sel_at<'a>(sdoc: &'a Value, entry: Option<&'a Value>, path: &str) -> Option<&'a Value> {
+    match (split_path(path), entry) {
+        ((Some(_), rest), Some(e)) => get_path(e, rest),
+        _ => get_path(sdoc, path),
+    }
+}
+
+impl Ctx<'_> {
+    /// The number maps: the target number of each source entry; an entry outside every range, and a second entry with
+    /// a number that an earlier one has, is dropped with one entry-dropped note. A list the source lacks has no map.
+    fn plan_lists(&mut self, sdoc: &Value, target_format: &str) -> Result<Plan> {
+        let rule = self.rule;
+        let mut plan = Plan {
+            dropped: BTreeSet::new(),
+            slots: BTreeMap::new(),
+        };
+        for nm in &rule.number_map {
+            let Some(Value::Array(list)) = get_path(sdoc, &nm.list) else {
+                continue;
+            };
+            let Some(target_list) = self.spec.conversion_target_list(rule, &nm.list) else {
+                continue;
+            };
+            let prefix = format!("{}[]", nm.list);
+            let cap = rule
+                .fields
+                .iter()
+                .find(|m| m.from.starts_with(&prefix))
+                .and_then(|m| self.spec.field(&m.to))
+                .and_then(|f| capacity(self.spec, target_format, f));
+            let fixed = rule
+                .fixed_entries
+                .iter()
+                .filter(|e| e.list == target_list)
+                .filter_map(|e| Some((e.entry.get(&nm.target_key)?.as_i64()?, e.entry.clone())))
+                .collect();
+            let mut ml = MappedList {
+                target_list,
+                target_key: nm.target_key.clone(),
+                cap,
+                numbers: BTreeMap::new(),
+                fixed,
+                entries: BTreeMap::new(),
+                placed_fixed: Vec::new(),
+            };
+            let mut taken: BTreeSet<i64> = BTreeSet::new();
+            for (i, e) in list.iter().enumerate() {
+                let n = e.get(&nm.source_key).and_then(Value::as_i64);
+                let target = n.and_then(|n| {
+                    nm.ranges
+                        .iter()
+                        .find(|g| n >= g.from && n - g.from < g.count)
+                        .map(|g| g.to + (n - g.from))
+                });
+                let why = match target {
+                    None => "is outside every range of the number map",
+                    Some(t) if !taken.insert(t) => "has a target number that an earlier entry has",
+                    Some(t) => {
+                        ml.numbers.insert(i, t);
+                        continue;
+                    }
+                };
+                plan.dropped.insert((nm.list.clone(), i));
+                let value = e.get(&nm.source_key);
+                let text = match &nm.note {
+                    Some(t) => render(t, value, value.is_some_and(is_marker)),
+                    None => format!("{}[{i}]: the number {why}", nm.list),
+                };
+                self.note(Note::new(
+                    code::ENTRY_DROPPED,
+                    format!("{}[{i}]", nm.list),
+                    Value::Null,
+                    Value::Null,
+                    text,
+                ))?;
+            }
+            plan.slots.insert(nm.list.clone(), ml);
+        }
+        Ok(plan)
+    }
+
+    /// The positions in the target lists: the entries that the checks keep, and the fixed entries that no mapped entry
+    /// replaces, in ascending order of number. A mapped entry beyond the capacity of the target is dropped.
+    fn place(
+        &mut self,
+        slots: &mut BTreeMap<String, MappedList>,
+        dropped: &mut BTreeSet<(String, usize)>,
+        _target_format: &str,
+    ) -> Result<()> {
+        for (list, ml) in slots.iter_mut() {
+            // (number, source entry or fixed entry)
+            let mut rows: Vec<(i64, std::result::Result<usize, usize>)> = Vec::new();
+            for (&i, &n) in &ml.numbers {
+                if !dropped.contains(&(list.clone(), i)) {
+                    rows.push((n, Ok(i)));
+                }
+            }
+            for (k, (n, _)) in ml.fixed.iter().enumerate() {
+                if !rows.iter().any(|(m, _)| m == n) {
+                    rows.push((*n, Err(k)));
+                }
+            }
+            rows.sort_by_key(|(n, _)| *n);
+            for (pos, (n, what)) in rows.into_iter().enumerate() {
+                match what {
+                    Ok(i) if ml.cap.is_some_and(|c| pos >= c) => {
+                        dropped.insert((list.clone(), i));
+                        let text = format!(
+                            "{list}[{i}]: the target table has {} entries",
+                            ml.cap.unwrap_or(0)
+                        );
+                        self.note(Note::new(
+                            code::ENTRY_DROPPED,
+                            format!("{list}[{i}]"),
+                            Value::Null,
+                            Value::Null,
+                            text,
+                        ))?;
+                    }
+                    Ok(i) => {
+                        ml.entries.insert(i, (pos, n));
+                    }
+                    Err(_) if ml.cap.is_some_and(|c| pos >= c) => {}
+                    Err(k) => ml.placed_fixed.push((pos, ml.fixed[k].1.clone())),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A calculated integer: the first source that applies gives the value; with none, the target keeps its default or
+    /// the template's value and the conversion gives a field-missing note.
+    fn calculate(
+        &mut self,
+        c: &Calculated,
+        sdoc: &Value,
+        skip: &Skip,
+        secret: bool,
+        target: &mut Map<String, Value>,
+    ) -> Result<()> {
+        let f = self.spec.field(&c.to).ok_or_else(|| {
+            Error::Spec(format!("rule {}: unknown field {}", self.rule.key, c.to))
+        })?;
+        match c.sources.first().and_then(|s| split_path(&s.from).0) {
+            Some(prefix) => {
+                let Some(Value::Array(list)) = get_path(sdoc, prefix) else {
+                    return Ok(());
+                };
+                for (i, e) in list.iter().enumerate() {
+                    let key = (prefix.to_owned(), i);
+                    if skip.dropped.contains(&key) || skip.beyond.contains(&key) {
+                        continue;
+                    }
+                    let at = match skip.slots.get(prefix) {
+                        Some(l) => match l.entries.get(&i) {
+                            Some(&(p, _)) => p,
+                            None => continue,
+                        },
+                        None => i,
+                    };
+                    let path = concrete(&c.to_path, at);
+                    if let Some(v) = self.calc_one(c, f, sdoc, Some(e), &path, secret)? {
+                        put(target, &c.to_path, Some(at), v);
+                    }
+                }
+            }
+            None => {
+                if let Some(v) = self.calc_one(c, f, sdoc, None, &c.to_path, secret)? {
+                    put(target, &c.to_path, None, v);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn calc_one(
+        &mut self,
+        c: &Calculated,
+        f: &Field,
+        sdoc: &Value,
+        entry: Option<&Value>,
+        path: &str,
+        secret: bool,
+    ) -> Result<Option<Value>> {
+        for src in &c.sources {
+            let Some(a) = int_at(sdoc, entry, &src.from) else {
+                continue;
+            };
+            let has_op = src.plus.is_some() || src.minus.is_some();
+            let b = match src.plus.as_ref().or(src.minus.as_ref()) {
+                Some(Operand::Number(n)) => Some(*n),
+                Some(Operand::Path(p)) => int_at(sdoc, entry, p),
+                None => None,
+            };
+            if has_op && b.is_none() {
+                continue;
+            }
+            let minus = match &src.sign_by {
+                Some(sb) => {
+                    let sign = sel_at(sdoc, entry, sb)
+                        .and_then(selector_key)
+                        .and_then(|k| src.sign_map.get(&k));
+                    match sign.map(String::as_str) {
+                        Some("plus") => false,
+                        Some("minus") => true,
+                        _ => continue,
+                    }
+                }
+                None => src.minus.is_some(),
+            };
+            let result = match (b, minus) {
+                (None, _) => Some(a),
+                (Some(b), false) => a.checked_add(b),
+                (Some(b), true) => a.checked_sub(b),
+            };
+            let Some(result) = result else { continue };
+            self.src_secret = secret;
+            let out = self.clamp(f, result as f64, path);
+            self.src_secret = false;
+            return out.map(Some);
+        }
+        let first = c.sources.first().and_then(|s| sel_at(sdoc, entry, &s.from));
+        let text = match &c.note {
+            Some(t) => render(t, first, secret || first.is_some_and(is_marker)),
+            None => format!("{path}: no source of the rule applies; the default or the template's value is used"),
+        };
+        let n = self.make(
+            f,
+            code::FIELD_MISSING,
+            path,
+            &Value::Null,
+            &Value::Null,
+            text,
+        );
+        self.note(n)?;
+        Ok(None)
+    }
+
+    /// The constants of the rule: a value from the source stays; a key without one takes the constant.
+    fn constants(&self, slots: &BTreeMap<String, MappedList>, target: &mut Map<String, Value>) {
+        for c in &self.rule.constants {
+            let (list, rest) = split_path(&c.to_path);
+            match list {
+                Some(prefix) => {
+                    let len = match get_path(&Value::Object(target.clone()), prefix) {
+                        Some(Value::Array(a)) => a.len(),
+                        _ => 0,
+                    };
+                    let fixed: Vec<usize> = slots
+                        .values()
+                        .filter(|l| l.target_list == prefix)
+                        .flat_map(|l| l.placed_fixed.iter().map(|(p, _)| *p))
+                        .collect();
+                    for i in (0..len).filter(|i| !fixed.contains(i)) {
+                        let has =
+                            get_path(&Value::Object(target.clone()), &concrete(&c.to_path, i))
+                                .is_some();
+                        if !has {
+                            put(target, &c.to_path, Some(i), c.value.clone());
+                        }
+                    }
+                    let _ = rest;
+                }
+                None => {
+                    if get_path(&Value::Object(target.clone()), &c.to_path).is_none() {
+                        put(target, &c.to_path, None, c.value.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    /// The target numbers of the mapped entries, and the fixed entries that stay, at their positions.
+    fn numbers_and_fixed(
+        &self,
+        slots: &BTreeMap<String, MappedList>,
+        target: &mut Map<String, Value>,
+    ) {
+        for ml in slots.values() {
+            for &(pos, n) in ml.entries.values() {
+                let path = format!("{}[].{}", ml.target_list, ml.target_key);
+                put(target, &path, Some(pos), Value::from(n));
+            }
+            for (pos, entry) in &ml.placed_fixed {
+                if let Value::Object(m) = entry {
+                    for (k, v) in m {
+                        let path = format!("{}[].{k}", ml.target_list);
+                        put(target, &path, Some(*pos), v.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    /// The source paths that the new parts of the rule read.
+    fn used_paths(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for n in &self.rule.number_map {
+            out.insert(format!("{}[].{}", n.list, n.source_key));
+        }
+        for c in &self.rule.calculated {
+            for s in &c.sources {
+                out.insert(s.from.clone());
+                out.extend(s.sign_by.clone());
+                for o in [&s.plus, &s.minus].into_iter().flatten() {
+                    if let Operand::Path(p) = o {
+                        out.insert(p.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Over a template, a mapped list replaces the template's list as a whole: every key of an entry that the rule gives
+    /// no value takes the default of its target field, with a defaulted note, and never the template's value.
+    fn fill_mapped(
+        &mut self,
+        target: &mut Map<String, Value>,
+        lists: &[String],
+        caps: &BTreeMap<String, usize>,
+        template: &Parsed,
+        params: &Params,
+    ) -> Result<()> {
+        if lists.is_empty() {
+            return Ok(());
+        }
+        let tdoc = template.export(ExportOptions {
+            mode: ExportMode::Lossless,
+        })?;
+        let mut notes: BTreeMap<String, Note> = BTreeMap::new();
+        let entry_records = list_records(self.spec, &template.detected().format);
+        for list in lists {
+            let keys: Vec<String> = match get_path(&tdoc, list).and_then(|l| l.get(0)) {
+                Some(Value::Object(m)) => m
+                    .keys()
+                    .filter(|k| !matches!(k.as_str(), "unknown_hex") && !k.ends_with("_tail_hex"))
+                    .cloned()
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let Some(Value::Array(entries)) = target.get_mut(list) else {
+                continue;
+            };
+            // a list of a fixed count has all its entries: the entries after the mapped ones hold only defaults
+            while caps.get(list).is_some_and(|&c| entries.len() < c) {
+                entries.push(Value::Object(Map::new()));
+            }
+            for (pos, entry) in entries.iter_mut().enumerate() {
+                let Value::Object(e) = entry else { continue };
+                for k in &keys {
+                    if e.contains_key(k) {
+                        continue;
+                    }
+                    if k == "index" {
+                        e.insert(k.clone(), Value::from(pos));
+                        continue;
+                    }
+                    let Some(f) = self.spec.fields.iter().find(|f| {
+                        f.doc_key.as_deref() == Some(k)
+                            && !f.derived
+                            && entry_records.contains(f.record.as_str())
+                    }) else {
+                        continue;
+                    };
+                    let (v, text) = match (&f.default, &f.default_param) {
+                        (Some(v), _) => (
+                            v.clone(),
+                            format!("{}: the default of the spec is used", f.key),
+                        ),
+                        (None, Some(p)) => match params.get(p) {
+                            Some(v) => (v.clone(), format!("{}: the parameter {p} is used", f.key)),
+                            None => {
+                                return Err(Error::Request(format!(
+                                    "conversion rule {}: the parameter {p:?} is not given (default_param of field {})",
+                                    self.rule.key, f.key
+                                )))
+                            }
+                        },
+                        (None, None) => {
+                            return Err(Error::Request(format!(
+                                "conversion rule {}: the target field {} has no default and the rule gives no value for it in a mapped entry",
+                                self.rule.key, f.key
+                            )))
+                        }
+                    };
+                    let note = if f.secret {
+                        Note::secret(code::DEFAULTED, &f.key, text)
+                    } else {
+                        Note::new(code::DEFAULTED, &f.key, Value::Null, v.clone(), text)
+                    };
+                    notes.insert(f.key.clone(), note);
+                    e.insert(k.clone(), v);
+                }
+            }
+        }
+        self.notes.extend(notes.into_values());
+        Ok(())
+    }
+}
+
+/// The records of the entries of the counted regions of `format`: the record of each region and the records of its
+/// sub-records.
+fn list_records<'a>(spec: &'a Spec, format: &str) -> BTreeSet<&'a str> {
+    fn add<'a>(spec: &'a Spec, record: &'a str, out: &mut BTreeSet<&'a str>) {
+        if out.insert(record) {
+            for f in spec.record_fields(record) {
+                if let (true, Some(el)) = (f.ty == "record", f.element.as_deref()) {
+                    add(spec, el, out);
+                }
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    for r in spec.regions.iter().filter(|r| r.format == format) {
+        if let (Some(_), Some(rec)) = (r.count, r.record.as_deref()) {
+            add(spec, rec, &mut out);
+        }
+    }
+    out
 }
 
 /// The paths of the leaves of a plain document, with `[]` for the entries of a list of objects.
@@ -452,6 +983,21 @@ impl Kit {
         self.convert_with(source, target_pack, target_format, Some(key), base)
     }
 
+    /// Like [`Kit::convert_by_key`] (`key` is optional), with the options of the target pack (ADR 0047). They are
+    /// checked as an export and an import check them and reach the build from defaults and the merge into a template.
+    /// [`Kit::convert`] and [`Kit::convert_by_key`] use the defaults of the target pack.
+    pub fn convert_with_options(
+        &self,
+        source: &Parsed,
+        target_pack: &str,
+        target_format: &str,
+        key: Option<&str>,
+        base: &ConvertBase,
+        given: &PackOptions,
+    ) -> Result<(Vec<u8>, Vec<Note>)> {
+        self.convert_inner(source, target_pack, target_format, key, base, given)
+    }
+
     fn convert_with(
         &self,
         source: &Parsed,
@@ -459,6 +1005,25 @@ impl Kit {
         target_format: &str,
         key: Option<&str>,
         base: &ConvertBase,
+    ) -> Result<(Vec<u8>, Vec<Note>)> {
+        self.convert_inner(
+            source,
+            target_pack,
+            target_format,
+            key,
+            base,
+            &PackOptions::new(),
+        )
+    }
+
+    fn convert_inner(
+        &self,
+        source: &Parsed,
+        target_pack: &str,
+        target_format: &str,
+        key: Option<&str>,
+        base: &ConvertBase,
+        given: &PackOptions,
     ) -> Result<(Vec<u8>, Vec<Note>)> {
         let d = source.detected();
         let names = format!("{}/{} to {target_pack}/{target_format}", d.pack, d.format);
@@ -472,6 +1037,8 @@ impl Kit {
                 "cannot convert {names}: the target pack is not in this kit"
             ))
         })?;
+        // the options are checked first: an unknown name or value is a request error that names the option
+        let resolved = options::resolve(tp.id(), tp.options(), given)?;
         let spec = tp.spec();
         let rule = spec
             .conversions
@@ -496,15 +1063,19 @@ impl Kit {
         let sdoc = source.export(ExportOptions {
             mode: ExportMode::Plain,
         })?;
+        let sspec = self.pack(&d.pack).map(|p| p.spec());
         let mut cx = Ctx {
             spec,
             rule,
             factors,
             notes: Vec::new(),
+            src_secret: false,
         };
         let mut target = Map::new();
+        let plan = cx.plan_lists(&sdoc, target_format)?;
+        let mut dropped = plan.dropped;
+        let mut slots = plan.slots;
         // the entries a filter leaves out
-        let mut dropped: BTreeSet<(String, usize)> = BTreeSet::new();
         for flt in &rule.filters {
             let (Some(prefix), rest) = split_path(&flt.path) else {
                 continue;
@@ -512,10 +1083,33 @@ impl Kit {
             let Some(Value::Array(list)) = get_path(&sdoc, prefix) else {
                 continue;
             };
+            let secret = sspec
+                .and_then(|s| source_field(s, d, &sdoc, &flt.path))
+                .is_some_and(|f| f.secret);
             for (i, e) in list.iter().enumerate() {
-                if get_path(e, rest) == Some(&flt.equals) && dropped.insert((prefix.to_owned(), i))
-                {
-                    let text = format!("{prefix}[{i}]: left out by the filter {}", flt.path);
+                let v = get_path(e, rest);
+                let drop = if let Some(eq) = &flt.equals {
+                    v == Some(eq)
+                } else {
+                    let int = v.and_then(Value::as_i64);
+                    let in_range = int.is_some_and(|n| {
+                        flt.min.is_none_or(|m| n >= m) && flt.max.is_none_or(|m| n <= m)
+                    });
+                    let listed = flt
+                        .accept
+                        .as_ref()
+                        .is_none_or(|a| v.is_some_and(|v| a.contains(v)));
+                    if flt.accept.is_some() {
+                        !listed
+                    } else {
+                        !in_range
+                    }
+                };
+                if drop && dropped.insert((prefix.to_owned(), i)) {
+                    let text = match &flt.note {
+                        Some(t) => render(t, v, secret || v.is_some_and(is_marker)),
+                        None => format!("{prefix}[{i}]: left out by the filter {}", flt.path),
+                    };
                     cx.note(Note::new(
                         code::ENTRY_DROPPED,
                         format!("{prefix}[{i}]"),
@@ -526,13 +1120,17 @@ impl Kit {
                 }
             }
         }
+        // the positions of the mapped entries in the target lists, after the checks
+        cx.place(&mut slots, &mut dropped, target_format)?;
         let mut beyond: BTreeSet<(String, usize)> = BTreeSet::new();
-        let sspec = self.pack(&d.pack).map(|p| p.spec());
         for m in &rule.fields {
             let unset = sspec.and_then(|s| source_unset(s, d, &sdoc, &m.from));
             let f = spec
                 .field(&m.to)
                 .ok_or_else(|| Error::Spec(format!("rule {}: unknown field {}", rule.key, m.to)))?;
+            cx.src_secret = sspec
+                .and_then(|s| source_field(s, d, &sdoc, &m.from))
+                .is_some_and(|f| f.secret);
             match split_path(&m.from) {
                 (Some(prefix), rest) => {
                     let Some(Value::Array(list)) = get_path(&sdoc, prefix) else {
@@ -543,25 +1141,34 @@ impl Kit {
                         if dropped.contains(&(prefix.to_owned(), i)) {
                             continue;
                         }
-                        if cap.is_some_and(|c| i >= c) {
-                            if beyond.insert((prefix.to_owned(), i)) {
-                                let text = format!(
-                                    "{prefix}[{i}]: the target table has {} entries",
-                                    cap.unwrap_or(0)
-                                );
-                                cx.note(Note::new(
-                                    code::ENTRY_DROPPED,
-                                    format!("{prefix}[{i}]"),
-                                    Value::Null,
-                                    Value::Null,
-                                    text,
-                                ))?;
+                        let at = match slots.get(prefix) {
+                            Some(l) => match l.entries.get(&i) {
+                                Some(&(p, _)) => p,
+                                None => continue,
+                            },
+                            None => {
+                                if cap.is_some_and(|c| i >= c) {
+                                    if beyond.insert((prefix.to_owned(), i)) {
+                                        let text = format!(
+                                            "{prefix}[{i}]: the target table has {} entries",
+                                            cap.unwrap_or(0)
+                                        );
+                                        cx.note(Note::new(
+                                            code::ENTRY_DROPPED,
+                                            format!("{prefix}[{i}]"),
+                                            Value::Null,
+                                            Value::Null,
+                                            text,
+                                        ))?;
+                                    }
+                                    continue;
+                                }
+                                i
                             }
-                            continue;
-                        }
+                        };
                         let Some(v) = get_path(e, rest) else { continue };
-                        if let Some(out) = cx.value(f, m, v, (&concrete(&m.to_path, i), unset))? {
-                            put(&mut target, &m.to_path, Some(i), out);
+                        if let Some(out) = cx.value(f, m, v, (&concrete(&m.to_path, at), unset))? {
+                            put(&mut target, &m.to_path, Some(at), out);
                         }
                     }
                 }
@@ -575,11 +1182,31 @@ impl Kit {
                 }
             }
         }
+        cx.src_secret = false;
+        for c in &rule.calculated {
+            let secret = sspec.is_some_and(|s| {
+                c.sources
+                    .iter()
+                    .any(|x| source_field(s, d, &sdoc, &x.from).is_some_and(|f| f.secret))
+            });
+            let skip = Skip {
+                slots: &slots,
+                dropped: &dropped,
+                beyond: &beyond,
+            };
+            cx.calculate(c, &sdoc, &skip, secret, &mut target)?;
+        }
+        cx.constants(&slots, &mut target);
+        cx.numbers_and_fixed(&slots, &mut target);
         // the source fields no rule line maps
         let mut all = BTreeSet::new();
         leaves(&sdoc, "", &mut all);
+        let used = cx.used_paths();
         for p in all {
-            if rule.fields.iter().any(|m| m.from == p) || rule.ignore.contains(&p) {
+            if rule.fields.iter().any(|m| m.from == p)
+                || rule.ignore.contains(&p)
+                || used.contains(&p)
+            {
                 continue;
             }
             let text = format!("{p}: the rule does not map this field");
@@ -591,14 +1218,51 @@ impl Kit {
                 text,
             ))?;
         }
+        let replaced: Vec<String> = slots.values().map(|l| l.target_list.clone()).collect();
+        let caps: BTreeMap<String, usize> = slots
+            .values()
+            .filter_map(|l| Some((l.target_list.clone(), l.cap?)))
+            .collect();
         let mut notes = cx.notes;
-        let doc = Value::Object(target);
-        let (bytes, built) = match base {
+        let built = match base {
             ConvertBase::Defaults { model, params } => {
-                self.build_from_defaults(target_pack, target_format, model, params, &doc)?
+                let doc = Value::Object(target);
+                self.build_from_defaults_with(
+                    target_pack,
+                    target_format,
+                    model,
+                    params,
+                    &doc,
+                    given,
+                )?
             }
-            ConvertBase::Template(t, _) => self.merge_into_template(t, &doc)?,
+            ConvertBase::Template(t, params) => {
+                let mut cx2 = Ctx {
+                    spec,
+                    rule,
+                    factors: BTreeMap::new(),
+                    notes: Vec::new(),
+                    src_secret: false,
+                };
+                cx2.fill_mapped(&mut target, &replaced, &caps, t, params)?;
+                notes.extend(cx2.notes);
+                let doc = Value::Object(target);
+                let (p, f) = self.format_of(t)?;
+                let mut merged = merged_document(p.spec(), t, &doc)?;
+                // a mapped list replaces the template's list as a whole
+                for list in &replaced {
+                    if let (Some(v), Some(m)) = (get_path(&doc, list), merged.as_object_mut()) {
+                        set_path(m, list, v.clone());
+                    }
+                }
+                let import = ImportOptions {
+                    options: resolved,
+                    ..ImportOptions::default()
+                };
+                f.import_with_notes(&merged, &import, None)?
+            }
         };
+        let (bytes, built) = built;
         notes.extend(built);
         Ok((bytes, notes))
     }

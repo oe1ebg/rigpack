@@ -165,6 +165,18 @@ def test_convert_over_a_template_takes_the_rule_parameters():
         rk.convert(source, "toyclone", "tc_image", template=template, params={"offset_scale": 9}, force=True)
 
 
+def test_convert_takes_the_pack_options_of_the_target():
+    source = toypacket_image()
+    ok = rk.convert(source, "toyclone", "tc_image", model="TC1A", params={"model": "TC1A"}, force=True, options={"region": "a"})
+    assert ok["pack"] == "toyclone"
+    with pytest.raises(rk.RequestError, match="colour"):
+        rk.convert(source, "toyclone", "tc_image", model="TC1A", params={"model": "TC1A"}, force=True, options={"colour": "a"})
+    with pytest.raises(rk.RequestError, match="region"):
+        rk.convert(source, "toyclone", "tc_image", model="TC1A", params={"model": "TC1A"}, force=True, options={"region": "z"})
+    with pytest.raises(TypeError):
+        rk.convert(source, "toyclone", "tc_image", model="TC1A", options={"region": 2})
+
+
 def test_convert_errors():
     source = toypacket_image()
     with pytest.raises(rk.RequestError):

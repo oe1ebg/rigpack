@@ -238,6 +238,42 @@ fn convert_needs_exactly_one_base() {
 }
 
 #[test]
+fn convert_passes_the_pack_options_of_the_target() {
+    ready();
+    let c = container();
+    let with = |name: &str, value: &str| ConvertOptions {
+        model: Some("TC1A".into()),
+        params: Some(json!({"model": "TC1A"})),
+        options: PackOptions::from([(name.to_owned(), value.to_owned())]),
+        ..ConvertOptions::default()
+    };
+    let ok = convert(
+        &Source::Bytes(c.clone()),
+        "toyclone",
+        "tc_image",
+        &with("region", "a"),
+    );
+    assert!(ok.is_ok(), "{:?}", ok.err());
+    let e = convert(
+        &Source::Bytes(c.clone()),
+        "toyclone",
+        "tc_image",
+        &with("colour", "a"),
+    )
+    .unwrap_err();
+    assert_eq!(e.kind, "request");
+    assert!(e.message.contains("colour"), "{}", e.message);
+    let e = convert(
+        &Source::Bytes(c),
+        "toyclone",
+        "tc_image",
+        &with("region", "z"),
+    )
+    .unwrap_err();
+    assert!(e.message.contains("region"), "{}", e.message);
+}
+
+#[test]
 fn convert_builds_over_a_template_or_the_defaults_of_a_model() {
     ready();
     let img = blank();

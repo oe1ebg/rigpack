@@ -306,6 +306,7 @@ pub(crate) fn builtin_tools() -> Vec<ToolDef> {
                     ("param", list_of("string", PARAM)),
                     ("force", bo(FORCE)),
                     ("ignore_check_errors", bo(IGNORE)),
+                    ("options", options_prop()),
                 ],
                 &["input", "to_pack", "to", "output"],
             ),
@@ -1451,6 +1452,7 @@ pub(crate) fn convert_argv(a: &Args, output: &str) -> Result<Vec<String>, String
     let mut v = argv(&["convert"]);
     v.push(format!("--out={output}"));
     v.extend(build_options(a, &["to_pack", "to", "template", "model"]));
+    v.extend(option_argv(a)?);
     v.extend(["--".into(), req_s(a, "input")?.to_owned()]);
     Ok(v)
 }

@@ -1302,6 +1302,22 @@ fn the_options_argument_becomes_option_words() {
 }
 
 #[test]
+fn the_convert_tool_passes_its_options_as_option_words() {
+    let args = |options: serde_json::Value| {
+        serde_json::from_value(
+            json!({"input": "f", "to_pack": "tp", "to": "tf", "options": options}),
+        )
+        .unwrap()
+    };
+    let words = crate::mcp::convert_argv(&args(json!({"region": "b"})), "o").unwrap();
+    assert!(words.contains(&"--option=region=b".to_owned()), "{words:?}");
+    for bad in [json!({"region": 2}), json!({"region=b": "a"})] {
+        let e = crate::mcp::convert_argv(&args(bad), "o").unwrap_err();
+        assert!(e.contains("region"), "{e}");
+    }
+}
+
+#[test]
 fn a_panicked_protocol_task_is_a_failure() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()

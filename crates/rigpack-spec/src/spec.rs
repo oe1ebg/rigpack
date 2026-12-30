@@ -729,6 +729,26 @@ pub struct ConversionMap {
     /// Key of a caller parameter of the rule that is the factor (schema 0.1.1 of the conversion schema).
     #[serde(default)]
     pub multiply_param: Option<String>,
+    /// (1.1.0) The target enum name for every source value without a partner.
+    #[serde(default)]
+    pub enum_fallback: Option<String>,
+    /// (1.1.0) The text of the note of `enum_fallback`.
+    #[serde(default)]
+    pub enum_note: Option<String>,
+    /// (1.1.0) Text changes before the length cut.
+    #[serde(default)]
+    pub text: Option<ConversionText>,
+}
+
+/// (1.1.0) The text rule of a field mapping: upper case, then the declared character set.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConversionText {
+    #[serde(default)]
+    pub upper: bool,
+    #[serde(default)]
+    pub charset: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// A caller parameter of a conversion rule: an integer the caller gives with the conversion.
@@ -746,11 +766,92 @@ pub struct ConversionParam {
     pub doc: Option<String>,
 }
 
-/// A source list entry filter: the entries whose field equals `equals` are left out.
+/// A source list entry check. With `equals`, the entries whose field equals the value are left out (1.0.0). With
+/// `min` and `max` (inclusive) or `in` (1.1.0), the entries whose field fails the check or is missing are left out.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ConversionFilter {
     pub path: String,
-    pub equals: Value,
+    #[serde(default, deserialize_with = "some_value")]
+    pub equals: Option<Value>,
+    #[serde(default)]
+    pub min: Option<i64>,
+    #[serde(default)]
+    pub max: Option<i64>,
+    #[serde(default, rename = "in")]
+    pub accept: Option<Vec<Value>>,
+    /// (1.1.0) The text of the entry-dropped note of this check.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// (1.1.0) One range of a number map.
+#[derive(Debug, Clone, Deserialize)]
+pub struct NumberRange {
+    /// The first source number.
+    pub from: i64,
+    /// How many numbers (at least 1).
+    pub count: i64,
+    /// The first target number.
+    pub to: i64,
+}
+
+/// (1.1.0) A number map of one source list.
+#[derive(Debug, Clone, Deserialize)]
+pub struct NumberMap {
+    /// The source list.
+    pub list: String,
+    pub source_key: String,
+    pub target_key: String,
+    pub ranges: Vec<NumberRange>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// (1.1.0) A fixed value of the target.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ConversionConstant {
+    pub to: String,
+    pub to_path: String,
+    pub value: Value,
+}
+
+/// (1.1.0) A fixed entry of a target list.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FixedEntry {
+    pub list: String,
+    pub entry: Value,
+}
+
+/// (1.1.0) The second operand of a calculated source: a path of the source document or an integer.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum Operand {
+    Number(i64),
+    Path(String),
+}
+
+/// (1.1.0) One source of a calculated integer.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CalculatedSource {
+    pub from: String,
+    #[serde(default)]
+    pub plus: Option<Operand>,
+    #[serde(default)]
+    pub minus: Option<Operand>,
+    #[serde(default)]
+    pub sign_by: Option<String>,
+    #[serde(default)]
+    pub sign_map: BTreeMap<String, String>,
+}
+
+/// (1.1.0) A calculated integer of the target.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Calculated {
+    pub to: String,
+    pub to_path: String,
+    pub sources: Vec<CalculatedSource>,
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// A note code (and optionally a path) that ends the conversion.
@@ -777,6 +878,18 @@ pub struct ConversionRule {
     /// The caller parameters of the rule.
     #[serde(default)]
     pub params: Vec<ConversionParam>,
+    /// (1.1.0) Number maps, one per source list.
+    #[serde(default)]
+    pub number_map: Vec<NumberMap>,
+    /// (1.1.0) Fixed values of the target.
+    #[serde(default)]
+    pub constants: Vec<ConversionConstant>,
+    /// (1.1.0) Fixed entries of target lists.
+    #[serde(default)]
+    pub fixed_entries: Vec<FixedEntry>,
+    /// (1.1.0) Calculated integers of the target.
+    #[serde(default)]
+    pub calculated: Vec<Calculated>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1070,12 +1183,16 @@ fn index<T>(items: &[T], key: impl Fn(&T) -> &str, what: &str) -> Result<HashMap
     Ok(m)
 }
 
-/// Schema 1.1.0 of the conversion dictionary admits properties that the conversion does not run yet (issue 516). They are
-/// refused at load, under every declared version: a rule without its declared parts would convert wrongly and say nothing.
-fn refuse_unrun_conversion(v: &Value) -> Result<()> {
+/// The properties that conversion schema 1.1.0 added. A file that declares 1.0.x does not use them: the loader
+/// refuses it and names the rule and the property (issue 516).
+fn refuse_new_in_old_conversion(v: &Value) -> Result<()> {
     const RULE: [&str; 4] = ["number_map", "constants", "fixed_entries", "calculated"];
     const FIELD: [&str; 3] = ["enum_fallback", "enum_note", "text"];
     const FILTER: [&str; 4] = ["min", "max", "in", "note"];
+    let mut ver = v["schema_version"].as_str().unwrap_or_default().split('.');
+    if (ver.next(), ver.next()) != (Some("1"), Some("0")) {
+        return Ok(());
+    }
     let list = |v: &Value, k: &str| v[k].as_array().cloned().unwrap_or_default();
     let used =
         |v: &Value, names: &[&'static str]| names.iter().copied().find(|n| v.get(n).is_some());
@@ -1096,7 +1213,7 @@ fn refuse_unrun_conversion(v: &Value) -> Result<()> {
             });
         if let Some((place, name)) = found {
             return Err(Error::Spec(format!(
-                "conversion.json: rule {}: {place}{name} is declared, but this kit does not run it yet (issue 516)",
+                "conversion.json: rule {}: {place}{name} needs conversion schema 1.1.0, but the file declares 1.0.x",
                 r["key"].as_str().unwrap_or_default()
             )));
         }
@@ -1230,7 +1347,7 @@ impl Spec {
             .collect();
         let conv: ConversionFile = match raw.get("conversion.json") {
             Some(v) => {
-                refuse_unrun_conversion(v)?;
+                refuse_new_in_old_conversion(v)?;
                 parse_file("conversion.json", v)?
             }
             None => ConversionFile { rules: Vec::new() },
@@ -1974,6 +2091,7 @@ impl Spec {
                     }
                 }
             }
+            self.check_conversion_parts(r)?;
             for (i, p) in r.params.iter().enumerate() {
                 if r.params[..i].iter().any(|o| o.key == p.key) {
                     return bad(format!("param {} is declared twice", p.key));
@@ -1991,6 +2109,199 @@ impl Spec {
                 {
                     return bad(format!("param {} is used by no mapping", p.key));
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Does the target field `f` accept the document value `v` (a constant or a fixed entry value)?
+    fn accepts(&self, f: &Field, v: &Value) -> bool {
+        if let Some(e) = f.enum_key.as_deref() {
+            return v.as_str().is_some_and(|n| self.enum_code(e, n).is_some());
+        }
+        match f.ty.as_str() {
+            "ascii" | "utf8" | "utf16le" | "utf16be" => v.is_string(),
+            "flag" => v.is_boolean(),
+            _ => match v.as_i64() {
+                Some(n) => {
+                    let r = f.range.as_ref();
+                    let min = r.and_then(|r| r.get("min")).and_then(Value::as_i64);
+                    let max = r.and_then(|r| r.get("max")).and_then(Value::as_i64);
+                    min.is_none_or(|m| n >= m) && max.is_none_or(|m| n <= m)
+                }
+                None => false,
+            },
+        }
+    }
+
+    /// The target list that the rule line `from` of source list `list` write to (`None`: none, or more than one).
+    pub fn conversion_target_list(&self, r: &ConversionRule, list: &str) -> Option<String> {
+        let prefix = format!("{list}[]");
+        let mut found: Vec<&str> = r
+            .fields
+            .iter()
+            .filter(|m| m.from.starts_with(&prefix))
+            .filter_map(|m| m.to_path.split_once("[]").map(|(l, _)| l))
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        (found.len() == 1).then(|| found[0].to_owned())
+    }
+
+    /// The new parts of a conversion rule (schema 1.1.0) are consistent. A message names the rule and the property,
+    /// never a value of the rule.
+    fn check_conversion_parts(&self, r: &ConversionRule) -> Result<()> {
+        let bad = |m: String| Err(Error::Spec(format!("conversion.json: rule {}: {m}", r.key)));
+        let doc_key_known =
+            |k: &str| k == "index" || self.fields.iter().any(|f| f.doc_key.as_deref() == Some(k));
+        let target_field = |to: &str, to_path: &str, what: &str| -> Result<&Field> {
+            let Some(f) = self.field(to) else {
+                return Err(Error::Spec(format!(
+                    "conversion.json: rule {}: {what}: unknown target field {to}",
+                    r.key
+                )));
+            };
+            let last = to_path.rsplit('.').next().unwrap_or_default();
+            if f.doc_key.as_deref().is_none_or(|k| k != last) {
+                return Err(Error::Spec(format!(
+                    "conversion.json: rule {}: {what}: target path {to_path} does not end in the doc_key of field {to}",
+                    r.key
+                )));
+            }
+            Ok(f)
+        };
+        for (i, f) in r.filters.iter().enumerate() {
+            let kinds = usize::from(f.equals.is_some())
+                + usize::from(f.accept.is_some())
+                + usize::from(f.min.is_some() || f.max.is_some());
+            if kinds != 1 {
+                return bad(format!(
+                    "filters[{i}]: exactly one of equals, in, or min and max"
+                ));
+            }
+            if f.min.zip(f.max).is_some_and(|(a, b)| a > b) {
+                return bad(format!("filters[{i}]: min is greater than max"));
+            }
+        }
+        for m in &r.fields {
+            let f = self.field(&m.to);
+            if let Some(fb) = &m.enum_fallback {
+                let ok = f
+                    .and_then(|f| f.enum_key.as_deref())
+                    .is_some_and(|e| self.enum_code(e, fb).is_some());
+                if !ok {
+                    return bad(format!(
+                        "mapping to {}: enum_fallback is not a value of the target enum",
+                        m.to
+                    ));
+                }
+            }
+            if let Some(t) = &m.text {
+                if t.charset.as_deref().is_some_and(str::is_empty) {
+                    return bad(format!("mapping to {}: text.charset is empty", m.to));
+                }
+                let text = f.is_some_and(|f| {
+                    f.enum_key.is_none()
+                        && matches!(f.ty.as_str(), "ascii" | "utf8" | "utf16le" | "utf16be")
+                });
+                if !text {
+                    return bad(format!(
+                        "mapping to {}: text applies to a text field only",
+                        m.to
+                    ));
+                }
+            }
+        }
+        let mut lists: Vec<&str> = Vec::new();
+        for n in &r.number_map {
+            if lists.contains(&n.list.as_str()) {
+                return bad(format!("number_map: two maps for the list {}", n.list));
+            }
+            lists.push(&n.list);
+            if self.conversion_target_list(r, &n.list).is_none() {
+                return bad(format!(
+                    "number_map {}: no rule line, or lines of several target lists, write from this list",
+                    n.list
+                ));
+            }
+            if !doc_key_known(&n.target_key) {
+                return bad(format!(
+                    "number_map {}: target_key {} is no key of a target field",
+                    n.list, n.target_key
+                ));
+            }
+            if n.ranges.iter().any(|g| g.count < 1) {
+                return bad(format!(
+                    "number_map {}: a range has a count below 1",
+                    n.list
+                ));
+            }
+            let span = |a: i64, c: i64| (i128::from(a), i128::from(a) + i128::from(c));
+            for (i, a) in n.ranges.iter().enumerate() {
+                for b in &n.ranges[..i] {
+                    let (sa, sb) = (span(a.from, a.count), span(b.from, b.count));
+                    if sa.0 < sb.1 && sb.0 < sa.1 {
+                        return bad(format!(
+                            "number_map {}: ranges overlap in the source numbers",
+                            n.list
+                        ));
+                    }
+                    let (ta, tb) = (span(a.to, a.count), span(b.to, b.count));
+                    if ta.0 < tb.1 && tb.0 < ta.1 {
+                        return bad(format!(
+                            "number_map {}: ranges overlap in the target numbers",
+                            n.list
+                        ));
+                    }
+                }
+            }
+        }
+        for c in &r.constants {
+            let f = target_field(&c.to, &c.to_path, "constants")?;
+            if !self.accepts(f, &c.value) {
+                return bad(format!(
+                    "constants: the value at {} is not accepted by field {}",
+                    c.to_path, c.to
+                ));
+            }
+        }
+        for c in &r.calculated {
+            let f = target_field(&c.to, &c.to_path, "calculated")?;
+            let numeric = f.enum_key.is_none()
+                && !matches!(
+                    f.ty.as_str(),
+                    "ascii"
+                        | "utf8"
+                        | "utf16le"
+                        | "utf16be"
+                        | "flag"
+                        | "bitmap"
+                        | "bytes"
+                        | "record"
+                );
+            if !numeric {
+                return bad(format!("calculated: field {} is not an integer", c.to));
+            }
+        }
+        for e in &r.fixed_entries {
+            let key = r
+                .number_map
+                .iter()
+                .find(|n| {
+                    self.conversion_target_list(r, &n.list).as_deref() == Some(e.list.as_str())
+                })
+                .map(|n| n.target_key.as_str());
+            let Some(key) = key else {
+                return bad(format!(
+                    "fixed_entries: the list {} has no number map that writes to it",
+                    e.list
+                ));
+            };
+            if e.entry.get(key).and_then(Value::as_i64).is_none() {
+                return bad(format!(
+                    "fixed_entries {}: the entry has no integer at {key}",
+                    e.list
+                ));
             }
         }
         Ok(())

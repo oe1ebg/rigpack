@@ -626,6 +626,12 @@
           "name": "to",
           "type": "string",
           "doc": "The target format key."
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "optional": true,
+          "doc": "Options of the target pack: option name to string value."
         }
       ],
       "result": {

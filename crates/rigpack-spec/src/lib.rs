@@ -20,11 +20,12 @@ pub mod validate;
 
 pub use error::{Error, Location, Result};
 pub use spec::{
-    mask_of, CheckCode, CheckRule, ChecksumDef, ConversionFilter, ConversionMap, ConversionParam,
-    ConversionRefuse, ConversionRule, ConversionSource, CopyTransform, DisplayFormat, Enum,
-    EnumValue, Field, FormatDef, InUse, Layout, Links, ModelInfo, ModelStatus, Record, RecordOrder,
-    Region, Ring, Scale, SelectCase, Spec, TextCopy, UndecodedRange, UnionCase, UnionDef,
-    ValueSelect, VersionInfo, Volatile, VolatileRange,
+    mask_of, Calculated, CalculatedSource, CheckCode, CheckRule, ChecksumDef, ConversionConstant,
+    ConversionFilter, ConversionMap, ConversionParam, ConversionRefuse, ConversionRule,
+    ConversionSource, ConversionText, CopyTransform, DisplayFormat, Enum, EnumValue, Field,
+    FixedEntry, FormatDef, InUse, Layout, Links, ModelInfo, ModelStatus, NumberMap, NumberRange,
+    Operand, Record, RecordOrder, Region, Ring, Scale, SelectCase, Spec, TextCopy, UndecodedRange,
+    UnionCase, UnionDef, ValueSelect, VersionInfo, Volatile, VolatileRange,
 };
 
 pub use attributes::AttributeDef;

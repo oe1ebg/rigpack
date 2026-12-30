@@ -102,6 +102,8 @@ pub struct ConvertOptions {
     pub model: Option<String>,
     pub params: Option<Value>,
     pub force: bool,
+    /// The pack options of the target pack (ADR 0047).
+    pub options: PackOptions,
 }
 
 static KIT: OnceLock<&'static Kit> = OnceLock::new();
@@ -275,7 +277,7 @@ pub fn convert(
         None => Params::default(),
     };
     let template = match &options.template {
-        Some(t) => Some(parsed_of(kit, t, Some(to), &PackOptions::new())?),
+        Some(t) => Some(parsed_of(kit, t, Some(to), &options.options)?),
         None => None,
     };
     let base = match (&template, options.model.as_deref()) {
@@ -290,7 +292,8 @@ pub fn convert(
             ))
         }
     };
-    let (bytes, notes) = kit.convert(&source, to_pack, to, &base)?;
+    let (bytes, notes) =
+        kit.convert_with_options(&source, to_pack, to, None, &base, &options.options)?;
     let facts = convert_json(to_pack, to, &bytes, &notes);
     finish(kit, bytes, facts, options.force)
 }

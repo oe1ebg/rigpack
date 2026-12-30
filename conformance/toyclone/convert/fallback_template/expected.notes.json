@@ -1,0 +1,37 @@
+[
+ {
+  "code": "entry-dropped",
+  "from": null,
+  "path": "channels[3]",
+  "text": "the power 0 is not accepted",
+  "to": null
+ },
+ {
+  "code": "entry-dropped",
+  "from": null,
+  "path": "channels[4]",
+  "text": "the power 3 is not accepted",
+  "to": null
+ },
+ {
+  "code": "entry-dropped",
+  "from": null,
+  "path": "channels[5]",
+  "text": "the dwell 200 is not accepted",
+  "to": null
+ },
+ {
+  "code": "enum-unmapped",
+  "from": 7,
+  "path": "channels[2].mode",
+  "text": "the mode 7 has no partner in the target; FM is used",
+  "to": "FM"
+ },
+ {
+  "code": "text-charset",
+  "from": "Rel",
+  "path": "channels[1].name",
+  "text": "channels[1].name: the text is changed to the characters of the rule",
+  "to": "REL"
+ }
+]

@@ -61,3 +61,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0054](0054-ctrl-c-for-extensions-that-open-a-radio.md) | Ctrl-C for extensions that open a radio | proposed | 2026-12-28 |
 | [0055](0055-answer-narrows-a-read-session-bound.md) | An accepted answer narrows a read-path session bound | proposed | 2026-12-27 |
 | [0056](0056-driver-pack-spec-method.md) | DriverPack has a required spec() method and the driver checks the model status | proposed | 2026-12-29 |
+| [0058](0058-conversion-between-different-channel-lists.md) | Conversion between radios whose channel lists differ | proposed | 2026-12-30 |
