@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/conversion.schema.json",
   "title": "spec/conversion.json",
-  "x-schema-version": "1.0.0",
-  "description": "Conversion rules of a target pack: how the plain document of a file of another format (a source pack and format) becomes a document of a format of this pack. A rule lives in the target pack. Notes never block a conversion; only a refuse entry ends it.",
+  "x-schema-version": "1.1.0",
+  "description": "Conversion rules of a target pack: how the plain document of a file of another format (a source pack and format) becomes a document of a format of this pack. A rule lives in the target pack. Notes never block a conversion; only a refuse entry ends it. (1.1.0) Optional: number_map, constants, fixed_entries and calculated of a rule; enum_fallback, enum_note and text of a field; min, max, in and note of a filter. A note text may hold the placeholder {value}: the dropped or changed value.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -117,7 +117,51 @@
                 "type": "string",
                 "pattern": "^[A-Za-z0-9_]+$",
                 "description": "Numbers: the key of a param of the rule whose value (from the caller) is the factor, like `multiply`. Not together with `multiply`."
+              },
+              "enum_fallback": {
+                "type": "string",
+                "description": "(1.1.0) The target enum name for every source value without a partner in the target enum. The conversion gives an enum-unmapped note."
+              },
+              "enum_note": {
+                "$ref": "#/$defs/note_text",
+                "description": "(1.1.0) The text of the note of enum_fallback."
+              },
+              "text": {
+                "type": "object",
+                "additionalProperties": false,
+                "anyOf": [
+                  {
+                    "required": [
+                      "upper"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "charset"
+                    ]
+                  }
+                ],
+                "properties": {
+                  "upper": {
+                    "type": "boolean",
+                    "description": "True: change the text to upper case, before charset applies."
+                  },
+                  "charset": {
+                    "type": "string",
+                    "description": "The characters that the text may hold. Every other character is removed. The loader refuses an empty set and names the rule."
+                  },
+                  "note": {
+                    "$ref": "#/$defs/note_text",
+                    "description": "The text of the one text-charset note of a text that this rule changes."
+                  }
+                },
+                "description": "(1.1.0) Text: changes before the length cut. `replacement` keeps its meaning: it stands for a character that the target cannot hold."
               }
+            },
+            "dependentRequired": {
+              "enum_note": [
+                "enum_fallback"
+              ]
             }
           }
         },
@@ -156,21 +200,65 @@
         },
         "filters": {
           "type": "array",
-          "description": "Entries of a source list that are left out.",
+          "description": "Entries of a source list that are left out. The checks run in this order; the first one that drops an entry gives its one note.",
           "items": {
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "path",
-              "equals"
+              "path"
             ],
             "properties": {
               "path": {
                 "$ref": "#/$defs/path",
-                "description": "A path with one `[]`: the entries whose field equals the value are dropped."
+                "description": "A path with one `[]`. With equals, the entries whose field equals the value are dropped. With in, min or max, the entries whose field fails the check or is missing are dropped."
               },
-              "equals": true
-            }
+              "equals": true,
+              "min": {
+                "type": "integer",
+                "description": "(1.1.0) The lowest accepted integer (inclusive)."
+              },
+              "max": {
+                "type": "integer",
+                "description": "(1.1.0) The highest accepted integer (inclusive)."
+              },
+              "in": {
+                "type": "array",
+                "minItems": 1,
+                "items": true,
+                "description": "(1.1.0) The accepted values."
+              },
+              "note": {
+                "$ref": "#/$defs/note_text",
+                "description": "(1.1.0) The text of the entry-dropped note of this check."
+              }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "equals"
+                ]
+              },
+              {
+                "required": [
+                  "in"
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "required": [
+                      "min"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "max"
+                    ]
+                  }
+                ]
+              }
+            ],
+            "description": "One check: exactly one of equals, in (1.1.0), or min and max (1.1.0, one or both)."
           }
         },
         "ignore": {
@@ -206,8 +294,227 @@
               }
             }
           }
+        },
+        "number_map": {
+          "type": "array",
+          "description": "(1.1.0) Number maps, one per source list. The number in a source entry gives the number of the target entry. The map runs before the filters. An entry outside every range is dropped with an entry-dropped note. The target list is in ascending order of number, with no empty entries.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "list",
+              "source_key",
+              "target_key",
+              "ranges"
+            ],
+            "properties": {
+              "list": {
+                "$ref": "#/$defs/list_path",
+                "description": "The source list."
+              },
+              "source_key": {
+                "$ref": "#/$defs/entry_key",
+                "description": "The key that holds the number in a source entry."
+              },
+              "target_key": {
+                "$ref": "#/$defs/entry_key",
+                "description": "The key that holds the number in a target entry."
+              },
+              "ranges": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "from",
+                    "count",
+                    "to"
+                  ],
+                  "properties": {
+                    "from": {
+                      "type": "integer",
+                      "description": "The first source number."
+                    },
+                    "count": {
+                      "type": "integer",
+                      "description": "How many numbers the range has. The loader refuses a count below 1 and names the rule."
+                    },
+                    "to": {
+                      "type": "integer",
+                      "description": "The first target number."
+                    }
+                  }
+                }
+              },
+              "note": {
+                "$ref": "#/$defs/note_text",
+                "description": "The text of the entry-dropped note of an entry that the map drops."
+              }
+            }
+          }
+        },
+        "constants": {
+          "type": "array",
+          "description": "(1.1.0) Fixed values of the target. A path with `[]` sets the key in every converted entry of the list. A value from the source replaces the constant.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "to",
+              "to_path",
+              "value"
+            ],
+            "properties": {
+              "to": {
+                "$ref": "common.schema.json#/$defs/key",
+                "description": "Key of the target field (fields.json) that types the value."
+              },
+              "to_path": {
+                "$ref": "#/$defs/path",
+                "description": "Path in the target document; its last key is the doc_key of the target field."
+              },
+              "value": true
+            }
+          }
+        },
+        "fixed_entries": {
+          "type": "array",
+          "description": "(1.1.0) Fixed entries of target lists. A converted entry with the same number replaces the fixed entry.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "list",
+              "entry"
+            ],
+            "properties": {
+              "list": {
+                "$ref": "#/$defs/list_path",
+                "description": "The target list."
+              },
+              "entry": {
+                "type": "object",
+                "description": "The entry, as it stands in the target document."
+              }
+            }
+          }
+        },
+        "calculated": {
+          "type": "array",
+          "description": "(1.1.0) Calculated integers of the target. The first source in the list that applies gives the value; when none applies, the conversion gives a field-missing note.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "to",
+              "to_path",
+              "sources"
+            ],
+            "properties": {
+              "to": {
+                "$ref": "common.schema.json#/$defs/key",
+                "description": "Key of the target field (fields.json) that types the value."
+              },
+              "to_path": {
+                "$ref": "#/$defs/path",
+                "description": "Path in the target document; its last key is the doc_key of the target field."
+              },
+              "sources": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "from"
+                  ],
+                  "dependentRequired": {
+                    "sign_by": [
+                      "plus",
+                      "sign_map"
+                    ],
+                    "sign_map": [
+                      "sign_by"
+                    ]
+                  },
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "plus": false
+                      }
+                    },
+                    {
+                      "properties": {
+                        "minus": false
+                      }
+                    }
+                  ],
+                  "properties": {
+                    "from": {
+                      "$ref": "#/$defs/path",
+                      "description": "Path of the first operand in the plain document of the source. Without plus and minus, its value is the result."
+                    },
+                    "plus": {
+                      "$ref": "#/$defs/operand",
+                      "description": "The second operand, added to the first. With sign_by, sign_map says whether it is added or subtracted."
+                    },
+                    "minus": {
+                      "$ref": "#/$defs/operand",
+                      "description": "The second operand, subtracted from the first. Not together with plus or sign_by."
+                    },
+                    "sign_by": {
+                      "$ref": "#/$defs/path",
+                      "description": "Path of the selector field in the plain document of the source. Its value selects the sign of the second operand, which stands in plus. The sign never applies to the first operand."
+                    },
+                    "sign_map": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "enum": [
+                          "plus",
+                          "minus"
+                        ]
+                      },
+                      "description": "Selector value -> plus (from + operand) or minus (from - operand). The key is the value in the document: a text as it is, an integer in decimal digits, a boolean as true or false. The source does not apply when the selector is missing or its value is not a key."
+                    }
+                  },
+                  "description": "One source: a field, or a field plus or minus a second operand. It applies when each field that it names has a value and, with sign_by, sign_map has the value of the selector."
+                }
+              },
+              "note": {
+                "$ref": "#/$defs/note_text",
+                "description": "The text of the field-missing note when no source applies."
+              }
+            }
+          }
         }
       }
+    },
+    "list_path": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$",
+      "description": "(1.1.0) The path of a list in a document: dotted keys, without `[]`."
+    },
+    "entry_key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_]+$",
+      "description": "(1.1.0) A key of a list entry in a document."
+    },
+    "note_text": {
+      "type": "string",
+      "minLength": 1,
+      "description": "(1.1.0) The text of a note. `{value}` stands for the dropped or changed value; the value of a secret field is never shown. Without this text the kit uses its own."
+    },
+    "operand": {
+      "description": "(1.1.0) A path in the plain document of the source, or a constant integer.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/path"
+        },
+        {
+          "type": "integer"
+        }
+      ]
     }
   }
 }

@@ -304,10 +304,13 @@ mod tests {
             // minor 1.4.0 of the fields schema for the value that means not set (ADR 0052), and the minor 1.1.0 of the
             // protocol schema for the mode and the block retry of the prepared read (issue 474), its minor 1.2.0 for two more
             // checksum kinds of a binary frame layout (issue 473) and its minor 1.3.0 for the connect step and the discard
-            // window of the prepared read (issue 492)
+            // window of the prepared read (issue 492), and the minor 1.1.0 of the conversion schema for the rules between
+            // different channel lists (issue 516)
             let kit = match *name {
                 "transcript.schema.json" => "1.0.1",
-                "machine_results.schema.json" | "api_edit_case.schema.json" => "1.1.0",
+                "machine_results.schema.json"
+                | "api_edit_case.schema.json"
+                | "conversion.schema.json" => "1.1.0",
                 "mcp_results.schema.json" => "1.2.0",
                 "binding_api.schema.json" | "cli_results.schema.json" | "protocol.schema.json" => {
                     "1.3.0"
