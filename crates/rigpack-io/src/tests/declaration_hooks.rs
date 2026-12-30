@@ -68,6 +68,9 @@ impl<const S: u8> DriverPack for Dev<S> {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TcGate::model_access(model)
     }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TcGate as DriverPack>::spec()
+    }
     fn identity(image: &[u8]) -> Option<Identity> {
         TcGate::identity(image)
     }

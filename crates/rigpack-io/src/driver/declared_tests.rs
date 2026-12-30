@@ -377,6 +377,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "operator hints of a machine, no declaration",
     ),
     ("growing_machine", "a machine factory"),
+    (
+        "spec",
+        "the pack's embedded spec; the model_access row reads the declared model status from it, it is not a protocol section",
+    ),
     ("prepared_machine", "a machine factory"),
     ("diagnostic_machine", "a machine factory"),
     ("record_machine", "a machine factory"),

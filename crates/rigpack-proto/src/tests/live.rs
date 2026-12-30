@@ -150,6 +150,9 @@ mod driver_pack_defaults {
                 write: true,
             }
         }
+        fn spec() -> &'static rigpack_spec::Spec {
+            unreachable!("the live tests never read the spec")
+        }
         fn identity(_: &[u8]) -> Option<Identity> {
             None
         }

@@ -37,6 +37,9 @@ impl DriverPack for TpBleGate {
     fn model_access(model: &str) -> ModelAccess {
         <TpGate as DriverPack>::model_access(model)
     }
+    fn spec() -> &'static rigpack_spec::Spec {
+        tp_ble_spec()
+    }
 
     fn readback(identity: &Identity) -> Readback {
         <TpGate as DriverPack>::readback(identity)

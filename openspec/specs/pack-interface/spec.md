@@ -25,13 +25,18 @@ Tests: crates/rigpack-codec/src/pack_tests.rs
 - **THEN** the descriptor of `toyclone` holds its id and its display name
 
 ### Requirement: R7.3 A pack embeds its spec at compile time
-A pack SHALL supply its spec embedded with `include_str!` at compile time.
+A pack SHALL supply its spec embedded with `include_str!` at compile time. Every `DriverPack` SHALL give the driver that embedded spec through the required method `spec() -> &'static Spec`, which has no default. The driver SHALL take the declared model status only from it. No caller, file or environment variable SHALL supply the spec at run time.
 
-Tests: crates/rigpack-cli/src/tests.rs, packs/toyclone/src/tests.rs
+Tests: crates/rigpack-cli/src/tests.rs, packs/toyclone/src/tests.rs, packs/toypacket/src/radio_tests.rs
 
 #### Scenario: The spec is part of the binary
 - **WHEN** `toyclone` builds its spec
 - **THEN** the dictionaries come from files embedded in the crate and from no file at run time
+
+#### Scenario: A driver pack gives its embedded spec
+- **WHEN** `toyclone`, `toypacket` or its Bluetooth-only variant is used as a `DriverPack`
+- **THEN** `spec()` returns the same spec that its codec uses
+- **AND** a `DriverPack` that does not implement `spec()` does not compile
 
 ### Requirement: R7.4 A pack supplies detection, parse and build hooks
 A pack SHALL supply content detection and container parse and build hooks for each file format it handles.

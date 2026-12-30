@@ -165,6 +165,12 @@ pub trait DriverPack: GatePack {
     /// silently treat its models as verified or unknown.
     fn model_access(model: &str) -> crate::model_access::ModelAccess;
 
+    /// The pack's compile-time embedded spec (the one its codec uses). The driver takes the declared model status only
+    /// from it: it compares the status that [`DriverPack::model_access`] returns with `spec().model_status(model)` and
+    /// refuses a better one with a pack error. It has no default, so every pack, also a product's, implements it. No
+    /// caller, file or environment variable supplies the spec at run time.
+    fn spec() -> &'static rigpack_spec::Spec;
+
     /// The model compatibility set the pack declares (schema 0.3.25, P45, ADR 0033 approval (e)): the model-string
     /// positions and the directed pairs of an image model and a radio model with the outcome write as is or convert. A
     /// pair that is not declared is a `model-mismatch`. It is compile-time pack data: nothing at run time adds a pair

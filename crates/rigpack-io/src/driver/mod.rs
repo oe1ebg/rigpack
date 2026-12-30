@@ -799,6 +799,9 @@ pub(crate) struct PackFns {
     pub(crate) backup_state: fn(&[u8]) -> BackupState,
     /// The compiled-in status and allowances of a model code ([`DriverPack::model_access`], schema 0.3.24, P43).
     pub(crate) model_access: fn(&str) -> rigpack_proto::ModelAccess,
+    /// The model status that the pack's version dictionary declares for a model code, from its compile-time embedded
+    /// spec ([`DriverPack::spec`], ADR 0056). The declaration check refuses a `model_access` hook with a better status.
+    pub(crate) declared_status: fn(&str) -> rigpack_spec::ModelStatus,
     /// Whether the run takes the caller's interrupt at the progress points of its sessions (ADR 0033 WP14): only the
     /// interruptible identify, read, write and restore entries set it. It is never a permission and widens no gate.
     pub(crate) interruptible: bool,
@@ -866,6 +869,12 @@ impl<P: DriverPack + 'static> exchange::PathGate for EmptyGate<P> {
     ) -> Option<Result<GateFn, ProtoError>> {
         Some(probe_gate_of::<P>())
     }
+}
+
+/// The model status that the version dictionary of the pack type's embedded spec gives `model` (ADR 0056). Only
+/// [`DriverPack::spec`] supplies it: no caller, file or environment variable.
+fn declared_status_of<P: DriverPack>(model: &str) -> rigpack_spec::ModelStatus {
+    P::spec().model_status(model)
 }
 
 /// The read-path gate of the pack type for a run for `identity`, with `opt_in` enabled besides the opt-ins of
@@ -1176,6 +1185,7 @@ impl<P: DriverPack + 'static> Driver<P> {
             restore: P::restore,
             backup_state: P::backup_state,
             model_access: P::model_access,
+            declared_status: declared_status_of::<P>,
             interruptible: false,
             unlock_frame: P::unlock_frame,
             relock_frame: P::relock_frame,

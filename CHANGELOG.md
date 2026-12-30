@@ -4,6 +4,7 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **driver (breaking, pack interface):** the declaration check also compares the model status that the `model_access` hook returns with the status of the pack's version dictionary. A better status (verified for unverified or unknown, unverified for unknown) ends the run with a `pack` error that names `model_access`, before any line opens, any backup or any frame; an equal or worse status passes as before. `DriverPack` has the new required method `spec() -> &'static Spec`, with no default. One step for a product: implement `DriverPack::spec()` and return the pack's embedded `Spec` (the one its codec uses). ADR 0056.
 - **errors:** an error no longer quotes file content (R20.10). Import and build name the document key path with the list
   entry (for example `channels[3].name`), the reason and the sizes, never the value. The same holds for capture text,
   transcript, pcapng, YAML and secrets documents. v0.2.0 could show in an error parts of a file (a capture line, a

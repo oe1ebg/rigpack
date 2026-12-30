@@ -1249,6 +1249,9 @@ impl DriverPack for Narrow10 {
     fn model_access(model: &str) -> rigpack_proto::ModelAccess {
         TpGate::model_access(model)
     }
+    fn spec() -> &'static rigpack_spec::Spec {
+        <TpGate as DriverPack>::spec()
+    }
     fn readback(identity: &Identity) -> rigpack_proto::Readback {
         TpGate::readback(identity)
     }
@@ -1806,6 +1809,9 @@ mod through_the_driver {
     impl DriverPack for Overrun {
         fn model_access(model: &str) -> rigpack_proto::ModelAccess {
             TpGate::model_access(model)
+        }
+        fn spec() -> &'static rigpack_spec::Spec {
+            <TpGate as DriverPack>::spec()
         }
         fn readback(identity: &Identity) -> rigpack_proto::Readback {
             TpGate::readback(identity)

@@ -871,13 +871,40 @@ fn row_restore(pack: &PackFns, p: &Protocol, id: &Identity) -> Result<(), &'stat
     same_restore(&(pack.restore)(id), &p.restore().for_model(&id.model))
 }
 
-// the status of the hook comes from the version dictionary, so only the allowances are compared
+/// The rank of a model status: verified is better than unverified, unverified better than unknown.
+fn status_rank(status: ModelStatus) -> u8 {
+    match status {
+        ModelStatus::Verified => 2,
+        ModelStatus::Unverified => 1,
+        ModelStatus::Unknown => 0,
+    }
+}
+
+/// The reason of a `model_access` hook whose status is better than the version dictionary's (ADR 0056).
+pub(crate) const BETTER_STATUS: &str =
+    "the hook returns a better model status than the pack's version dictionary";
+
+/// `model_access` status (ADR 0056): the hook's status may equal or be worse than the status of the pack's version
+/// dictionary for the same model, never better. A worse status only makes the run stricter.
+pub(crate) fn status_not_better(
+    hook: ModelStatus,
+    declared: ModelStatus,
+) -> Result<(), &'static str> {
+    match status_rank(hook) > status_rank(declared) {
+        true => Err(BETTER_STATUS),
+        false => Ok(()),
+    }
+}
+
+// the allowances of the hook are compared with the protocol dictionary, its status with the version dictionary of the
+// pack's embedded spec ([`DriverPack::spec`]): a better status is refused, an equal or worse one passes
 fn row_model_access(pack: &PackFns, p: &Protocol, id: &Identity) -> Result<(), &'static str> {
     let access = (pack.model_access)(&id.model);
     same_access(
         &(access.read, access.write),
         &p.model_access().allowances(&id.model),
-    )
+    )?;
+    status_not_better(access.status, (pack.declared_status)(&id.model))
 }
 
 /// The rows of the declaration check, one per section of the protocol dictionary that a hook returns (R10.16).

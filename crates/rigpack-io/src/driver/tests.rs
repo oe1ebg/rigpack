@@ -1356,6 +1356,9 @@ mod rebuilt_read_gate {
         fn model_access(model: &str) -> rigpack_proto::ModelAccess {
             TpGate::model_access(model)
         }
+        fn spec() -> &'static rigpack_spec::Spec {
+            <TpGate as DriverPack>::spec()
+        }
         fn read_machine(identity: &Identity) -> Result<Box<dyn Machine>, ProtoError> {
             TpGate::read_machine(identity)
         }
