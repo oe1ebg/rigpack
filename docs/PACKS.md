@@ -261,12 +261,17 @@ Three calls of `rigpack-codec` build a file without reading a radio. They never 
     the source replaces a constant, and a constant wins over the defaults and the template. `fixed_entries` (`list`,
     `entry`) put an entry into a mapped target list at the position of its number; a mapped entry with the same number
     replaces it. A fixed entry beyond the capacity of the target list gives one `entry-dropped` note that names the list
-    and the capacity. The loader refuses a constant that its target field does not accept, a fixed entry with a value that
-    its field cannot hold (the `unset_value` of a field is accepted, and a field of a pack type that the spec cannot
-    judge is left to the pack), two fixed entries with one number, a `calculated` value whose paths are not all in one
-    list or that has a list source and a target outside a list, and a number map range that ends beyond the 64-bit
-    integers. The kit hands a key without a spec field to the pack's import. The pack may check it. A key that the
-    pack does not know has no effect and gives no message.
+    and the capacity. The loader checks the value of a constant and of a fixed entry against the target field and
+    accepts every form that a document can hold: a number in the range (on the half step for scale 0.5), an array of
+    single values for a counted field, the `zero_value` and the `unset_value` of the field, a text as a string or
+    `{"hex": ...}` (null with `empty_text`), an enum name or an integer code in the range, the enum names of the cases
+    of a `value_select`. A value of the wrong type is refused; a `bytes` field takes a hex string only. A field of a pack
+    type that the spec cannot judge is left to the pack. The loader also refuses two fixed entries with one number, a
+    `calculated` value whose operands come from different lists, whose first source is outside the list of another
+    operand, or that has a list operand and a target outside a list, and a number map range that ends beyond the
+    64-bit integers. One list plus paths outside a list is valid. A fixed entry key that is no field of the target
+    list loads and goes to the pack's import. The pack may check it. A key that the pack does not know has no effect
+    and gives no message.
   - `enum_fallback` (with `enum_note`) of a field mapping: the target enum name for every source value without a partner,
     with an `enum-unmapped` note.
   - `text` of a field mapping: `upper` and `charset` (the characters that stay; the loader refuses an empty set) change

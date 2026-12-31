@@ -43,6 +43,12 @@ Option 1.
   of a dropped entry takes no constant. A fixed entry beyond the capacity gives one `entry-dropped` note.
 - A calculated integer takes the first source that applies and goes through the target range. No source: a
   `field-missing` note.
+- The loader accepts for a constant and a fixed entry every value form that a document can hold (a number in the
+  range, an array for a counted field, the zero and unset values, text as a string, hex or null, an enum name or code,
+  the enum names of a `value_select`); it refuses a wrong type, and a `bytes` field takes a hex string only. A fixed entry
+  key without a spec field loads and goes to the pack.
+- A calculated integer may take operands from one list and from paths outside a list. The loader refuses operands from
+  different lists, a first source outside the list of another operand, and a list operand with a target outside a list.
 - The text rule changes the case and removes the characters outside the declared set, before the length cut. It gives
   one `text-charset` note. `replacement` keeps its meaning.
 - No new note code is added. A note text from the rule may hold `{value}`; for a secret field the placeholder is

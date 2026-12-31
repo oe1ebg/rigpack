@@ -1257,6 +1257,54 @@ fn a_calculated_value_takes_the_first_source_that_applies() {
 }
 
 #[test]
+fn a_calculated_value_of_a_list_source_and_an_operand_outside_the_list_uses_both_per_entry() {
+    let level = i64::from(src()[4]);
+    let kit = kit_rule(|r| {
+        r["fields"] = json!([]);
+        r["calculated"] = json!([{"to": "mini.row.freq", "to_path": "rows[].freq", "sources": [
+            {"from": "rows[].freq", "plus": "header.level"}]}]);
+        r["ignore"] = json!(["header", "rows"]);
+    });
+    let (bytes, _) = convert_defaults(&kit, &src()).unwrap();
+    let rows = rows_of(&bytes);
+    // each entry holds its own frequency plus the one level; the filtered entry (row 2) keeps the default
+    assert_eq!(rows[0][..2], ((100 + level) as u16).to_be_bytes());
+    assert_eq!(rows[1][..2], ((200 + level) as u16).to_be_bytes());
+    assert_eq!(rows[3][..2], ((400 + level) as u16).to_be_bytes());
+    // a first source in the list, a fallback outside it: an entry without a list value takes the fallback
+    let kit = kit_rule(|r| {
+        r["fields"] = json!([]);
+        r["calculated"] = json!([{"to": "mini.row.freq", "to_path": "rows[].freq", "sources": [
+            {"from": "rows[].nothing"}, {"from": "header.level"}]}]);
+        r["ignore"] = json!(["header", "rows"]);
+    });
+    let (bytes, _) = convert_defaults(&kit, &src()).unwrap();
+    let rows = rows_of(&bytes);
+    for i in [0, 1, 3] {
+        assert_eq!(rows[i][..2], (level as u16).to_be_bytes(), "row {i}");
+    }
+}
+
+#[test]
+fn a_constant_fills_every_converted_entry_of_a_list_that_only_calculated_values_fill() {
+    let kit = kit_rule(|r| {
+        r["fields"] = json!([]);
+        r["calculated"] = json!([{"to": "mini.row.freq", "to_path": "rows[].freq", "sources": [
+            {"from": "rows[].freq"}]}]);
+        constant_mode_b(r);
+        r["ignore"] = json!(["header", "rows"]);
+    });
+    let (bytes, notes) = convert_defaults(&kit, &src()).unwrap();
+    let rows = rows_of(&bytes);
+    assert_eq!(rows[0][..3], [0, 100, 1]);
+    assert_eq!(rows[1][..3], [0, 200, 1]);
+    assert_eq!(rows[3][..3], [1, 144, 1]);
+    // the entry that the filter drops takes no constant
+    assert_eq!(rows[2][2], 0);
+    assert_eq!(dropped(&notes), ["rows[2]"]);
+}
+
+#[test]
 fn a_rule_text_never_shows_a_secret_value() {
     // the source pin is secret: the plain document holds a marker, the note text shows no value
     let kit = kit_rule(|r| {

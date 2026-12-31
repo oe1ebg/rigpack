@@ -140,6 +140,11 @@ fn some_value<'de, D: serde::Deserializer<'de>>(
     Value::deserialize(d).map(Some)
 }
 
+/// A hex string: an even number of hex digits.
+fn is_hex(s: &str) -> bool {
+    s.len().is_multiple_of(2) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn yes() -> bool {
     true
 }
@@ -2121,29 +2126,78 @@ impl Spec {
     /// Does the target field `f` accept the document value `v` (a constant or a fixed entry value)?
     /// The `unset_value` of the field is accepted also outside its range. A field of a pack type that the spec cannot
     /// judge is left to the pack.
+    ///
+    /// It accepts every form that a document can hold for the field (the forms of the generated document schema):
+    /// an array of single values for a counted field, the `zero_value`, the `unset_value`, a number on the half step,
+    /// text as a string, `{"hex": ...}` or null (with `empty_text`), an enum name or code, and the enum names of the
+    /// cases of a `value_select`.
     fn accepts(&self, f: &Field, v: &Value) -> bool {
+        let counted =
+            f.count.is_some_and(|n| n >= 1) && !matches!(f.ty.as_str(), "bitmap" | "bytes");
+        if counted {
+            let n = f.count.unwrap_or(0);
+            return match v.as_array() {
+                Some(a) => a.len() <= n && a.iter().all(|e| self.accepts_one(f, e)),
+                None => false,
+            };
+        }
+        self.accepts_one(f, v)
+    }
+
+    /// Does the field accept `v` as one element?
+    fn accepts_one(&self, f: &Field, v: &Value) -> bool {
         if f.unset_value.is_some() && v.as_i64() == f.unset_value {
             return true;
         }
+        let in_range = |v: &Value| match (f.scale.as_ref(), v) {
+            (Some(Scale::Half), Value::Number(n)) => n.as_f64().is_some_and(|x| f.inside_range(x)),
+            (_, Value::Number(n)) => n.as_i64().is_some_and(|x| f.inside_range(x as f64)),
+            _ => false,
+        };
+        let numeric = |t: &str| {
+            matches!(t, "bits" | "bcd_le" | "bcd_be")
+                || crate::container::int_type_width(t).is_some()
+        };
+        if numeric(&f.ty) {
+            if f.zero_value
+                .as_deref()
+                .is_some_and(|z| v.as_str() == Some(z))
+            {
+                return true;
+            }
+            if let Some(n) = v.as_str() {
+                let in_enum = f
+                    .enum_key
+                    .as_deref()
+                    .is_some_and(|e| self.enum_code(e, n).is_some());
+                let in_case = f.value_select.as_ref().is_some_and(|vs| {
+                    vs.cases.iter().any(|c| {
+                        c.enum_key
+                            .as_deref()
+                            .is_some_and(|e| self.enum_code(e, n).is_some())
+                    })
+                });
+                return in_enum || in_case;
+            }
+            return in_range(v);
+        }
         if let Some(e) = f.enum_key.as_deref() {
-            return v.as_str().is_some_and(|n| self.enum_code(e, n).is_some());
+            return match v {
+                Value::String(n) => self.enum_code(e, n).is_some(),
+                _ => in_range(v),
+            };
         }
         match f.ty.as_str() {
-            "ascii" | "utf8" | "utf16le" | "utf16be" => v.is_string(),
-            "flag" => v.is_boolean(),
-            t if matches!(t, "bits" | "bcd_le" | "bcd_be")
-                || crate::container::int_type_width(t).is_some() =>
-            {
-                match v.as_i64() {
-                    Some(n) => {
-                        let r = f.range.as_ref();
-                        let min = r.and_then(|r| r.get("min")).and_then(Value::as_i64);
-                        let max = r.and_then(|r| r.get("max")).and_then(Value::as_i64);
-                        min.is_none_or(|m| n >= m) && max.is_none_or(|m| n <= m)
-                    }
-                    None => false,
+            "ascii" | "utf8" | "utf16le" | "utf16be" => match v {
+                Value::String(_) => true,
+                Value::Null => f.empty_text.is_some(),
+                Value::Object(o) => {
+                    o.len() == 1 && o.get("hex").and_then(Value::as_str).is_some_and(is_hex)
                 }
-            }
+                _ => false,
+            },
+            "flag" => v.is_boolean(),
+            "bytes" => v.as_str().is_some_and(is_hex),
             _ => true,
         }
     }
@@ -2393,17 +2447,29 @@ impl Spec {
                     }
                 }
             }
-            let lists: BTreeSet<Option<&str>> = paths
+            let lists: BTreeSet<&str> = paths
                 .iter()
-                .map(|p| p.split_once("[]").map(|(l, _)| l))
+                .filter_map(|p| p.split_once("[]").map(|(l, _)| l))
                 .collect();
             if lists.len() > 1 {
                 return bad(format!(
-                    "calculated: the source paths of {} are not all in the same list",
+                    "calculated: the list operands of {} are not all in the same list",
                     c.to
                 ));
             }
-            if lists.iter().any(Option::is_some) && !c.to_path.contains("[]") {
+            if let Some(list) = lists.iter().next() {
+                let first_in = c
+                    .sources
+                    .first()
+                    .is_some_and(|s| s.from.split_once("[]").is_some_and(|(l, _)| l == *list));
+                if !first_in {
+                    return bad(format!(
+                        "calculated: the first source of {} is not in the list of its other operands",
+                        c.to
+                    ));
+                }
+            }
+            if !lists.is_empty() && !c.to_path.contains("[]") {
                 return bad(format!(
                     "calculated: {} has a list source and a target path outside a list",
                     c.to

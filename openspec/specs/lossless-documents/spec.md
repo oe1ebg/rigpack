@@ -104,7 +104,7 @@ Tests: packs/toyclone/tests/integration/main.rs, packs/toypacket/tests/integrati
 - **THEN** the built file differs from the original only in that value
 
 ### Requirement: R5.10 A conversion maps list numbers
-A conversion rule SHALL be able to hold one number map for each source list. The map SHALL run before the acceptance checks and give each kept source entry its target number. The target list SHALL hold the mapped entries in ascending order of target number, with no empty entries. Over a template, a mapped list SHALL replace the template's list as a whole.
+A rule SHALL hold one number map per source list. The map SHALL run before the acceptance checks and number each kept entry. The target list SHALL hold the mapped entries in ascending order, with no empty entries. Over a template, a mapped list SHALL replace the template's list, and a key without a value SHALL take the default of the target list's own record.
 
 Tests: crates/rigpack-codec/src/convert_tests.rs, crates/rigpack-spec/src/tests.rs, packs/toyclone/tests/integration/convert.rs
 
@@ -122,7 +122,7 @@ Tests: crates/rigpack-codec/src/convert_tests.rs, crates/rigpack-spec/src/tests.
 
 #### Scenario: A default of a mapped entry
 - **WHEN** a mapped entry lacks a value for a key
-- **THEN** the key takes the default of the field of the target list itself, never of a same-named field of another list
+- **THEN** the key takes the default of the field of the record of the target list itself, never of a same-named field of another list. That record is the counted region of the target format whose record, with its sub-records, holds the fields that the rule writes into the list; when no such region, or more than one, holds them, the records of those fields stand for it
 
 #### Scenario: A mapped list over a template
 - **WHEN** a mapped list is converted over a template whose list has more entries
@@ -142,7 +142,7 @@ Tests: crates/rigpack-codec/src/convert_tests.rs, packs/toyclone/tests/integrati
 - **THEN** the conversion gives one entry-dropped note, from the first check in rule order
 
 ### Requirement: R5.12 A conversion gives fixed values and fixed entries
-A rule SHALL be able to give fixed values for keys of every converted entry of a target list or for single target paths, and fixed entries for a target list. A value mapped from the source SHALL replace a constant at the same key. A mapped entry SHALL replace a fixed entry with the same number. A constant SHALL win over the target's defaults and the template's value.
+A rule SHALL give fixed values for keys of every converted entry of a target list or for single paths, and fixed entries for a target list. A mapped value SHALL replace a constant, and a mapped entry SHALL replace a fixed entry with its number. A constant SHALL win over the defaults and the template, and fill only converted entries. A fixed entry beyond the capacity SHALL be dropped with one note.
 
 Tests: crates/rigpack-codec/src/convert_tests.rs, packs/toyclone/tests/integration/convert.rs
 
@@ -151,7 +151,7 @@ Tests: crates/rigpack-codec/src/convert_tests.rs, packs/toyclone/tests/integrati
 - **THEN** the result holds the mapped source value
 
 #### Scenario: A constant fills only converted entries
-- **WHEN** a filter drops a source entry and a constant names a key of the list
+- **WHEN** a filter or a map drops a source entry and a constant names a key of the list
 - **THEN** the place of that entry takes no constant, and the only note for it is the entry-dropped note
 
 #### Scenario: A fixed entry beyond the capacity

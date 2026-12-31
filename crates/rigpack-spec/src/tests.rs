@@ -1619,6 +1619,10 @@ fn calculated_values_of_one_list_or_none_load_and_other_mixes_are_refused() {
     );
     assert!(r.is_ok(), "{:?}", r.err());
     assert!(calc(json!([{"from": "a", "plus": "b"}]), "items[].v").is_ok());
+    // one list with paths outside a list, in an operand or in a later source
+    assert!(calc(json!([{"from": "items[].a", "plus": "h.b"}]), "items[].v").is_ok());
+    assert!(calc(json!([{"from": "items[].a"}, {"from": "h.b"}]), "items[].v").is_ok());
+    assert!(calc(json!([{"from": "items[].a", "minus": "b"}]), "items[].v").is_ok());
     for (sources, to_path) in [
         (
             json!([{"from": "items[].a"}, {"from": "other[].a"}]),
@@ -1628,18 +1632,115 @@ fn calculated_values_of_one_list_or_none_load_and_other_mixes_are_refused() {
             json!([{"from": "items[].a", "plus": "other[].b"}]),
             "items[].v",
         ),
-        (json!([{"from": "items[].a", "minus": "b"}]), "items[].v"),
         (
             json!([{"from": "items[].a", "plus": 1, "sign_by": "other[].c", "sign_map": {"x": "plus"}}]),
             "items[].v",
         ),
-        (json!([{"from": "items[].a"}]), "count"),
+        // a first source outside a list with a later source in a list
+        (json!([{"from": "a"}, {"from": "items[].a"}]), "items[].v"),
+        // a list source with a target path outside a list that passes the target checks
+        (json!([{"from": "items[].a"}]), "v"),
     ] {
         let e = err(calc(sources, to_path));
         assert!(
             e.contains("rule from_other") && e.contains("calculated"),
             "{e}"
         );
+    }
+}
+
+/// A constant and a fixed entry take every form that a document can hold for the target field.
+#[test]
+fn constants_and_fixed_entries_take_the_value_forms_of_a_document() {
+    // (changes of the field demo.item.v, good values, refused values)
+    let cases: Vec<(Value, Vec<Value>, Vec<Value>)> = vec![
+        (
+            json!({"type": "s16le", "scale": 0.5, "range": {"min": 0, "max": 20}}),
+            vec![json!(10.5), json!(3), json!(20)],
+            vec![json!(20.5), json!("x")],
+        ),
+        (
+            json!({"type": "u8", "size": 1, "count": 2, "range": {"min": 0, "max": 9}}),
+            vec![json!([1, 9]), json!([])],
+            vec![json!([1, 10]), json!(1), json!("x")],
+        ),
+        (
+            json!({"zero_value": "none", "range": {"min": 1, "max": 9}}),
+            vec![json!("none"), json!(5)],
+            vec![json!(0), json!("other")],
+        ),
+        (
+            json!({"unset_value": 255, "range": {"min": 0, "max": 9}}),
+            vec![json!(255), json!(9)],
+            vec![json!(10)],
+        ),
+        (
+            json!({"type": "ascii", "empty_text": "-"}),
+            vec![json!("ab"), json!({"hex": "4142"}), Value::Null],
+            vec![json!(1), json!({"hex": "zz"}), json!({"hex": "41", "x": 1})],
+        ),
+        (
+            json!({"type": "ascii"}),
+            vec![json!("ab"), json!({"hex": "4142"})],
+            vec![Value::Null],
+        ),
+        (
+            json!({"enum": "demo.magic", "range": {"min": 0, "max": 9}}),
+            vec![json!("ONE"), json!(3)],
+            vec![json!("THREE"), json!(10)],
+        ),
+        (
+            json!({"range": {"min": 0, "max": 9}}),
+            vec![json!(1)],
+            vec![json!(true), json!("x")],
+        ),
+        (
+            json!({"type": "bytes", "size": 2}),
+            vec![json!("4142")],
+            vec![json!(true), json!(12), json!("zz"), json!("414")],
+        ),
+        (
+            json!({"type": "flag"}),
+            vec![json!(true)],
+            vec![json!("x"), json!(1)],
+        ),
+    ];
+    for (n, (change, good, bad)) in cases.iter().enumerate() {
+        let edit = |f: &mut Value| {
+            f["schema_version"] = json!("1.4.0");
+            let v = &mut f["fields"][4];
+            for (k, x) in change.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            if change.get("type").is_some_and(|t| t == "flag") {
+                v.as_object_mut().unwrap().remove("range");
+            }
+        };
+        let constant = |x: &Value| {
+            let mut r = item_rule(json!([]));
+            r["constants"] = json!([{"to": "demo.item.v", "to_path": "items[].v", "value": x}]);
+            load_list_rule_with(r, edit)
+        };
+        let fixed = |x: &Value| {
+            load_list_rule_with(
+                item_rule(json!([{"list": "items", "entry": {"index": 5, "v": x}}])),
+                edit,
+            )
+        };
+        for x in good {
+            constant(x).unwrap_or_else(|e| panic!("case {n}: constant {x}: {e}"));
+            fixed(x).unwrap_or_else(|e| panic!("case {n}: fixed {x}: {e}"));
+        }
+        for x in bad {
+            for (what, r) in [("constant", constant(x)), ("fixed", fixed(x))] {
+                let e = r.err().map(|e| e.to_string()).unwrap_or_default();
+                assert!(
+                    e.contains("rule from_other")
+                        && e.contains("not accepted by field demo.item.v"),
+                    "case {n}: {what} {x}: {e}"
+                );
+            }
+        }
     }
 }
 
