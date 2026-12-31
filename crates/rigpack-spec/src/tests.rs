@@ -1577,11 +1577,13 @@ fn fixed_entries_are_checked_against_the_record_of_the_target_list() {
             "{what}: {e}"
         );
     }
-    // a key without a spec field is left to the pack's import
-    load_list_rule(item_rule(
+    let e = err(load_list_rule(item_rule(
         json!([{"list": "items", "entry": {"index": 5, "nope": 1}}]),
-    ))
-    .expect("an unknown key loads");
+    )));
+    assert!(
+        e.contains("fixed_entries items") && e.contains("nope") && e.contains("not a field"),
+        "{e}"
+    );
     let two = json!([{"list": "items", "entry": {"index": 5, "v": 1}},
                      {"list": "items", "entry": {"index": 5, "v": 2}}]);
     let e = err(load_list_rule(item_rule(two)));

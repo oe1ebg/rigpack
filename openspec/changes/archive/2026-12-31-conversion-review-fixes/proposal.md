@@ -12,8 +12,8 @@ list with a dotted path is written at the top level of the document.
 - A mapped list over a template takes the default from the record of the target list itself (R5.10).
 - A fixed entry beyond the capacity gives one entry-dropped note (R5.12).
 - The loader refuses fixed entries with a value the field cannot hold (the unset_value is accepted; a field of a pack
-  type is left to the pack) or a number that another fixed entry has. The kit hands a key without a spec field to the
-  pack's import; the pack may check it, and a key that the pack does not know has no effect and gives no message.
+  type is left to the pack), a key that is not a field of the target list (the message names the key) or a number that
+  another fixed entry has.
   The loader also refuses calculated values with sources in different lists or a list source and a target outside a list; and
   number map ranges that overflow 64-bit integers (R5.18, text unchanged).
 - A target list with a dotted path is filled at its own place in the document.

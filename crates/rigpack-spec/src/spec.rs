@@ -2442,9 +2442,11 @@ impl Spec {
                         }
                         continue;
                     }
-                    // A key without a spec field goes to the pack's import: the pack may add keys of its own.
                     let Some(f) = fields.iter().find(|f| f.doc_key.as_deref() == Some(k)) else {
-                        continue;
+                        return bad(format!(
+                            "fixed_entries {}: the key {k} is not a field of the target list",
+                            e.list
+                        ));
                     };
                     if !self.accepts(f, v) {
                         return bad(format!(

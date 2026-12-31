@@ -263,10 +263,10 @@ Three calls of `rigpack-codec` build a file without reading a radio. They never 
     replaces it. A fixed entry beyond the capacity of the target list gives one `entry-dropped` note that names the list
     and the capacity. The loader refuses a constant that its target field does not accept, a fixed entry with a value that
     its field cannot hold (the `unset_value` of a field is accepted, and a field of a pack type that the spec cannot
-    judge is left to the pack), two fixed entries with one number, a `calculated` value whose paths are not all in one
+    judge is left to the pack), a fixed entry with a key that is not a field of the target list (the message names the
+    key), two fixed entries with one number, a `calculated` value whose paths are not all in one
     list or that has a list source and a target outside a list, and a number map range that ends beyond the 64-bit
-    integers. The kit hands a key without a spec field to the pack's import. The pack may check it. A key that the
-    pack does not know has no effect and gives no message.
+    integers.
   - `enum_fallback` (with `enum_note`) of a field mapping: the target enum name for every source value without a partner,
     with an `enum-unmapped` note.
   - `text` of a field mapping: `upper` and `charset` (the characters that stay; the loader refuses an empty set) change
