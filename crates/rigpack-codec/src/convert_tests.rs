@@ -1002,6 +1002,39 @@ fn a_mapped_list_replaces_the_template_list_and_a_missing_key_takes_the_default(
     );
 }
 
+#[test]
+fn a_mapped_entry_without_a_value_or_a_default_for_a_field_is_refused() {
+    let files = mini::edit(mini::files(), "fields.json", |f| {
+        let i = f["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|x| x["key"] == "mini.row.mode")
+            .unwrap();
+        f["fields"][i].as_object_mut().unwrap().remove("default");
+    });
+    let files = mini::edit(files, "conversion.json", |f| {
+        f["schema_version"] = json!("1.1.0");
+        let i = rule_of(f, "copy");
+        f["rules"][i]["number_map"] = rows_map(json!([{"from": 100, "count": 1, "to": 0}]));
+    });
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let template = kit
+        .parse(&mini::image("M1", [(7, 1, b'q'); 4], [9, 9, 9, 9]))
+        .unwrap();
+    let source = kit.parse(&src()).unwrap();
+    let err = kit
+        .convert(
+            &source,
+            "mini",
+            "mini_image",
+            &ConvertBase::Template(&template, &Params::new()),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("mini.row.mode"), "{err}");
+}
+
 /// A conversion of `source` over a template with entries (7, 1, q); the bytes of the four rows.
 fn rows_over_template(kit: &crate::pack::Kit, source: &[u8]) -> Vec<u8> {
     let template = kit

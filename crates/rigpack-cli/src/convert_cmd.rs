@@ -3,14 +3,14 @@
 
 use rigpack_codec::notes::convert_json;
 use rigpack_codec::yaml::sniff_document;
-use rigpack_codec::{ConvertBase, ImportOptions, PackOptions, Parsed};
+use rigpack_codec::{ConvertBase, ImportOptions, Parsed};
 
 use crate::util::{failed, known_pack, line, pack_options, params, read};
 use crate::verify::finish;
 use crate::{Call, FAILED, NOT_IMPLEMENTED};
 
 /// The input as a parsed file: a file by content, else a JSON or YAML document built first.
-fn input(call: &mut Call, path: &str, options: &PackOptions) -> Result<Parsed, u8> {
+fn input(call: &mut Call, path: &str) -> Result<Parsed, u8> {
     let bytes = read(call, path).ok_or(FAILED)?;
     let first = match call.kit.parse(&bytes) {
         Ok(p) => return Ok(p),
@@ -21,13 +21,7 @@ fn input(call: &mut Call, path: &str, options: &PackOptions) -> Result<Parsed, u
     };
     let built = call
         .kit
-        .import(
-            &doc,
-            &ImportOptions {
-                options: options.clone(),
-                ..ImportOptions::default()
-            },
-        )
+        .import(&doc, &ImportOptions::default())
         .map_err(|e| failed(call, path, &e))?;
     call.kit.parse(&built).map_err(|e| failed(call, path, &e))
 }
@@ -52,7 +46,7 @@ pub(crate) fn convert(call: &mut Call) -> u8 {
         Ok(o) => o,
         Err(c) => return c,
     };
-    let source = match input(call, &path, &options) {
+    let source = match input(call, &path) {
         Ok(p) => p,
         Err(c) => return c,
     };
