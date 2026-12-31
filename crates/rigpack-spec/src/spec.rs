@@ -21,9 +21,7 @@ use crate::dependencies::DependencyDef;
 use crate::error::{Error, Result};
 use crate::masks::MaskDef;
 use crate::schema;
-use crate::tables::{
-    check_list_rule_versions, refuse_unrun_id_key, DerivedDef, Identity, RefDef, TableDef,
-};
+use crate::tables::{check_list_rule_versions, DerivedDef, Identity, RefDef, TableDef};
 
 // ---------------------------------------------------------------------------------------------- fields.json
 
@@ -1310,7 +1308,6 @@ impl Spec {
                 .map(|x| x.key.as_str()),
         )?;
         check_list_rule_versions(need("fields.json")?, &f.schema_version)?;
-        refuse_unrun_id_key(need("fields.json")?)?;
         let info: VersionInfo = parse_file("version.json", need("version.json")?)?;
         if info.spec_version != f.spec_version {
             return Err(Error::Spec(format!(
@@ -2153,8 +2150,21 @@ impl Spec {
             return true;
         }
         let in_range = |v: &Value| match (f.scale.as_ref(), v) {
-            (Some(Scale::Half), Value::Number(n)) => n.as_f64().is_some_and(|x| f.inside_range(x)),
-            (_, Value::Number(n)) => n.as_i64().is_some_and(|x| f.inside_range(x as f64)),
+            (Some(Scale::Half), Value::Number(n)) => n.as_f64().is_some_and(|x| {
+                // value minus bias must be a multiple of the scale 0.5
+                let d = (x - f.bias.unwrap_or(0) as f64) * 2.0;
+                f.inside_range(x) && (d - d.round()).abs() < 1e-9
+            }),
+            (scale, Value::Number(n)) => n.as_i64().is_some_and(|x| {
+                let step = match scale {
+                    Some(Scale::Int(s)) => *s,
+                    _ => 1,
+                };
+                let exact = x
+                    .checked_sub(f.bias.unwrap_or(0))
+                    .is_some_and(|d| step != 0 && d % step == 0);
+                exact && f.inside_range(x as f64)
+            }),
             _ => false,
         };
         let numeric = |t: &str| {
@@ -2185,10 +2195,11 @@ impl Spec {
             return in_range(v);
         }
         if let Some(e) = f.enum_key.as_deref() {
-            return match v {
-                Value::String(n) => self.enum_code(e, n).is_some(),
-                _ => in_range(v),
-            };
+            // an enum name is accepted; any other form follows the type of the field below (a number type
+            // returned above)
+            if v.as_str().is_some_and(|n| self.enum_code(e, n).is_some()) || in_range(v) {
+                return true;
+            }
         }
         match f.ty.as_str() {
             "ascii" | "utf8" | "utf16le" | "utf16be" => match v {
@@ -2512,13 +2523,30 @@ impl Spec {
                         continue;
                     }
                     // A key without a spec field goes to the pack's import: the pack may add keys of its own.
-                    let Some(f) = fields.iter().find(|f| f.doc_key.as_deref() == Some(k)) else {
+                    // The fields of a named sub-record have their keys inside it: a top-level key is not theirs.
+                    let named: Vec<&str> = fields
+                        .iter()
+                        .filter(|f| f.ty == "record" && f.doc_key.is_some())
+                        .filter_map(|f| f.element.as_deref())
+                        .collect();
+                    let mut own = fields
+                        .iter()
+                        .filter(|f| f.doc_key.as_deref() == Some(k))
+                        .filter(|f| !named.contains(&f.record.as_str()))
+                        .peekable();
+                    let Some(first) = own.peek().copied() else {
                         continue;
                     };
-                    if !self.accepts(f, v) {
+                    // the parts of one text share the key: a text is the value of all parts
+                    let parts =
+                        own.clone().count() > 1 && own.clone().all(|f| f.doc_part.is_some());
+                    if parts && v.is_string() {
+                        continue;
+                    }
+                    if !own.any(|f| self.accepts(f, v)) {
                         return bad(format!(
                             "fixed_entries {}: the value at {k} is not accepted by field {}",
-                            e.list, f.key
+                            e.list, first.key
                         ));
                     }
                 }

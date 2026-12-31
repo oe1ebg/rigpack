@@ -60,11 +60,14 @@ fn targets<'a>(spec: &'a Spec, doc: &Value) -> Vec<Target<'a>> {
             continue;
         };
         let name_key = nf.doc_key.clone().unwrap_or_default();
-        let id_key = t
-            .id_field
-            .as_deref()
-            .and_then(|k| spec.field(k))
-            .and_then(|f| f.doc_key.clone());
+        let id_key = match &t.id_key {
+            Some(k) => Some(k.key.clone()),
+            None => t
+                .id_field
+                .as_deref()
+                .and_then(|k| spec.field(k))
+                .and_then(|f| f.doc_key.clone()),
+        };
         out.push(Target {
             reference: r,
             table: t,

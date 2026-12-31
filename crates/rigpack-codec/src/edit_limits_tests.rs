@@ -521,6 +521,93 @@ fn a_second_region_with_a_count_gives_the_list_no_capacity() {
     assert_eq!(lists.limits, None);
 }
 
+/// Two tables that name the record of the rows (ADR 0059): no place is the own place of either of them, whatever the
+/// counts of the places are. The path `quick` selects no place, so neither table has a capacity from the file, and an
+/// add to the rows is applied. A list that does not fit gives an error and no bytes.
+#[test]
+fn two_tables_of_one_record_have_no_capacity_from_the_file() {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([
+        marked(
+            json!({"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position"})
+        ),
+        marked(
+            json!({"key": "t.quick", "path": "quick", "record": "mini.row", "identity": "position"})
+        )
+    ]);
+    let tail = &mut f["regions"][2];
+    tail["kind"] = json!("decoded");
+    tail["record"] = json!("mini.row");
+    tail["count"] = json!(1);
+    tail.as_object_mut().unwrap().remove("fill");
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let parsed = kit.parse(&rows_image(0xFF)).unwrap();
+    let (pack, _) = kit.format_of(&parsed).unwrap();
+    for key in ["t.rows", "t.quick"] {
+        let t = pack.spec().table(key).unwrap();
+        assert_eq!(
+            super::file_capacity(&kit, &parsed, pack.spec(), t).unwrap(),
+            None,
+            "{key}"
+        );
+        assert_eq!(pack.spec().common_stored_count_of_table(t), None, "{key}");
+    }
+    assert!(matches!(
+        kit.edit(&parsed, &add_one()).unwrap(),
+        crate::edit::EditOutcome::Applied(_)
+    ));
+    let list = crate::edit_api::channels_get(&kit, &parsed, "t.rows").unwrap();
+    assert_eq!(list.limits, None);
+    let full = kit.parse(&rows_image(b'd')).unwrap();
+    assert!(kit.edit(&full, &add_one()).is_err());
+}
+
+/// A path that selects a place keeps that place as the own place of its table, also when another table names the
+/// record: the table `t.quick` keeps its limit of 1.
+#[test]
+fn a_place_that_the_path_selects_stays_the_own_place() {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([
+        marked(
+            json!({"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position"})
+        ),
+        marked(
+            json!({"key": "t.quick", "path": "quick.rows", "record": "mini.row", "identity": "position"})
+        )
+    ]);
+    let tail = &mut f["regions"][2];
+    tail["kind"] = json!("decoded");
+    tail["record"] = json!("mini.quick");
+    tail["count"] = json!(1);
+    tail.as_object_mut().unwrap().remove("fill");
+    f["records"]
+        .as_array_mut()
+        .unwrap()
+        .push(marked(json!({"key": "mini.quick", "name": "Q", "size": 4})));
+    f["fields"].as_array_mut().unwrap().push(marked(
+        json!({"key": "mini.quick.rows", "record": "mini.quick", "offset": 0, "size": 4, "count": 1,
+            "type": "record", "element": "mini.row", "doc_key": "rows", "kind": "decoded"}),
+    ));
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let parsed = kit.parse(&rows_image(0xFF)).unwrap();
+    let (pack, _) = kit.format_of(&parsed).unwrap();
+    let quick = pack.spec().table("t.quick").unwrap();
+    assert_eq!(pack.spec().common_stored_count_of_table(quick), Some(1));
+    let rows = pack.spec().table("t.rows").unwrap();
+    assert_eq!(
+        super::file_capacity(&kit, &parsed, pack.spec(), rows).unwrap(),
+        None
+    );
+    assert!(matches!(
+        kit.edit(&parsed, &add_one()).unwrap(),
+        crate::edit::EditOutcome::Applied(_)
+    ));
+}
+
 /// A list that does not fit gives an error and no bytes.
 #[test]
 fn an_add_to_a_full_list_without_a_known_capacity_builds_nothing() {
@@ -651,4 +738,134 @@ fn the_four_doc_keys_of_a_counted_list_give_the_same_tail() {
         results.push([one, three, deleted]);
     }
     assert!(results.windows(2).all(|w| w[0] == w[1]), "{results:?}");
+}
+
+/// A table row with a list of member records: each member holds a reference `to` and a tag with a prefixed doc_key.
+fn held_records(kind_key: &str) -> &'static Spec {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    let records = f["records"].as_array_mut().unwrap();
+    for (key, size) in [("mini.holder", 3), ("mini.member", 2)] {
+        records.push(marked(json!({"key": key, "name": "R", "size": size})));
+    }
+    let fields = f["fields"].as_array_mut().unwrap();
+    for v in [
+        json!({"key": "mini.holder.n", "record": "mini.holder", "offset": 2, "size": 1, "type": "u8"}),
+        json!({"key": "mini.holder.m", "record": "mini.holder", "offset": 0, "size": 2, "count": 1,
+            "type": "record", "element": "mini.member", "doc_key": "m"}),
+        json!({"key": "mini.member.to", "record": "mini.member", "offset": 0, "size": 1, "type": "u8",
+            "doc_key": "to"}),
+        json!({"key": "mini.member.kind", "record": "mini.member", "offset": 1, "size": 1, "type": "u8",
+            "doc_key": kind_key}),
+    ] {
+        let mut v = marked(v);
+        v["kind"] = json!("decoded");
+        fields.push(v);
+    }
+    f["tables"] = json!([
+        marked(
+            json!({"key": "t.rows", "path": "a", "record": "mini.holder", "identity": "position"})
+        ),
+        marked(json!({"key": "t.x", "path": "x", "record": "mini.row", "identity": "position"})),
+    ]);
+    f["references"] = json!([marked(
+        json!({"key": "r.to", "field": "mini.member.to", "path": "a.*.m.*.to", "table": "t.x",
+            "on_delete": "refuse"})
+    )]);
+    mini::spec(files).expect("loads")
+}
+
+/// A record that a field with a doc_key holds is no settings record (ADR 0057): the reference checks apply to its
+/// members, whatever prefix the doc_key of a member field has.
+#[test]
+fn a_record_held_by_a_field_with_a_doc_key_is_not_a_settings_record() {
+    for kind in ["settings.kind", "kind"] {
+        let spec = held_records(kind);
+        assert!(!spec.is_settings_record("mini.member"), "{kind}");
+        let loc = Locator::new(spec, &[]);
+        let doc = json!({"x": [{}, {}], "a": [{"m": [{"to": 1, "kind": 0}]}]});
+        // a set of `to` to an entry that is not live is refused
+        let values = json!({"m": [{"to": 5, "settings": {"kind": 0}}]});
+        let values = values.as_object().unwrap();
+        let rules: Vec<String> =
+            crate::edit_api::dangling(spec, &doc, &loc, "mini.holder", 0, "a.0", values, values)
+                .unwrap()
+                .into_iter()
+                .map(|f| f.rule)
+                .collect();
+        assert_eq!(rules, ["r.to"], "{kind}");
+        // the delete of an entry that a member names is refused
+        let edit = Edit::Delete {
+            table: "t.x".into(),
+            index: 1,
+        };
+        let (_, found) = apply(spec, doc, &edit);
+        assert_eq!(found.len(), 1, "{kind}: {found:?}");
+        assert_eq!(found[0].0, "dangling-reference", "{kind}");
+    }
+}
+
+/// A list with the numbers 0 to 2 (`id_key`) and a reference whose none value is 0 (ADR 0059).
+fn numbered_spec() -> &'static Spec {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.5.0");
+    let records = f["records"].as_array_mut().unwrap();
+    records.push(marked(
+        json!({"key": "mini.member", "name": "R", "size": 1}),
+    ));
+    let mut v = marked(
+        json!({"key": "mini.member.to", "record": "mini.member", "offset": 0, "size": 1,
+        "type": "u8", "doc_key": "to"}),
+    );
+    v["kind"] = json!("decoded");
+    f["fields"].as_array_mut().unwrap().push(v);
+    f["tables"] = json!([marked(
+        json!({"key": "t.nums", "path": "nums", "record": "mini.row", "identity": "id",
+            "id_key": {"key": "slot", "min": 0, "max": 2}})
+    )]);
+    f["references"] = json!([marked(
+        json!({"key": "r.n", "field": "mini.member.to", "path": "to", "table": "t.nums", "none": [0],
+            "on_delete": "refuse"})
+    )]);
+    mini::spec(files).expect("loads")
+}
+
+/// The kit chooses the smallest free number that is no none value of a reference; an explicit number needs only to be
+/// free: with the numbers 1 and 2 in use, an add without a number gives table-full and an add of 0 is applied.
+#[test]
+fn the_kit_skips_the_none_value_of_a_reference_and_an_explicit_number_does_not() {
+    let spec = numbered_spec();
+    let loc = Locator::new(spec, &[]);
+    let doc = json!({"nums": [{"slot": 1}, {"slot": 2}], "to": 1});
+    let add = |entry: Value| {
+        let mut e = Engine::new(spec, doc.clone(), &loc);
+        e.apply(&Edit::Add {
+            table: "t.nums".into(),
+            at: None,
+            entry,
+        })
+        .map(|_| (found(&e), e.doc))
+    };
+    let (findings, _) = add(json!({})).unwrap();
+    assert_eq!(findings[0].0, "table-full");
+    let (findings, doc) = add(json!({"slot": 0})).unwrap();
+    assert!(findings.is_empty());
+    assert_eq!(doc["nums"].as_array().unwrap().len(), 3);
+    assert!(add(json!({"slot": 1})).is_err());
+    assert!(add(json!({"slot": 3})).is_err());
+    // an entry outside the range is no used place
+    let mut e = Engine::new(
+        spec,
+        json!({"nums": [{"slot": 9}, {"slot": 1}, {"slot": 2}]}),
+        &loc,
+    );
+    e.apply(&Edit::Add {
+        table: "t.nums".into(),
+        at: None,
+        entry: json!({"slot": 0}),
+    })
+    .unwrap();
+    assert!(e.findings.is_empty());
 }

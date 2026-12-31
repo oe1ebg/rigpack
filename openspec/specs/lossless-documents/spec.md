@@ -104,7 +104,7 @@ Tests: packs/toyclone/tests/integration/main.rs, packs/toypacket/tests/integrati
 - **THEN** the built file differs from the original only in that value
 
 ### Requirement: R5.10 A conversion maps list numbers
-A rule SHALL hold one number map per source list. The map SHALL run before the acceptance checks and number each kept entry. The target list SHALL hold the mapped entries in ascending order, with no empty entries. Over a template, a mapped list SHALL replace the template's list, and a key without a value SHALL take the default of the target list's own record.
+A rule SHALL be able to hold one number map per source list. The map SHALL run before the acceptance checks and number each kept entry. The target list SHALL hold the mapped entries in ascending order, with no empty entries. Over a template, a mapped list SHALL replace the template's list, and a key without a value SHALL take the default of the target record.
 
 Tests: crates/rigpack-codec/src/convert_tests.rs, crates/rigpack-spec/src/tests.rs, packs/toyclone/tests/integration/convert.rs
 
@@ -142,7 +142,7 @@ Tests: crates/rigpack-codec/src/convert_tests.rs, packs/toyclone/tests/integrati
 - **THEN** the conversion gives one entry-dropped note, from the first check in rule order
 
 ### Requirement: R5.12 A conversion gives fixed values and fixed entries
-A rule SHALL give fixed values for keys of every converted entry of a target list or for single paths, and fixed entries for a target list. A mapped value SHALL replace a constant, and a mapped entry SHALL replace a fixed entry with its number. A constant SHALL win over the defaults and the template, and fill only converted entries. A fixed entry beyond the capacity SHALL be dropped with one note.
+A rule SHALL be able to give fixed values for keys of converted entries or for single paths, and fixed entries for a target list. A mapped value SHALL replace a constant, and a mapped entry a fixed entry with its number. A constant SHALL win over the defaults and the template and fill only converted entries. A fixed entry beyond the capacity SHALL be dropped with one note.
 
 Tests: crates/rigpack-codec/src/convert_tests.rs, packs/toyclone/tests/integration/convert.rs
 
@@ -177,7 +177,7 @@ Tests: crates/rigpack-codec/src/convert_tests.rs, packs/toyclone/tests/integrati
 - **THEN** the conversion gives one text-charset note and one text-truncated note
 
 ### Requirement: R5.15 A target integer can be calculated
-A target integer SHALL be able to come from the first applicable source in an ordered list of sources. A source is a field, or a field plus or minus a second field or a constant, with an optional selector field for the sign. The result SHALL go through the target range.
+A target integer SHALL be able to come from the first applicable source of an ordered list: a field, or a field plus or minus a second field or a constant, with an optional selector field for the sign. Operands SHALL come from one list: a field of the source, a whole number and a path outside a source list. The result SHALL go through the rule of R5.19.
 
 Tests: crates/rigpack-codec/src/convert_tests.rs, packs/toyclone/tests/integration/convert.rs
 
@@ -216,7 +216,7 @@ Tests: crates/rigpack-codec/src/convert_tests.rs, packs/toyclone/tests/integrati
 - **THEN** it is a request error that names the option
 
 ### Requirement: R5.18 The loader checks the new conversion parts
-The loader SHALL refuse a conversion rule whose new parts are inconsistent, with an error that names the rule key, and a new property of conversion schema 1.1.0 in a file that declares schema 1.0.x. A rule that is valid under 1.0.0 SHALL convert as before.
+The loader SHALL refuse a conversion rule whose new parts are inconsistent, with an error that names the rule key, and a new property of conversion schema 1.1.0 in a file that declares schema 1.0.x. A rule that is valid under 1.0.0 SHALL convert as before, except for the rounding and limit rule of R5.19.
 
 Tests: crates/rigpack-spec/src/tests.rs, packs/toyclone/tests/integration/convert.rs
 
@@ -227,3 +227,37 @@ Tests: crates/rigpack-spec/src/tests.rs, packs/toyclone/tests/integration/conver
 #### Scenario: An old file
 - **WHEN** a file that declares schema 1.0.0 holds a property of schema 1.1.0
 - **THEN** it does not load and the error names the rule and the property
+
+### Requirement: R5.19 A converted number is a step of the target field and inside its range
+A number that a mapping or a calculated value writes to a number field SHALL be a step of the target scale, counted from its bias, and inside its range, whatever the schema version of the rule file. A value between two steps SHALL take the nearest step at or below it, else the lowest step at or above the minimum. A change SHALL give one out-of-range note with the source value and the result.
+
+Tests: crates/rigpack-codec/src/convert_tests.rs, packs/toyclone/tests/integration/convert.rs
+
+#### Scenario: A value between two steps
+- **WHEN** a source value of 10.5 goes to a target field of whole steps
+- **THEN** the result is 10 and the conversion gives one out-of-range note with 10.5 and 10 whose text does not say that the value is outside the range
+
+#### Scenario: A minimum that is not a step
+- **WHEN** a field has steps of 10 and the minimum 5, and the source value is 7
+- **THEN** the result is 10 and the conversion gives one note
+
+#### Scenario: A maximum that is not a step
+- **WHEN** a field has steps of 10 and the maximum 25, and the source value is 30
+- **THEN** the result is 20 and the one note holds 30
+
+#### Scenario: A bias
+- **WHEN** a field has the scale 5 and the bias 2, and the source value is 14
+- **THEN** the result is 12 and the conversion gives one note
+
+#### Scenario: Other values and the unset value
+- **WHEN** a source value is not set, a number is for a field of a pack type, or a value is a constant, a fixed entry, a default, a template value or an enum value
+- **THEN** the unset source gives the `unset_value` of the target with no note, the pack type is not rounded, and the other values are not changed by this rule
+
+#### Scenario: The note of a secret field and the whole number
+- **WHEN** a value of a secret field is limited, or a result is a whole number
+- **THEN** the note holds no value, and the number is an integer in the result and the note (11, not 11.0)
+
+#### Scenario: Any schema version
+- **WHEN** a rule file declares schema 1.0.0 and maps 10.5 between two fields with the scale 0.5
+- **THEN** the result is 10.5 and no note is given
+

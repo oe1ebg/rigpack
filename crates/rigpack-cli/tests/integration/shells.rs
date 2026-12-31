@@ -383,7 +383,7 @@ fn every_api_edit_case_gives_the_recorded_bytes_or_refusal_through_the_cli() {
             );
         }
     }
-    assert_eq!(n, 74, "every case ran");
+    assert_eq!(n, 85, "every case ran");
 }
 
 #[test]
@@ -458,7 +458,10 @@ fn the_get_actions_of_both_packs_follow_their_schemas() {
             let teams = s(&root(pack).join("files/image_d_teams.tpimg"));
             // the dual rows live in their own file
             let dual = s(&root(pack).join("files/dual_a.tpd"));
+            // the numbered places live in their own file
+            let numbered = s(&root(pack).join("files/numbered_a.tpq"));
             let file = match list {
+                "tp.numbered" => &numbered,
                 "tp.dual_rows" => &dual,
                 "tp.groups" => &named,
                 "tp.marks" | "tp.spots" | "tp.crews" => &tagged,

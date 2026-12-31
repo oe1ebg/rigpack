@@ -241,7 +241,11 @@ Three calls of `rigpack-codec` build a file without reading a radio. They never 
   a mapping with both `multiply` and `multiply_param`, a param that no mapping uses and `min` above `max`; each error
   names the rule. Toyclone's rule `image_scaled` shows it.
   Conversion schema 1.1.0 (issue 516, ADR 0058) adds optional parts. A new property in a file that declares schema 1.0.x
-  is refused, and a rule that is valid under 1.0.0 converts as before.
+  is refused, and a rule that is valid under 1.0.0 converts as before, except for the rounding and limit rule below.
+  A number that a mapping or a calculated value writes to a number field is a value on a step of the field (its scale
+  counted from its bias) and inside its range, under every schema version (R5.19): a value between two steps takes the
+  nearest step at or below, then the range limits apply, with one `out-of-range` note. A field of a pack type is not
+  rounded. The loader refuses a number in a constant or a fixed entry that the field cannot store exactly.
   - `number_map` (a list, one map per source list): `list`, `source_key`, `target_key` and `ranges` (`from`, `count` of 1
     or more, `to`), and an optional `note`. The map runs before the `filters`. An entry outside every range or without a
     number is dropped with an `entry-dropped` note. When two entries have one target number, the first one stays. The
@@ -1450,9 +1454,14 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   liveness bitmap (`live`, a document path) says which are in use; a delete clears the bit and leaves the record as a
   stale slot. `id`: a reference holds the value of an integer field (`id_field`); inserts, deletes and moves never
   change it. An add without an id gets the smallest unused id above every `none` value; a duplicate id is invalid.
-  Fields schema 1.5.0 also declares `id_key` (`key`, `min`, `max`) of an `id` table, for a list whose numbers the format
-  gives and no field holds. The kit does not run it yet: the loader refuses a table that has it and names the table (issue
-  526).
+  Fields schema 1.5.0 also declares `id_key` (`key`, `min`, `max`, both inclusive) of an `id` table, for a list whose
+  numbers the format gives and no field of the record holds (ADR 0059). A table declares exactly one of `id_field` and
+  `id_key`. The loader refuses, and names the table and the property, an `id_key` beside an `id_field`, without either
+  on an `id` table, on another identity, with `min` above `max`, with a negative `min`, with an empty key or a key with a
+  dot, with the key `index` or the doc_key of a field of the record, with a `capacity`, and in a fields file below
+  schema 1.5.0. A `sort` rule may name the key. Changing a table from `position` to `id` with `id_key` changes what
+  `slot` and `at` mean: they are the number. The import of the format takes the number from the `id_key` before any key
+  that the format derives from it (a label, for example).
 - **References.** A referrer is a scalar, a list of values or a bitmap (the document lists its set bits). `path` may
   use `*` for the elements of a list. `none` and `keep` values are never renumbered.
 - **Delete policies.** `refuse` (a `dangling-reference` finding per referrer), `clear`, `drop` (counted lists and
@@ -1968,6 +1977,17 @@ step). What `at` and `to` mean depends on the identity of the table:
   assigns the smallest unused id, also in a list sorted by its own id field, where the sorted place follows from that id.
   A requested id of an add or a duplicate must lie in the declared range of the id field. An id names an entry, not its
   order, so a move is a request error.
+- **Id list with `id_key`.** The number is in the range and not in use, else the call is a request error that names the
+  list, the number and the range. `channels_add` takes it from `at`, else from the value under the key, else the kit
+  chooses the smallest free number that is no `none` value of a reference (none: `table-full`). `channels_duplicate`
+  takes it from `at`, else the kit chooses. A `channels_set` that creates an entry takes it from `slot`. `Edit::Add` takes
+  it from the entry under the key, and its `at` is a place in the list, never the number. A value under the key that is no
+  integer, or that differs from `at` or `slot`, is a request error. A move is a request error, a delete keeps the other
+  numbers, and an entry with a number outside the range is no used place. The returned document is the document of the
+  returned file, so a derived label is in it. `slot` is the number and the capacity is the size of the range.
+- **Own place of a list.** When the table path selects no place of the record, a remaining place is the own place of
+  the table only when no other table names the record, also when several places have the same count (ADR 0059). A table
+  without an own place has no capacity from the file; a declared `capacity` is its limit.
 - **Request errors and refusals.** A place that is negative, out of range or in use, an unknown or read-only key and a
   missing value without a default are request errors. A reference to an entry that is not live is refused with
   `dangling-reference`, a field whose condition does not hold with `field-not-editable`.

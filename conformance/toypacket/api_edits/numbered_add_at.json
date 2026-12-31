@@ -1,0 +1,22 @@
+{
+ "base": "files/numbered_a.tpq",
+ "call": {
+  "at": 4,
+  "fn": "channels_add",
+  "list": "tp.numbered",
+  "values": {
+   "freq": 400
+  }
+ },
+ "covers": [
+  "add",
+  "id-key"
+ ],
+ "description": "An add at the number 4: the entry is placed by its number and its label is the one of 4.",
+ "name": "numbered_add_at",
+ "outcome": {
+  "file": "numbered_add_at.tpq",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

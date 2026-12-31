@@ -1,0 +1,24 @@
+{
+ "base": "files/numbered_a.tpq",
+ "covers": [
+  "add",
+  "id-key"
+ ],
+ "description": "An add of the entry 4 to the list: the file places it by its number.",
+ "edits": [
+  {
+   "entry": {
+    "freq": 400,
+    "slot": 4
+   },
+   "op": "add",
+   "table": "tp.numbered"
+  }
+ ],
+ "name": "numbered_edit_add",
+ "outcome": {
+  "file": "numbered_edit_add.tpq",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

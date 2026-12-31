@@ -63,3 +63,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0056](0056-driver-pack-spec-method.md) | DriverPack has a required spec() method and the driver checks the model status | proposed | 2026-12-29 |
 | [0057](0057-list-capacity-from-its-own-place.md) | List capacity from the list's own place, settings named by their path | accepted (owner, 2026-12-29) | 2026-12-29 |
 | [0058](0058-conversion-between-different-channel-lists.md) | Conversion between radios whose channel lists differ | proposed | 2026-12-30 |
+| [0059](0059-list-number-from-the-format-and-shared-records.md) | A list number that the format gives, and no list limit from a shared place | proposed | 2026-12-31 |

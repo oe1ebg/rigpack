@@ -22,7 +22,7 @@ static BOTH: Kit = Kit::new(&[&TOYCLONE, &TOYPACKET]).with_seed_source(&SEEDS);
 /// The packs of the kit: id and the extensions of its byte files.
 const PACKS: [(&str, &[&str]); 2] = [
     ("toyclone", &["tcimg", "tcx", "tcb", "tcl", "tcn"]),
-    ("toypacket", &["tpimg", "tpc", "tps", "tpn", "tpk"]),
+    ("toypacket", &["tpimg", "tpc", "tps", "tpn", "tpk", "tpq"]),
 ];
 
 fn conformance() -> PathBuf {

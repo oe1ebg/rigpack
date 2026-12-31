@@ -485,8 +485,19 @@ impl Kit {
             Error::Request(format!("table {table}: the edited document does not build"))
         })?;
         notes.insert(0, format!("{} edit(s) applied", edits.len()));
+        // a format that gives an entry its number derives more of it (a label): the document is the file's own
+        let numbered_add = edits.iter().any(|e| {
+            matches!(e, Edit::Add { table, .. }
+                if spec.table(table).is_some_and(|t| t.id_key.is_some()))
+        });
+        let document = if numbered_add {
+            self.parse(&bytes)?
+                .export(crate::document::ExportOptions::default())?
+        } else {
+            engine.doc
+        };
         Ok(EditOutcome::Applied(Applied {
-            document: engine.doc,
+            document,
             bytes,
             notes,
         }))

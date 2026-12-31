@@ -1,0 +1,9 @@
+{
+ "base": "numbered_a",
+ "case": "numbered_a",
+ "findings": [],
+ "format": "tp_numbered",
+ "input": "file",
+ "mutation": "none",
+ "schema_version": "1.0.0"
+}

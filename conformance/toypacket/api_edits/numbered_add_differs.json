@@ -1,0 +1,23 @@
+{
+ "base": "files/numbered_a.tpq",
+ "call": {
+  "at": 4,
+  "fn": "channels_add",
+  "list": "tp.numbered",
+  "values": {
+   "freq": 700,
+   "slot": 3
+  }
+ },
+ "covers": [
+  "add",
+  "id-key"
+ ],
+ "description": "An add at 4 with the number 3 in the values is refused.",
+ "name": "numbered_add_differs",
+ "outcome": {
+  "error": "request",
+  "kind": "error"
+ },
+ "schema_version": "1.0.0"
+}

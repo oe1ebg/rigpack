@@ -46,6 +46,9 @@ pub(crate) fn file_capacity(
     if t.identity == Identity::Slot {
         return Ok(None);
     }
+    if let Some(k) = &t.id_key {
+        return Ok(Some(k.size()));
+    }
     if let Some(c) = &t.capacity {
         return Ok(c.for_model(parsed.detected().model.as_deref()));
     }

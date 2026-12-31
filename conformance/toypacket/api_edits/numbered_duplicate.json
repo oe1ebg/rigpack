@@ -1,0 +1,20 @@
+{
+ "base": "files/numbered_a.tpq",
+ "call": {
+  "at": 6,
+  "fn": "channels_duplicate",
+  "list": "tp.numbered",
+  "slot": 2
+ },
+ "covers": [
+  "duplicate",
+  "id-key"
+ ],
+ "description": "A duplicate of 2 takes the number 6, and the label of 6.",
+ "name": "numbered_duplicate",
+ "outcome": {
+  "file": "numbered_duplicate.tpq",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

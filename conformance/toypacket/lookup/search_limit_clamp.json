@@ -218,6 +218,12 @@
     },
     {
      "dictionary": "toypacket/fields",
+     "doc": "Derived by the format from the number of the place.",
+     "key": "tp.num_place.label",
+     "section": "fields"
+    },
+    {
+     "dictionary": "toypacket/fields",
      "doc": "The raw image of the made-up TP-1: a header, a directory of tables and the tables. Offsets, record sizes and counts of the tables are read from the directory at run time.",
      "key": "tp_image",
      "section": "formats"
@@ -250,6 +256,12 @@
      "dictionary": "toypacket/fields",
      "doc": "Made up: a header, two settings with a prefixed and a grouped doc_key (the document path of each begins with settings), four rows of one record and, in a second region, the same record once more (a home row). The list of rows has no capacity of its own.",
      "key": "tp_dual",
+     "section": "formats"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Made up: a header, one setting that holds the number of a place, and six places numbered 1 to 6. The file stores no number: the place gives it. The document lists only the used places, each with its number (id_key slot), and the label of a place is derived from its number.",
+     "key": "tp_numbered",
      "section": "formats"
     },
     {
@@ -296,6 +308,12 @@
     },
     {
      "dictionary": "toypacket/fields",
+     "doc": "Number of a place; a delete of the place is refused.",
+     "key": "tp.num_pick",
+     "section": "references"
+    },
+    {
+     "dictionary": "toypacket/fields",
      "doc": "The image, compressed and obfuscated.",
      "key": "tp_container.body",
      "section": "regions"
@@ -320,8 +338,26 @@
     },
     {
      "dictionary": "toypacket/fields",
+     "doc": "Decoded into the document root: the doc_key of each field has the prefix settings.",
+     "key": "tp_numbered.settings",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Six places, numbered 1 to 6 by their position. A place of zero bytes is empty. The file stores no number.",
+     "key": "tp_numbered.places",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toypacket/fields",
      "doc": "Dual rows, named by position. Their record is stored a second time in the home region, so no capacity follows from the layout.",
      "key": "tp.dual_rows",
+     "section": "tables"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Numbered places: the file stores no number, the format gives each entry its number under slot.",
+     "key": "tp.numbered",
      "section": "tables"
     },
     {
@@ -817,8 +853,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 133,
-   "total": 133
+   "shown": 139,
+   "total": 139
   }
  },
  "name": "search_limit_clamp",

@@ -1647,3 +1647,199 @@ fn the_last_number_of_a_range_maps_and_the_next_is_outside_also_at_the_ends_of_t
     });
     assert!(convert_defaults(&kit, &src()).is_ok());
 }
+
+/// A kit of the target `mini` and the source pack `mini2`, whose header level field has the given changes, and the
+/// converted bytes and notes of an image whose level byte is `raw`. `edit` changes the rule `from_mini2`.
+fn level_convert(
+    source_level: Value,
+    target_level: Value,
+    raw: u8,
+    edit: impl FnOnce(&mut Value),
+) -> (Vec<u8>, Vec<Note>) {
+    // `edit` changes the rule `from_mini2`
+    let with_level = |change: Value| {
+        mini::edit(mini::files(), "fields.json", |f| {
+            let v = f["fields"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|x| x["key"] == "mini.header.level")
+                .unwrap();
+            for (k, x) in change.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            if change.get("unset_value").is_some() {
+                f["schema_version"] = json!("1.4.0");
+            }
+        })
+    };
+    let target_files = mini::edit(with_level(target_level), "conversion.json", |f| {
+        let i = rule_of(f, "from_mini2");
+        edit(&mut f["rules"][i]);
+        if f["rules"][i].get("calculated").is_some() {
+            f["schema_version"] = json!("1.1.0");
+        }
+    });
+    let p2 = mini::pack("mini2", with_level(source_level));
+    let kit = mini::kit(vec![mini::pack("mini", target_files), p2]);
+    let mut bytes = src();
+    bytes[4] = raw;
+    let f = p2.formats()[0];
+    let source = f.parse(f.detect(&bytes).unwrap(), &bytes).unwrap();
+    let p = params();
+    kit.convert(&source, "mini", "mini_image", &defaults(&p))
+        .unwrap()
+}
+
+fn range_notes(notes: &[Note]) -> Vec<&Note> {
+    notes
+        .iter()
+        .filter(|n| n.code == code::OUT_OF_RANGE && n.path == "header.level")
+        .collect()
+}
+
+fn half() -> Value {
+    json!({"type": "s8", "scale": 0.5, "default": 0, "range": {"min": 0, "max": 100}})
+}
+
+#[test]
+fn a_number_on_a_step_is_kept_and_one_between_two_steps_takes_the_step_at_or_below() {
+    // 10.5 between two fields of scale 0.5, in a rule file that declares schema 1.0.0: kept, no note
+    let (bytes, notes) = level_convert(half(), half(), 21, |_| {});
+    assert_eq!(bytes[4], 21);
+    assert!(range_notes(&notes).is_empty());
+    // to whole steps: 10, one note with 10.5 and 10
+    let (bytes, notes) = level_convert(
+        half(),
+        json!({"default": 0, "range": {"min": 0, "max": 100}}),
+        21,
+        |_| {},
+    );
+    assert_eq!(bytes[4], 10);
+    let n = range_notes(&notes);
+    assert_eq!(n.len(), 1);
+    assert_eq!((&n[0].from, &n[0].to), (&json!(10.5), &json!(10)));
+    assert!(
+        !n[0].text.contains("outside the target range"),
+        "{}",
+        n[0].text
+    );
+    // -2.5 gives -3
+    let (fit_to, _) = fit(
+        &serde_json::from_value(
+            json!({"key": "k", "record": "r", "offset": 0, "size": 1, "type": "s8",
+            "kind": "decoded"}),
+        )
+        .unwrap(),
+        -2.5,
+    );
+    assert_eq!(fit_to, -3.0);
+}
+
+#[test]
+fn a_value_between_steps_follows_the_minimum_the_maximum_and_the_bias() {
+    let tens =
+        |min: i64, max: i64| json!({"scale": 10, "default": 10, "range": {"min": min, "max": max}});
+    let one = |n: &[&Note]| (n[0].from.clone(), n[0].to.clone());
+    // steps of 10, minimum 5: 7 gives 10, one note
+    let (bytes, notes) = level_convert(
+        json!({"range": {"min": 0, "max": 100}}),
+        tens(5, 100),
+        7,
+        |_| {},
+    );
+    assert_eq!(bytes[4], 1);
+    let n = range_notes(&notes);
+    assert_eq!((n.len(), one(&n)), (1, (json!(7), json!(10))));
+    // steps of 10, maximum 25: 30 gives 20, the note holds 30
+    let (bytes, notes) = level_convert(
+        json!({"range": {"min": 0, "max": 100}}),
+        tens(0, 25),
+        30,
+        |_| {},
+    );
+    assert_eq!(bytes[4], 2);
+    let n = range_notes(&notes);
+    assert_eq!((n.len(), one(&n)), (1, (json!(30), json!(20))));
+    // above the maximum and between two steps: one note with the true value
+    let (bytes, notes) = level_convert(
+        json!({"range": {"min": 0, "max": 100}}),
+        tens(0, 25),
+        37,
+        |_| {},
+    );
+    assert_eq!(bytes[4], 2);
+    let n = range_notes(&notes);
+    assert_eq!((n.len(), one(&n)), (1, (json!(37), json!(20))));
+    // scale 5, bias 2: 14 gives 12
+    let biased = json!({"scale": 5, "bias": 2, "default": 2, "range": {"min": 2, "max": 250}});
+    let (bytes, notes) =
+        level_convert(json!({"range": {"min": 0, "max": 100}}), biased, 14, |_| {});
+    assert_eq!(bytes[4], 2);
+    let n = range_notes(&notes);
+    assert_eq!((n.len(), one(&n)), (1, (json!(14), json!(12))));
+}
+
+#[test]
+fn a_calculated_result_between_steps_rounds_down_with_one_note() {
+    let (bytes, notes) = level_convert(
+        json!({"range": {"min": 0, "max": 100}}),
+        json!({"scale": 10, "default": 10, "range": {"min": 0, "max": 100}}),
+        7,
+        |r| {
+            r["fields"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|m| m["to"] != "mini.header.level");
+            r["calculated"] = json!([{"to": "mini.header.level", "to_path": "header.level",
+                "sources": [{"from": "header.level", "plus": 8}]}]);
+        },
+    );
+    // 7 + 8 = 15 gives 10
+    assert_eq!(bytes[4], 1);
+    let n = range_notes(&notes);
+    assert_eq!(n.len(), 1);
+    assert_eq!((&n[0].from, &n[0].to), (&json!(15), &json!(10)));
+}
+
+#[test]
+fn a_secret_note_holds_no_values_and_an_unset_source_gives_the_unset_value() {
+    let (_, notes) = level_convert(
+        json!({"range": {"min": 0, "max": 100}}),
+        json!({"secret": true, "scale": 10, "default": 10, "range": {"min": 0, "max": 100}}),
+        7,
+        |_| {},
+    );
+    let n = range_notes(&notes);
+    assert_eq!(n.len(), 1);
+    assert_eq!((&n[0].from, &n[0].to), (&Value::Null, &Value::Null));
+    assert!(!n[0].text.contains('7'), "{}", n[0].text);
+    // an unset source value gives the unset_value of the target, outside its range, with no note
+    let unset = |extra: Value| {
+        let mut v = json!({"unset_value": 255, "range": {"min": 0, "max": 100}});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    };
+    let (bytes, notes) = level_convert(
+        unset(json!({})),
+        unset(json!({"scale": 10, "default": 10, "unset_value": 250})),
+        255,
+        |_| {},
+    );
+    assert_eq!(bytes[4], 25);
+    assert!(range_notes(&notes).is_empty());
+}
+
+#[test]
+fn a_number_of_a_pack_type_is_not_rounded() {
+    let f: Field =
+        serde_json::from_value(json!({"key": "k", "record": "r", "offset": 0, "size": 1,
+        "type": "odd", "kind": "decoded", "scale": 10, "range": {"min": 0, "max": 100}}))
+        .unwrap();
+    assert_eq!(fit(&f, 7.5), (7.5, false));
+    assert_eq!(fit(&f, 101.0), (100.0, true));
+    assert_eq!(number_value(11.0), json!(11));
+    assert_eq!(number_value(10.5), json!(10.5));
+}
