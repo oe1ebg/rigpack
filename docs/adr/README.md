@@ -62,3 +62,4 @@ MADR format, one file per decision, numbered, never edited after acceptance (sup
 | [0055](0055-answer-narrows-a-read-session-bound.md) | An accepted answer narrows a read-path session bound | proposed | 2026-12-27 |
 | [0056](0056-driver-pack-spec-method.md) | DriverPack has a required spec() method and the driver checks the model status | proposed | 2026-12-29 |
 | [0057](0057-list-capacity-from-its-own-place.md) | List capacity from the list's own place, settings named by their path | accepted (owner, 2026-12-29) | 2026-12-29 |
+| [0058](0058-conversion-between-different-channel-lists.md) | Conversion between radios whose channel lists differ | proposed | 2026-12-30 |

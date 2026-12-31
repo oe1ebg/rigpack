@@ -1,0 +1,17 @@
+{
+ "base": {
+  "defaults": {
+   "model": "TC1B",
+   "params": {
+    "model": "TC1B"
+   }
+  }
+ },
+ "expect": "expected.bin",
+ "notes": "expected.notes.json",
+ "op": "convert",
+ "rule": "image_fallback",
+ "source": "source.tpimg",
+ "target_format": "tc_image",
+ "target_pack": "toyclone"
+}

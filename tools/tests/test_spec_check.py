@@ -543,7 +543,10 @@ def test_a_conversion_rule_with_a_wrong_part_does_not_follow_the_schema(tree, me
 
 
 def test_a_1_0_0_conversion_dictionary_stays_valid_unchanged(tree):
-    assert load(tree / 'packs' / 'toyclone' / 'spec' / 'conversion.json')['schema_version'] == '1.0.0'
+    def old(d):
+        d['schema_version'] = '1.0.0'
+        d['rules'] = [r for r in d['rules'] if r['key'] not in ('image_numbered', 'image_fallback')]
+    edit_dictionary(tree, 'conversion.json', old)
     assert problems_of(tree) == []
 
 

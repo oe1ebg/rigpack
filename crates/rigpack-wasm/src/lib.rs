@@ -168,6 +168,7 @@ pub fn build(
 
 /// `document` is a document or a `Uint8Array` (a file); `template` is a `Uint8Array`, a document, or undefined; `params`
 /// an object or undefined.
+#[allow(clippy::too_many_arguments)]
 #[wasm_bindgen]
 pub fn convert(
     document: JsValue,
@@ -177,7 +178,10 @@ pub fn convert(
     model: Option<String>,
     params: JsValue,
     force: bool,
+    options: JsValue,
+    conversion_key: Option<String>,
 ) -> Result<JsValue, JsValue> {
+    let options = pack_options(options)?;
     let document = source_of(&document, "document")?;
     let template = if template.is_undefined() || template.is_null() {
         None
@@ -189,13 +193,15 @@ pub fn convert(
     } else {
         Some(value_of(params, "params")?)
     };
-    let options = ConvertOptions {
+    let convert_options = ConvertOptions {
         template,
         model,
         params,
         force,
+        options,
+        rule: conversion_key,
     };
-    built(run(api::convert(&document, to_pack, to, &options))?)
+    built(run(api::convert(&document, to_pack, to, &convert_options))?)
 }
 
 /// The generated JSON Schema of the documents that `format` exports (ADR 0033 WP6). `pack` and `layout` are optional

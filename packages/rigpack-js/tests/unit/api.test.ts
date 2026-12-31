@@ -142,6 +142,15 @@ describe('convert', () => {
     ).toBe('request');
   });
 
+  it('takes the pack options of the target', () => {
+    const base = { model: 'TC1A', params: { model: 'TC1A' } };
+    const c = blankContainer();
+    expect(rigpack.convert(c, 'toyclone', 'tc_image', { ...base, options: { region: 'a' } }).format).toBe('tc_image');
+    expect(() => rigpack.convert(c, 'toyclone', 'tc_image', { ...base, options: { colour: 'a' } })).toThrow(/colour/);
+    expect(kindOf(() => rigpack.convert(c, 'toyclone', 'tc_image', { ...base, options: { colour: 'a' } }))).toBe('request');
+    expect(kindOf(() => rigpack.convert(c, 'toyclone', 'tc_image', { ...base, options: { region: 2 } as never }))).toBe('request');
+  });
+
   it('needs exactly one of template and model', () => {
     const c = blankContainer();
     expect(kindOf(() => rigpack.convert(c, 'toyclone', 'tc_image'))).toBe('request');

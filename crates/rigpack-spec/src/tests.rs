@@ -1332,10 +1332,9 @@ fn a_conversion_rule_that_names_nothing_real_is_refused_by_rule_and_key() {
     assert!(err(build(with_conversion(r))).contains("does not follow conversion.schema.json"));
 }
 
-/// Schema 1.1.0 admits rule parts that the conversion does not run yet (issue 516): they are refused at load, never
-/// ignored, whatever version the dictionary declares.
+/// Rule parts of schema 1.1.0 in a file that declares 1.0.x are refused, by rule and name; under 1.1.0 they load.
 #[test]
-fn a_conversion_rule_part_that_the_kit_does_not_run_is_refused_by_rule_and_name() {
+fn a_new_conversion_part_in_a_file_of_schema_1_0_is_refused_by_rule_and_name() {
     let load = |version: &str, rule: Value| {
         let mut files = with_conversion(rule);
         files.last_mut().unwrap().1["schema_version"] = json!(version);
@@ -1374,12 +1373,6 @@ fn a_conversion_rule_part_that_the_kit_does_not_run_is_refused_by_rule_and_name(
             json!({"calculated": [target(json!({"sources": [source]}))]}),
         ),
         ("fields", "enum_fallback", json!({"enum_fallback": "off"})),
-        // a note of a fallback needs the fallback, so the fallback is named
-        (
-            "fields",
-            "enum_fallback",
-            json!({"enum_fallback": "off", "enum_note": "a"}),
-        ),
         ("fields", "text", json!({"text": {"upper": true}})),
         ("filters", "min", json!({"min": 1})),
         ("filters", "max", json!({"max": 1})),
@@ -1390,37 +1383,387 @@ fn a_conversion_rule_part_that_the_kit_does_not_run_is_refused_by_rule_and_name(
             json!({"equals": "a", "note": "left out"}),
         ),
     ];
-    for version in ["1.0.0", "1.1.0"] {
-        // the parts of schema 1.0.0 load as before
-        let mut old = rule();
-        old["filters"] = json!([{"path": "items[].mode", "equals": "a"}]);
-        assert!(load(version, old).is_ok(), "{version}");
-        for (at, name, members) in &cases {
-            let mut r = rule();
-            r["filters"] = json!([{"path": "items[].mode"}]);
-            if *at != "filters" {
-                r["filters"][0]["equals"] = json!("a");
-            }
-            let place = if at.is_empty() {
-                &mut r
-            } else {
-                &mut r[*at][0]
-            };
-            place
-                .as_object_mut()
-                .unwrap()
-                .extend(members.as_object().unwrap().clone());
-            let e = err(load(version, r));
-            let at = if at.is_empty() {
-                String::new()
-            } else {
-                format!("{at}: ")
-            };
-            let want = format!(
-                "rule from_other: {at}{name} is declared, but this kit does not run it yet"
-            );
-            assert!(e.contains(&want), "{version}: {e}");
+    // the parts of schema 1.0.0 load as before
+    let mut old = rule();
+    old["filters"] = json!([{"path": "items[].mode", "equals": "a"}]);
+    assert!(load("1.0.0", old).is_ok());
+    for (at, name, members) in &cases {
+        let mut r = rule();
+        r["filters"] = json!([{"path": "items[].mode"}]);
+        if *at != "filters" {
+            r["filters"][0]["equals"] = json!("a");
         }
+        let place = if at.is_empty() {
+            &mut r
+        } else {
+            &mut r[*at][0]
+        };
+        place
+            .as_object_mut()
+            .unwrap()
+            .extend(members.as_object().unwrap().clone());
+        let e = err(load("1.0.0", r));
+        let at = if at.is_empty() {
+            String::new()
+        } else {
+            format!("{at}: ")
+        };
+        let want = format!("rule from_other: {at}{name} needs conversion schema 1.1.0");
+        assert!(e.contains(&want), "{e}");
+    }
+}
+
+/// The inconsistent parts of a 1.1.0 rule are refused at load, with the rule key and the property, and without a value.
+#[test]
+fn inconsistent_new_conversion_parts_are_refused_by_rule_key() {
+    let load = |rule: Value| {
+        let mut files = with_conversion(rule);
+        files.last_mut().unwrap().1["schema_version"] = json!("1.1.0");
+        build(files)
+    };
+    let list_rule = || {
+        let mut r = rule();
+        r["fields"] = json!([{"from": "items[].v", "to": "demo.item.v", "to_path": "items[].v"}]);
+        r
+    };
+    let map = |ranges: Value| json!({"list": "items", "source_key": "n", "target_key": "index", "ranges": ranges});
+    let with_part = |key: &str, v: Value| {
+        let mut r = list_rule();
+        r[key] = v;
+        r
+    };
+    // a good one loads
+    let good = with_part(
+        "number_map",
+        json!([map(
+            json!([{"from": 1, "count": 2, "to": 0}, {"from": 9, "count": 2, "to": 2}])
+        )]),
+    );
+    assert!(load(good).is_ok());
+    let cases = [
+        (
+            "number_map",
+            json!([map(
+                json!([{"from": 1, "count": 3, "to": 0}, {"from": 3, "count": 2, "to": 8}])
+            )]),
+            "overlap in the source numbers",
+        ),
+        (
+            "number_map",
+            json!([map(
+                json!([{"from": 1, "count": 3, "to": 0}, {"from": 9, "count": 2, "to": 2}])
+            )]),
+            "overlap in the target numbers",
+        ),
+        (
+            "number_map",
+            json!([map(json!([{"from": 1, "count": 0, "to": 0}]))]),
+            "count below 1",
+        ),
+        (
+            "number_map",
+            json!([
+                map(json!([{"from": 1, "count": 1, "to": 0}])),
+                map(json!([{"from": 5, "count": 1, "to": 5}]))
+            ]),
+            "two maps for the list items",
+        ),
+        (
+            "constants",
+            json!([{"to": "demo.head.nope", "to_path": "count", "value": 1}]),
+            "unknown target field demo.head.nope",
+        ),
+        (
+            "constants",
+            json!([{"to": "demo.head.magic", "to_path": "magic", "value": "THREE"}]),
+            "is not accepted by field demo.head.magic",
+        ),
+        (
+            "calculated",
+            json!([{"to": "demo.head.nope", "to_path": "count", "sources": [{"from": "a"}]}]),
+            "unknown target field demo.head.nope",
+        ),
+        (
+            "fixed_entries",
+            json!([{"list": "items", "entry": {"index": 1}}]),
+            "has no number map",
+        ),
+    ];
+    for (key, part, what) in cases {
+        let e = err(load(with_part(key, part)));
+        assert!(
+            e.contains("rule from_other") && e.contains(what),
+            "{what}: {e}"
+        );
+    }
+    // the fields: an empty character set, a fallback that is no enum value
+    let mut r = list_rule();
+    r["fields"][0]["text"] = json!({"charset": ""});
+    let e = err(load(r));
+    assert!(
+        e.contains("rule from_other") && e.contains("charset is empty"),
+        "{e}"
+    );
+    let mut r = rule();
+    r["fields"][0]["enum_fallback"] = json!("THREE");
+    assert!(err(load(r)).contains("enum_fallback"));
+    let mut r = rule();
+    r["fields"][0]["to"] = json!("demo.head.magic");
+    r["fields"][0]["to_path"] = json!("magic");
+    r["fields"][0]["enum_fallback"] = json!("TWO");
+    assert!(load(r).is_ok());
+    // a filter with two kinds of check
+    let mut r = list_rule();
+    r["filters"] = json!([{"path": "items[].v", "equals": 1, "min": 0}]);
+    // the schema refuses it first
+    assert!(err(load(r)).contains("conversion.schema.json"));
+}
+
+/// A conversion file of schema 1.1.0 over a demo spec whose item has an enum field and a range.
+fn load_list_rule(rule: Value) -> crate::Result<Spec> {
+    load_list_rule_with(rule, |_| {})
+}
+
+/// `load_list_rule` with a change of the fields file.
+fn load_list_rule_with(rule: Value, change: impl Fn(&mut Value)) -> crate::Result<Spec> {
+    let mut files = with(with_conversion(rule), "fields.json", |f| {
+        f["records"][1]["size"] = json!(4);
+        f["fields"][4]["range"] = json!({"min": 0, "max": 100});
+        change(f);
+        f["fields"].as_array_mut().unwrap().push(marks(json!({
+            "key": "demo.item.e", "record": "demo.item", "offset": 2, "size": 1, "type": "u8",
+            "kind": "decoded", "doc_key": "e", "enum": "demo.magic"})));
+    });
+    files.last_mut().unwrap().1["schema_version"] = json!("1.1.0");
+    build(files)
+}
+
+fn item_rule(entries: Value) -> Value {
+    let mut r = rule();
+    r["fields"] = json!([
+        {"from": "items[].v", "to": "demo.item.v", "to_path": "items[].v"},
+        {"from": "items[].e", "to": "demo.item.e", "to_path": "items[].e"}]);
+    r["number_map"] = json!([{"list": "items", "source_key": "n", "target_key": "index",
+        "ranges": [{"from": 1, "count": 2, "to": 0}]}]);
+    r["fixed_entries"] = entries;
+    r
+}
+
+#[test]
+fn fixed_entries_are_checked_against_the_record_of_the_target_list() {
+    let ok = json!([{"list": "items", "entry": {"index": 5, "v": 7, "e": "ONE"}},
+                    {"list": "items", "entry": {"index": 6, "v": 100}}]);
+    load_list_rule(item_rule(ok)).expect("good fixed entries load");
+    let cases = [
+        (
+            json!({"index": 5, "e": "THREE"}),
+            "not accepted by field demo.item.e",
+        ),
+        (
+            json!({"index": 5, "v": 101}),
+            "not accepted by field demo.item.v",
+        ),
+        (
+            json!({"index": 5, "v": "x"}),
+            "not accepted by field demo.item.v",
+        ),
+    ];
+    for (entry, what) in cases {
+        let e = err(load_list_rule(item_rule(
+            json!([{"list": "items", "entry": entry}]),
+        )));
+        assert!(
+            e.contains("rule from_other") && e.contains("fixed_entries items") && e.contains(what),
+            "{what}: {e}"
+        );
+    }
+    // a key without a spec field is left to the pack's import
+    load_list_rule(item_rule(
+        json!([{"list": "items", "entry": {"index": 5, "nope": 1}}]),
+    ))
+    .expect("an unknown key loads");
+    let two = json!([{"list": "items", "entry": {"index": 5, "v": 1}},
+                     {"list": "items", "entry": {"index": 5, "v": 2}}]);
+    let e = err(load_list_rule(item_rule(two)));
+    assert!(
+        e.contains("fixed_entries items") && e.contains("same number"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_fixed_entry_may_hold_the_unset_value_of_a_field_outside_its_range() {
+    let entries = |v: i64| json!([{"list": "items", "entry": {"index": 5, "v": v}}]);
+    let with_unset = |v: i64| {
+        load_list_rule_with(item_rule(entries(v)), |f| {
+            f["schema_version"] = json!("1.4.0");
+            f["fields"][4]["unset_value"] = json!(255);
+        })
+    };
+    with_unset(255).expect("the unset_value loads");
+    with_unset(100).expect("a value in the range loads");
+    let e = err(with_unset(101));
+    assert!(e.contains("not accepted by field demo.item.v"), "{e}");
+}
+
+#[test]
+fn calculated_values_of_one_list_or_none_load_and_other_mixes_are_refused() {
+    let calc = |sources: Value, to_path: &str| {
+        let mut r = item_rule(json!([]));
+        r["calculated"] = json!([{"to": "demo.item.v", "to_path": to_path, "sources": sources}]);
+        load_list_rule(r)
+    };
+    let r = calc(
+        json!([{"from": "items[].a", "plus": "items[].b", "sign_by": "items[].c", "sign_map": {"x": "plus"}}]),
+        "items[].v",
+    );
+    assert!(r.is_ok(), "{:?}", r.err());
+    assert!(calc(json!([{"from": "a", "plus": "b"}]), "items[].v").is_ok());
+    // one list with paths outside a list, in an operand or in a later source
+    assert!(calc(json!([{"from": "items[].a", "plus": "h.b"}]), "items[].v").is_ok());
+    assert!(calc(json!([{"from": "items[].a"}, {"from": "h.b"}]), "items[].v").is_ok());
+    assert!(calc(json!([{"from": "items[].a", "minus": "b"}]), "items[].v").is_ok());
+    for (sources, to_path) in [
+        (
+            json!([{"from": "items[].a"}, {"from": "other[].a"}]),
+            "items[].v",
+        ),
+        (
+            json!([{"from": "items[].a", "plus": "other[].b"}]),
+            "items[].v",
+        ),
+        (
+            json!([{"from": "items[].a", "plus": 1, "sign_by": "other[].c", "sign_map": {"x": "plus"}}]),
+            "items[].v",
+        ),
+        // a first source outside a list with a later source in a list
+        (json!([{"from": "a"}, {"from": "items[].a"}]), "items[].v"),
+        // a list source with a target path outside a list that passes the target checks
+        (json!([{"from": "items[].a"}]), "v"),
+    ] {
+        let e = err(calc(sources, to_path));
+        assert!(
+            e.contains("rule from_other") && e.contains("calculated"),
+            "{e}"
+        );
+    }
+}
+
+/// A constant and a fixed entry take every form that a document can hold for the target field.
+#[test]
+fn constants_and_fixed_entries_take_the_value_forms_of_a_document() {
+    // (changes of the field demo.item.v, good values, refused values)
+    let cases: Vec<(Value, Vec<Value>, Vec<Value>)> = vec![
+        (
+            json!({"type": "s16le", "scale": 0.5, "range": {"min": 0, "max": 20}}),
+            vec![json!(10.5), json!(3), json!(20)],
+            vec![json!(20.5), json!("x")],
+        ),
+        (
+            json!({"type": "u8", "size": 1, "count": 2, "range": {"min": 0, "max": 9}}),
+            vec![json!([1, 9]), json!([])],
+            vec![json!([1, 10]), json!(1), json!("x")],
+        ),
+        (
+            json!({"zero_value": "none", "range": {"min": 1, "max": 9}}),
+            vec![json!("none"), json!(5)],
+            vec![json!(0), json!("other")],
+        ),
+        (
+            json!({"unset_value": 255, "range": {"min": 0, "max": 9}}),
+            vec![json!(255), json!(9)],
+            vec![json!(10)],
+        ),
+        (
+            json!({"type": "ascii", "empty_text": "-"}),
+            vec![json!("ab"), json!({"hex": "4142"}), Value::Null],
+            vec![json!(1), json!({"hex": "zz"}), json!({"hex": "41", "x": 1})],
+        ),
+        (
+            json!({"type": "ascii"}),
+            vec![json!("ab"), json!({"hex": "4142"})],
+            vec![Value::Null],
+        ),
+        (
+            json!({"enum": "demo.magic", "range": {"min": 0, "max": 9}}),
+            vec![json!("ONE"), json!(3)],
+            vec![json!("THREE"), json!(10)],
+        ),
+        (
+            json!({"range": {"min": 0, "max": 9}}),
+            vec![json!(1)],
+            vec![json!(true), json!("x")],
+        ),
+        (
+            json!({"type": "bytes", "size": 2}),
+            vec![json!("4142")],
+            vec![json!(true), json!(12), json!("zz"), json!("414")],
+        ),
+        (
+            json!({"type": "flag"}),
+            vec![json!(true)],
+            vec![json!("x"), json!(1)],
+        ),
+    ];
+    for (n, (change, good, bad)) in cases.iter().enumerate() {
+        let edit = |f: &mut Value| {
+            f["schema_version"] = json!("1.4.0");
+            let v = &mut f["fields"][4];
+            for (k, x) in change.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            if change.get("type").is_some_and(|t| t == "flag") {
+                v.as_object_mut().unwrap().remove("range");
+            }
+        };
+        let constant = |x: &Value| {
+            let mut r = item_rule(json!([]));
+            r["constants"] = json!([{"to": "demo.item.v", "to_path": "items[].v", "value": x}]);
+            load_list_rule_with(r, edit)
+        };
+        let fixed = |x: &Value| {
+            load_list_rule_with(
+                item_rule(json!([{"list": "items", "entry": {"index": 5, "v": x}}])),
+                edit,
+            )
+        };
+        for x in good {
+            constant(x).unwrap_or_else(|e| panic!("case {n}: constant {x}: {e}"));
+            fixed(x).unwrap_or_else(|e| panic!("case {n}: fixed {x}: {e}"));
+        }
+        for x in bad {
+            for (what, r) in [("constant", constant(x)), ("fixed", fixed(x))] {
+                let e = r.err().map(|e| e.to_string()).unwrap_or_default();
+                assert!(
+                    e.contains("rule from_other")
+                        && e.contains("not accepted by field demo.item.v"),
+                    "case {n}: {what} {x}: {e}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_number_map_range_that_overflows_is_refused_by_rule_and_list() {
+    let load = |range: Value| {
+        let mut r = item_rule(json!([]));
+        r["number_map"][0]["ranges"] = json!([range]);
+        load_list_rule(r)
+    };
+    // the last number of a range that fits loads
+    assert!(load(json!({"from": i64::MAX - 5, "count": 5, "to": 0})).is_ok());
+    assert!(load(json!({"from": 0, "count": 5, "to": i64::MAX - 5})).is_ok());
+    for range in [
+        json!({"from": i64::MAX - 1, "count": 5, "to": 0}),
+        json!({"from": i64::MAX, "count": i64::MAX, "to": 0}),
+        json!({"from": 0, "count": 5, "to": i64::MAX - 1}),
+    ] {
+        let e = err(load(range));
+        assert!(
+            e.contains("rule from_other") && e.contains("number_map items"),
+            "{e}"
+        );
     }
 }
 

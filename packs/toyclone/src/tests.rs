@@ -1749,7 +1749,13 @@ mod build_and_convert {
     fn the_kit_of_both_synthetic_packs_is_valid_and_toyclone_declares_its_conversions() {
         KIT.validate().unwrap();
         let spec = crate::toyclone_spec();
-        assert_eq!(spec.conversions.len(), 5);
+        assert_eq!(spec.conversions.len(), 7);
+        let numbered = spec.conversion("image_numbered").unwrap();
+        assert!(!numbered.number_map.is_empty() && !numbered.constants.is_empty());
+        assert!(!numbered.fixed_entries.is_empty() && !numbered.calculated.is_empty());
+        let fallback = spec.conversion("image_fallback").unwrap();
+        assert!(fallback.fields.iter().any(|m| m.enum_fallback.is_some()));
+        assert!(fallback.fields.iter().any(|m| m.text.is_some()));
         let scaled = spec.conversion("image_scaled").unwrap();
         assert_eq!(scaled.params[0].key, "offset_scale");
         assert!(spec.format(IMAGE).unwrap().build_from_defaults);

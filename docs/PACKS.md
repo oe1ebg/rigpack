@@ -240,9 +240,52 @@ Three calls of `rigpack-codec` build a file without reading a radio. They never 
   the value), checked before any mapping. The loader refuses a duplicate key, a `multiply_param` that names no param,
   a mapping with both `multiply` and `multiply_param`, a param that no mapping uses and `min` above `max`; each error
   names the rule. Toyclone's rule `image_scaled` shows it.
-  Conversion schema 1.1.0 also declares `number_map`, `constants`, `fixed_entries` and `calculated` of a rule,
-  `enum_fallback`, `enum_note` and `text` of a field mapping, and `min`, `max`, `in` and `note` of a filter. The kit does
-  not run them yet: the loader refuses a rule that has one of them and names the rule and the property (issue 516).
+  Conversion schema 1.1.0 (issue 516, ADR 0058) adds optional parts. A new property in a file that declares schema 1.0.x
+  is refused, and a rule that is valid under 1.0.0 converts as before.
+  - `number_map` (a list, one map per source list): `list`, `source_key`, `target_key` and `ranges` (`from`, `count` of 1
+    or more, `to`), and an optional `note`. The map runs before the `filters`. An entry outside every range or without a
+    number is dropped with an `entry-dropped` note. When two entries have one target number, the first one stays. The
+    target list holds the mapped entries in ascending order of target number, with no empty entries; each holds its
+    number at `target_key`. The capacity of the target counts the mapped list. Over a template the mapped list replaces the
+    template's list as a whole: a key without a mapped value, constant or fallback takes the default of its target field
+    (the field of the record of the target list, never of another counted list) with a `defaulted` note, or the conversion is refused and names the field, and a template value is never used by
+    position. The import refuses a list shorter than the region count, so the mapped list is padded with default-only
+    entries up to that count; no entry of the template's list is kept. When the source has no such list, the
+    template's list stays. The loader refuses ranges that overlap (in the
+    source or in the target numbers), two maps for one list, a count below 1 and an unknown `target_key`.
+  - `filters` also take `min` and `max` (inclusive integers) or `in` (a list of values); an entry whose value fails the
+    check or is missing is dropped. The checks run in the order of the rule and the first one that fails gives the one
+    note.
+  - `constants` (`to`, `to_path`, `value`) fix a key; a path with `[]` fixes it in every converted entry; the place of an entry that a
+    filter or a map dropped takes no constant. A value from
+    the source replaces a constant, and a constant wins over the defaults and the template. `fixed_entries` (`list`,
+    `entry`) put an entry into a mapped target list at the position of its number; a mapped entry with the same number
+    replaces it. A fixed entry beyond the capacity of the target list gives one `entry-dropped` note that names the list
+    and the capacity. The loader checks the value of a constant and of a fixed entry against the target field and
+    accepts every form that a document can hold: a number in the range (on the half step for scale 0.5), an array of
+    single values for a counted field, the `zero_value` and the `unset_value` of the field, a text as a string or
+    `{"hex": ...}` (null with `empty_text`), an enum name or an integer code in the range, the enum names of the cases
+    of a `value_select`. A value of the wrong type is refused; a `bytes` field takes a hex string only. A field of a pack
+    type that the spec cannot judge is left to the pack. The loader also refuses two fixed entries with one number, a
+    `calculated` value whose operands come from different lists, whose first source is outside the list of another
+    operand, or that has a list operand and a target outside a list, and a number map range that ends beyond the
+    64-bit integers. One list plus paths outside a list is valid. A fixed entry key that is no field of the target
+    list loads and goes to the pack's import. The pack may check it. A key that the pack does not know has no effect
+    and gives no message.
+  - `enum_fallback` (with `enum_note`) of a field mapping: the target enum name for every source value without a partner,
+    with an `enum-unmapped` note.
+  - `text` of a field mapping: `upper` and `charset` (the characters that stay; the loader refuses an empty set) change
+    the text before the length cut and give one `text-charset` note. `replacement` keeps its meaning.
+  - `calculated` (`to`, `to_path`, `sources`, `note`): the first source that applies gives the integer. A source is a
+    field (`from`), or a field plus (`plus`) or minus (`minus`) a second field or a constant; `sign_by` and `sign_map`
+    select plus or minus by a selector field. The result goes through the target range. When no source applies, the
+    target keeps its default or the template's value and the conversion gives a `field-missing` note.
+  - A `note` text may hold `{value}`, the dropped or changed value (a secret field shows no value). Without a rule text
+    the kit uses its own text. A text without the entry index lets the summary of notes count equal texts. No new note
+    code is added.
+  A conversion takes the options of the target pack (ADR 0047): `Kit::convert_with_options`, the CLI `convert --option
+  NAME=VALUE`, the `options` of the MCP `convert` tool and of the Python and JS `convert`. `Kit::convert` and
+  `Kit::convert_by_key` use the defaults of the pack. Toyclone's rules `image_numbered` and `image_fallback` show the parts.
 
 A source value that equals the `unset_value` of its source field (the field that the document path of the rule line's
 `from` names in the source pack) means "not set". If the target field has an `unset_value`, the target gets it; `multiply`

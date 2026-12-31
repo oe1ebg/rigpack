@@ -38,7 +38,7 @@ import { detect, check, exportDocument, build, convert, diff, dump, regions, inf
 | `info(bytes)` | the facts of a file |
 | `exportDocument(bytes, { lossless, options })` | the document of a file |
 | `build(document, { template, to, force, options })` | the bytes of a file (`data`), with the facts of its build and check |
-| `convert(document, toPack, to, { template, model, params, force })` | the same for another pack or format |
+| `convert(document, toPack, to, { template, model, params, force, options })` | the same for another pack or format; `options` are the pack options of the target pack (an unknown name or value is a `request` error) |
 | `diff(old, new)` | the differences of two files |
 | `dump(bytes, region, { decoded })` | one region, as hex or decoded |
 | `regions(bytes)` | the regions of a file |

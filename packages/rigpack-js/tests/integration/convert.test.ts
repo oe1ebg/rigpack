@@ -5,6 +5,15 @@ import { PACKS, convertCases, convertCasesInManifest, hex, readBytes, readJson }
 
 const CASES = convertCases();
 
+// the one error kind of each refused case: a rule parameter or a pack option is a request error, a document that the
+// pack refuses is a document error
+const REFUSED_KIND: Record<string, string> = {
+  image_scaled_param_missing: 'request',
+  image_scaled_param_out_of_range: 'request',
+  numbered_region_a_refused: 'document',
+  numbered_unknown_region_refused: 'request',
+};
+
 interface Case {
   op: string;
   source: string;
@@ -14,6 +23,8 @@ interface Case {
   expect: string;
   notes: string;
   refused?: string[];
+  options?: Record<string, string>;
+  rule?: string;
 }
 
 describe('convert cases', () => {
@@ -36,6 +47,8 @@ describe('convert cases', () => {
             template: readBytes(c.pack, ...dir, base.template ?? ''),
             ...(base.params === undefined ? {} : { params: base.params }),
           };
+    if (spec.options !== undefined) options.options = spec.options;
+    if (spec.rule !== undefined) options.rule = spec.rule;
     if (spec.refused !== undefined) {
       let message = '';
       let kind = '';
@@ -45,7 +58,7 @@ describe('convert cases', () => {
         message = (e as Error).message;
         kind = (e as { kind?: string }).kind ?? '';
       }
-      expect(kind).toBe('request');
+      expect(kind).toBe(REFUSED_KIND[c.name]);
       for (const word of spec.refused) expect(message).toContain(word);
       return;
     }

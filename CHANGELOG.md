@@ -4,6 +4,9 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **codec:** the loader accepts every value form of a document for a constant and a fixed entry of a conversion rule, checks a `bytes` value as a hex string only, and accepts a calculated value with operands from one list and from paths outside a list.
+- **codec:** the conversion runs the parts of conversion schema 1.1.0: number maps (one per source list), acceptance checks (`min`, `max`, `in`), `constants` and `fixed_entries`, `enum_fallback`, the text rule (`upper`, `charset`), calculated integers and the note texts of a rule with `{value}`. A conversion takes the options of the target pack (ADR 0047): `Kit::convert_with_options`, the CLI `convert --option NAME=VALUE`, the `options` of the MCP `convert` tool and of the Python and JS `convert`. `Kit::convert` and `Kit::convert_by_key` are unchanged. Rust code that builds `ConversionFilter` or the other public rule types must change: `equals` is now optional and the rule types have new fields. The loader refuses an inconsistent rule, naming the rule key, and a new property in a file of schema 1.0.x. ADR 0058.
+
 ## v0.3.0 - 2026-12-31
 
 Development tag before 1.0, so that a product can pin a tag that carries the kit schemas at major 1 (the frozen

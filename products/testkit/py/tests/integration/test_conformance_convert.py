@@ -7,6 +7,15 @@ from support import validate, without_data
 
 CASES = convert_cases()
 
+# the one error kind of each refused case: a rule parameter or a pack option is a request error, a document that
+# the pack refuses is a document error
+REFUSED_KIND = {
+    "image_scaled_param_missing": rk.RequestError,
+    "image_scaled_param_out_of_range": rk.RequestError,
+    "numbered_region_a_refused": rk.DocumentError,
+    "numbered_unknown_region_refused": rk.RequestError,
+}
+
 
 def test_every_listed_case_is_collected():
     assert CASES == convert_cases_in_manifest() != []
@@ -25,9 +34,15 @@ def test_the_converted_file_and_its_notes_are_as_recorded(case):
         extra = {"model": base["defaults"]["model"], "params": base["defaults"].get("params")}
     else:
         extra = {"template": (folder / base["template"]).read_bytes(), "params": base.get("params")}
+    if "options" in spec:
+        extra["options"] = spec["options"]
+    if "rule" in spec:
+        extra["rule"] = spec["rule"]
     if "refused" in spec:
-        with pytest.raises(rk.RequestError) as refusal:
+        kind = REFUSED_KIND[name]
+        with pytest.raises(kind) as refusal:
             rk.convert(source, spec["target_pack"], spec["target_format"], force=True, **extra)
+        assert type(refusal.value) is kind
         assert all(word in str(refusal.value) for word in spec["refused"])
         return
     got = rk.convert(source, spec["target_pack"], spec["target_format"], force=True, **extra)

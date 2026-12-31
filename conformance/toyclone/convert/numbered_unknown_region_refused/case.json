@@ -1,0 +1,21 @@
+{
+ "base": {
+  "defaults": {
+   "model": "TC1B",
+   "params": {
+    "model": "TC1B"
+   }
+  }
+ },
+ "op": "convert",
+ "options": {
+  "region": "c"
+ },
+ "refused": [
+  "region"
+ ],
+ "rule": "image_numbered",
+ "source": "source.tpimg",
+ "target_format": "tc_image",
+ "target_pack": "toyclone"
+}

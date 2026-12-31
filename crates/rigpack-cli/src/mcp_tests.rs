@@ -1,5 +1,5 @@
 //! Unit tests of the MCP shell (SPEC R14, R16): the flags, the tool tables, the schemas, the arguments, the command
-//! lines the tools build and the extension tools. Nothing here reads a fixture of `conformance/` or opens a radio: the
+//! lines the tools build and the extension tools. Nothing here opens a radio (one test reads one synthetic fixture of `conformance/`): the
 //! `RadioIo` counts what is asked of it.
 
 use std::cell::Cell;
@@ -1302,6 +1302,22 @@ fn the_options_argument_becomes_option_words() {
 }
 
 #[test]
+fn the_convert_tool_passes_its_options_as_option_words() {
+    let args = |options: serde_json::Value| {
+        serde_json::from_value(
+            json!({"input": "f", "to_pack": "tp", "to": "tf", "options": options}),
+        )
+        .unwrap()
+    };
+    let words = crate::mcp::convert_argv(&args(json!({"region": "b"})), "o").unwrap();
+    assert!(words.contains(&"--option=region=b".to_owned()), "{words:?}");
+    for bad in [json!({"region": 2}), json!({"region=b": "a"})] {
+        let e = crate::mcp::convert_argv(&args(bad), "o").unwrap_err();
+        assert!(e.contains("region"), "{e}");
+    }
+}
+
+#[test]
 fn a_panicked_protocol_task_is_a_failure() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
@@ -1314,4 +1330,37 @@ fn a_panicked_protocol_task_is_a_failure() {
     let e = crate::mcp::end_of_session(joined).unwrap_err();
     assert!(e.contains("protocol task failed"), "{e}");
     assert_eq!(crate::mcp::end_of_session(Ok::<u8, _>(1)), Ok(()));
+}
+
+/// A JSON document of the toypacket image of the conformance case `numbered_defaults_region_b`.
+fn toypacket_document(kit: &Kit) -> Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/toyclone/convert/numbered_defaults_region_b/source.tpimg");
+    let mut doc = kit
+        .parse(&std::fs::read(path).unwrap())
+        .unwrap()
+        .export(rigpack_codec::ExportOptions {
+            mode: rigpack_codec::ExportMode::Lossless,
+        })
+        .unwrap();
+    doc["settings"]["pin"] = json!(1234);
+    doc
+}
+
+#[test]
+fn the_convert_tool_reads_a_json_source_with_the_options_of_its_own_pack() {
+    // the target pack declares the option `region`, the source pack does not: the source is read with the options of
+    // its own pack, so the option of the target does not refuse it
+    let dir = std::env::temp_dir().join(format!("rigpack-mcp-convert-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (source, out) = (dir.join("source.json"), dir.join("out.bin"));
+    std::fs::write(&source, toypacket_document(&MASKED_KIT).to_string()).unwrap();
+    let a = json!({"input": source.to_string_lossy(), "to_pack": "toyclone", "to": "tc_image",
+        "model": "TC1B", "param": ["model=TC1B"], "options": {"region": "b"}, "output": out.to_string_lossy()});
+    let v = masked_tool("convert", a);
+    let bytes = std::fs::read(&out);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let v = v.unwrap();
+    assert_eq!(v["pack"], "toyclone");
+    assert!(!bytes.unwrap().is_empty());
 }

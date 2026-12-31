@@ -2638,7 +2638,127 @@ def convert_fixtures(images, blob):
                {'source.tcx': unset_source},
                container_bytes(default_image('a', 'TC1A', step_hz=31875, timeout_s=5), 1, 'TCW 2.1.0', bytes(BLOB)),
                [squelch_note, timeout_note] + default_notes('a', 'TC1A', True))
+
+    numbered_cases(files, images)
     return files
+
+
+# The case is on. A mapped list that replaces the list of a template as a whole has a fixed count (100 entries): the
+# entries after the mapped ones hold only defaults, so the import of a tc_image accepts the list.
+NUMBERED_TEMPLATE_CASE = True
+
+
+def summary_of(notes):
+    """The summary of notes (R13): every distinct text once, sorted; a text that occurs N > 1 times ends with (N entries)."""
+    count = {}
+    for n in notes:
+        count[n['text']] = count.get(n['text'], 0) + 1
+    return ['%s (%d entries)' % (k, v) if v > 1 else k for k, v in sorted(count.items())]
+
+
+def numbered_cases(files, images):
+    """The rules image_numbered and image_fallback (conversion schema 1.1.0): every part of a rule once. The expected
+    bytes and notes are worked out here from the rule's description, not by the Rust code."""
+    mft = make_fixtures_toypacket
+    b_basic = images['image_b_basic']
+    b_bytes = image_bytes(b_basic)
+    defaults_base = {'defaults': {'model': 'TC1B', 'params': {'model': 'TC1B'}}}
+
+    def spec_of(source, base, **more):
+        d = {'op': 'convert', 'source': source, 'target_pack': 'toyclone', 'target_format': 'tc_image', 'base': base,
+             'rule': 'image_numbered'}
+        d.update(more)
+        return d
+
+    # ---- image_numbered. Source lists (id, name, members, priority); the ranges of the map: ids 10 to 13 become the
+    # numbers 0 to 3, ids 20 to 23 the numbers 10 to 13. The filters: priority 1 to 6, size 1 to 4.
+    rows = [(21, 'Ab c', [1, 2], 1), (10, 'BOBS', [1, 2, 3, 4], 3), (12, 'cats', [3], 3), (20, 'DANA', [1, 2, 3], 2),
+            (15, 'EVEA', [2], 0), (40, 'FAYE', [3], 3), (11, 'GUSS', [1, 2, 3, 4, 5], 0), (22, 'HANK', [1], 0),
+            (13, 'IVAN', [3], 9), (23, 'JOAN', [1, 2, 3, 4, 5], 2)]
+    lists = [mft.py_item(id=i, name=n, members=m, priority=p) for i, n, m, p in rows]
+    src = mft.d_image('TP1A', [mft.chan(446006, 'Home', 1, 2, 30)], [mft.zone('Local', 3, 0, False, 2)], lists,
+                      mft.py_index(slots=[1, 0, 0, 0, 0, 0, 0, 0], home=1))
+    src_bytes = mft.image_bytes(src)
+    # the entries that stay, by position in the target list (ascending order of number, no gaps); the numbers are 0, 2,
+    # 5 (the fixed entry), 10 and 11. A mapped entry has no frequency.
+    def mapped(name, group, size, offset):
+        return chan(name=name, group=group, priority=size, offset_khz=offset, talkback=True)
+
+    fixed = chan(rx=145500000, name='FIXD', group=7, label='Fix')
+    kept = {0: mapped('BOBS', 3, 4, 10), 1: mapped('CATS', 3, 1, 15), 2: fixed, 3: mapped('DANA', 2, 3, 20),
+            4: mapped('ABC', 1, 2, 20)}
+    dropped = [
+        note('entry-dropped', 'lists[4]', None, None, 'the list number 15 is in no range of the map'),
+        note('entry-dropped', 'lists[5]', None, None, 'the list number 40 is in no range of the map'),
+        note('entry-dropped', 'lists[6]', None, None, 'a list without a priority from 1 to 6 is left out'),
+        note('entry-dropped', 'lists[7]', None, None, 'a list without a priority from 1 to 6 is left out'),
+        note('entry-dropped', 'lists[8]', None, None, 'a list without a priority from 1 to 6 is left out'),
+        note('entry-dropped', 'lists[9]', None, None, 'the list size 5 is too large'),
+    ]
+    # the positions in the target list: the numbers 0, 2, 5, 10, 11 are the entries 0 to 4
+    changed = [
+        note('text-charset', 'channels[4].name', 'Ab c', 'ABC', 'the name Ab c is changed to capital letters and digits'),
+        note('text-charset', 'channels[1].name', 'cats', 'CATS', 'the name cats is changed to capital letters and digits'),
+    ]
+    squelch = note('field-missing', 'settings.squelch', None, None, 'the squelch has no source; the value of the target stays')
+    own = dropped + changed + [squelch]
+    region_b = {'region': 'b'}
+    defaults_notes = own + default_notes('b', 'TC1B', False)
+    case_files(files, 'convert', 'numbered_defaults_region_b',
+               spec_of('source.tpimg', defaults_base, options=region_b, summary=summary_of(defaults_notes)),
+               {'source.tpimg': src_bytes},
+               image_bytes(default_image('b', 'TC1B', channels=kept, title='Numbered')), defaults_notes)
+    # over a template, the mapped list replaces the list of the template as a whole. The list has a fixed count of 100
+    # entries: the entries after the mapped ones hold only defaults, so every key of an entry that some entry lacks
+    # takes the default of its field, with one defaulted note for each field
+    fill = {k: v for k, v in DEFAULT_FIELDS.items() if k.startswith('tc.channel_a.')}
+    fill.update(DEFAULT_FIELDS_B)
+    template_notes = own + [note('defaulted', k, None, v, '%s: the default of the spec is used' % k)
+                            for k, v in sorted(fill.items())]
+    if NUMBERED_TEMPLATE_CASE:
+        case_files(files, 'convert', 'numbered_template_region_b',
+                   spec_of('source.tpimg', {'template': 'template.tcimg'}, options=region_b,
+                           summary=summary_of(template_notes)),
+                   {'source.tpimg': src_bytes, 'template.tcimg': b_bytes},
+                   image_bytes(dict(b_basic, channels=kept, title='Numbered')), template_notes)
+    case_files(files, 'convert', 'numbered_region_a_refused', spec_of('source.tpimg', defaults_base),
+               {'source.tpimg': src_bytes}, None, None, refused=['tx_hz', 'region a'])
+    case_files(files, 'convert', 'numbered_unknown_region_refused',
+               spec_of('source.tpimg', defaults_base, options={'region': 'c'}),
+               {'source.tpimg': src_bytes}, None, None, refused=['region'])
+    # a source without the table of lists: no map, the list of the template stays; the constants of a list have no entry
+    # to fill and the one outside a list is set
+    plain_src = mft.image_bytes(mft.fixture_images()['image_a_basic'])
+    case_files(files, 'convert', 'numbered_without_list_keeps_template',
+               spec_of('source.tpimg', {'template': 'template.tcimg'}),
+               {'source.tpimg': plain_src, 'template.tcimg': b_bytes},
+               image_bytes(dict(b_basic, title='Numbered')), [squelch])
+
+    # ---- image_fallback: by position, a mode of the target for a mode it lacks, two filters
+    fchans = [mft.chan(446006, 'HOME', 1, 2, 30), mft.chan(145500, 'Rel', 0, 1, 0), mft.chan(433500, 'ODD', 7, 2, 50),
+              mft.chan(118250, 'Air', 2, 0, 12), mft.chan(462560, 'Mob', 1, 3, 100), mft.chan(170000, 'Dwel', 0, 1, 20)]
+    fsrc = {'model': 'TP1A', 'firmware': '1.01',
+            'tables': [('channels', 16, fchans), ('zones', 20, [mft.zone('Local', 3, 0, False, 2)]),
+                       ('settings', 12, [{'pin': 7316, 'volume': 11, 'lang': 1, 'label': 'Base'}])]}
+    fnotes = [
+        note('entry-dropped', 'channels[3]', None, None, 'the power 0 is not accepted'),
+        note('entry-dropped', 'channels[4]', None, None, 'the power 3 is not accepted'),
+        note('entry-dropped', 'channels[5]', None, None, 'the dwell 200 is not accepted'),
+        note('enum-unmapped', 'channels[2].mode', 7, 'FM', 'the mode 7 has no partner in the target; FM is used'),
+        note('text-charset', 'channels[1].name', 'Rel', 'REL', 'channels[1].name: the text is changed to the characters of the rule'),
+    ]
+    fkept = {0: dict(rx=446006000, mode=1, name='HOME'), 1: dict(rx=145500000, mode=0, name='REL'),
+             2: dict(rx=433500000, mode=0, name='ODD')}
+    fsrc_bytes = mft.image_bytes(fsrc)
+    case_files(files, 'convert', 'fallback_defaults',
+               spec_of('source.tpimg', defaults_base, rule='image_fallback'), {'source.tpimg': fsrc_bytes},
+               image_bytes(default_image('b', 'TC1B', channels={i: chan(**c) for i, c in fkept.items()})),
+               fnotes + default_notes('b', 'TC1B', False))
+    over = {i: dict(b_basic['channels'].get(i, chan()), **c) for i, c in fkept.items()}
+    case_files(files, 'convert', 'fallback_template',
+               spec_of('source.tpimg', {'template': 'template.tcimg'}, rule='image_fallback'),
+               {'source.tpimg': fsrc_bytes, 'template.tcimg': b_bytes},
+               image_bytes(dict(b_basic, channels=copy_channels(b_basic, over))), fnotes)
 
 
 def build_fixtures():

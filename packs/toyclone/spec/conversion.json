@@ -1,5 +1,5 @@
 {
- "schema_version": "1.0.0",
+ "schema_version": "1.1.0",
  "spec_version": "1.0.0",
  "rules": [
   {
@@ -503,6 +503,234 @@
     "settings.title",
     "slots.skip",
     "slots.used"
+   ]
+  },
+  {
+   "key": "image_numbered",
+   "doc": "A toypacket image into a toyclone image by the numbers of its lists (made up): each list becomes a channel at its target number; a fixed channel and constants stay.",
+   "source": {
+    "pack": "toypacket",
+    "format": "tp_image"
+   },
+   "target": "tc_image",
+   "fields": [
+    {
+     "from": "lists[].name",
+     "to": "tc.channel_a.name",
+     "to_path": "channels[].name",
+     "text": {
+      "upper": true,
+      "charset": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+      "note": "the name {value} is changed to capital letters and digits"
+     }
+    },
+    {
+     "from": "lists[].priority",
+     "to": "tc.channel_b.group",
+     "to_path": "channels[].group"
+    },
+    {
+     "from": "lists[].size",
+     "to": "tc.channel_b.priority",
+     "to_path": "channels[].priority"
+    }
+   ],
+   "number_map": [
+    {
+     "list": "lists",
+     "source_key": "id",
+     "target_key": "index",
+     "ranges": [
+      {
+       "from": 10,
+       "count": 4,
+       "to": 0
+      },
+      {
+       "from": 20,
+       "count": 4,
+       "to": 10
+      }
+     ],
+     "note": "the list number {value} is in no range of the map"
+    }
+   ],
+   "filters": [
+    {
+     "path": "lists[].priority",
+     "min": 1,
+     "max": 6,
+     "note": "a list without a priority from 1 to 6 is left out"
+    },
+    {
+     "path": "lists[].size",
+     "in": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "note": "the list size {value} is too large"
+    }
+   ],
+   "constants": [
+    {
+     "to": "tc.channel_b.talkback",
+     "to_path": "channels[].talkback",
+     "value": true
+    },
+    {
+     "to": "tc.settings.title",
+     "to_path": "settings.title",
+     "value": "Numbered"
+    }
+   ],
+   "fixed_entries": [
+    {
+     "list": "channels",
+     "entry": {
+      "index": 5,
+      "rx_hz": 145500000,
+      "tx_hz": 146100000,
+      "name": "FIXD",
+      "talkback": false,
+      "group": 7,
+      "label": "Fix"
+     }
+    }
+   ],
+   "calculated": [
+    {
+     "to": "tc.channel_a.offset",
+     "to_path": "channels[].offset_khz",
+     "sources": [
+      {
+       "from": "lists[].id",
+       "plus": "lists[].priority",
+       "sign_by": "lists[].size",
+       "sign_map": {
+        "1": "plus",
+        "2": "minus"
+       }
+      },
+      {
+       "from": "lists[].id"
+      }
+     ]
+    },
+    {
+     "to": "tc.settings.squelch",
+     "to_path": "settings.squelch",
+     "sources": [
+      {
+       "from": "settings.gain"
+      }
+     ],
+     "note": "the squelch has no source; the value of the target stays"
+    }
+   ],
+   "ignore": [
+    "channels[].dwell_ms",
+    "channels[].freq_khz",
+    "channels[].mode",
+    "channels[].name",
+    "channels[].power",
+    "directory[].flags",
+    "directory[].record_size",
+    "directory[].table",
+    "header.firmware",
+    "header.magic",
+    "header.model_code",
+    "index.band_any",
+    "index.band_high",
+    "index.band_low",
+    "index.band_mid",
+    "index.channel_total",
+    "index.home",
+    "index.home_list",
+    "index.slots",
+    "lists[].first_member",
+    "lists[].in_use",
+    "lists[].members",
+    "lists[].priority_is_first",
+    "lists[].size_copy",
+    "settings.label",
+    "settings.language",
+    "settings.pin",
+    "settings.volume",
+    "zones[].depth",
+    "zones[].first_channel",
+    "zones[].locked",
+    "zones[].members",
+    "zones[].name"
+   ]
+  },
+  {
+   "key": "image_fallback",
+   "doc": "A toypacket image into a toyclone image by position (made up): a mode the target lacks takes a fixed mode, and channels fail the checks of the power and the dwell.",
+   "source": {
+    "pack": "toypacket",
+    "format": "tp_image"
+   },
+   "target": "tc_image",
+   "fields": [
+    {
+     "from": "channels[].freq_khz",
+     "to": "tc.channel_a.rx",
+     "to_path": "channels[].rx_hz",
+     "multiply": 1000
+    },
+    {
+     "from": "channels[].mode",
+     "to": "tc.channel_a.mode",
+     "to_path": "channels[].mode",
+     "enum_fallback": "FM",
+     "enum_note": "the mode {value} has no partner in the target; FM is used"
+    },
+    {
+     "from": "channels[].name",
+     "to": "tc.channel_a.name",
+     "to_path": "channels[].name",
+     "text": {
+      "upper": true
+     }
+    }
+   ],
+   "filters": [
+    {
+     "path": "channels[].power",
+     "min": 1,
+     "max": 2,
+     "note": "the power {value} is not accepted"
+    },
+    {
+     "path": "channels[].dwell_ms",
+     "in": [
+      0,
+      300,
+      500
+     ],
+     "note": "the dwell {value} is not accepted"
+    }
+   ],
+   "ignore": [
+    "channels[].dwell_ms",
+    "channels[].power",
+    "directory[].flags",
+    "directory[].record_size",
+    "directory[].table",
+    "header.firmware",
+    "header.magic",
+    "header.model_code",
+    "settings.label",
+    "settings.language",
+    "settings.pin",
+    "settings.volume",
+    "zones[].depth",
+    "zones[].first_channel",
+    "zones[].locked",
+    "zones[].members",
+    "zones[].name"
    ]
   }
  ]

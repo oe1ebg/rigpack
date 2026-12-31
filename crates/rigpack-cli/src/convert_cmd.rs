@@ -1,11 +1,11 @@
 //! `convert INPUT --to-pack PACK --to FORMAT -o OUT (--template FILE | --model MODEL [--param KEY=VALUE]...)
-//! [--force]`.
+//! [--option NAME=VALUE]... [--rule KEY] [--force]`.
 
 use rigpack_codec::notes::convert_json;
 use rigpack_codec::yaml::sniff_document;
 use rigpack_codec::{ConvertBase, ImportOptions, Parsed};
 
-use crate::util::{failed, known_pack, line, params, read};
+use crate::util::{failed, known_pack, line, pack_options, params, read};
 use crate::verify::finish;
 use crate::{Call, FAILED, NOT_IMPLEMENTED};
 
@@ -35,10 +35,15 @@ pub(crate) fn convert(call: &mut Call) -> u8 {
     if !known_pack(call, &pack) {
         return NOT_IMPLEMENTED;
     }
+    let rule = call.values.one("rule").map(str::to_owned);
     let template = call.values.one("template").map(str::to_owned);
     let model = call.values.one("model").map(str::to_owned);
     let params = match params(call) {
         Ok(p) => p,
+        Err(c) => return c,
+    };
+    let options = match pack_options(call) {
+        Ok(o) => o,
         Err(c) => return c,
     };
     let source = match input(call, &path) {
@@ -54,21 +59,25 @@ pub(crate) fn convert(call: &mut Call) -> u8 {
                 Ok(p) => p,
                 Err(e) => return failed(call, &t, &e),
             };
-            call.kit.convert(
+            call.kit.convert_with_options(
                 &source,
                 &pack,
                 &format,
+                rule.as_deref(),
                 &ConvertBase::Template(&template, &params),
+                &options,
             )
         }
-        (None, Some(model)) => call.kit.convert(
+        (None, Some(model)) => call.kit.convert_with_options(
             &source,
             &pack,
             &format,
+            rule.as_deref(),
             &ConvertBase::Defaults {
                 model: &model,
                 params: &params,
             },
+            &options,
         ),
         _ => {
             line(
