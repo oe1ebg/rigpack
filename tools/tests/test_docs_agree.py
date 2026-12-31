@@ -1046,3 +1046,14 @@ def test_the_docs_state_the_limits_of_the_discard_window_and_the_connect_order()
         assert 'older bytes can remain' in text
         assert 'unlock step comes before the connect frame' in text
         assert 'only after the line opens' in text
+
+
+def test_the_readme_has_no_stale_status_text():
+    readme = read('README.md')
+    for phrase in ('There is no Rust', 'planned layout', '(draft)'):
+        assert phrase not in readme
+
+
+def test_the_architecture_has_four_mermaid_blocks():
+    blocks = re.findall(r'^```mermaid$', read('docs/ARCHITECTURE.md'), flags=re.M)
+    assert len(blocks) >= 4
