@@ -591,6 +591,7 @@
      "entry": {
       "index": 5,
       "rx_hz": 145500000,
+      "tx_hz": 146100000,
       "name": "FIXD",
       "talkback": false,
       "group": 7,

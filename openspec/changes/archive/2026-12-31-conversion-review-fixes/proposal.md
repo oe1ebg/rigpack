@@ -11,8 +11,10 @@ list with a dotted path is written at the top level of the document.
 - A constant fills only converted entries (R5.12).
 - A mapped list over a template takes the default from the record of the target list itself (R5.10).
 - A fixed entry beyond the capacity gives one entry-dropped note (R5.12).
-- The loader refuses fixed entries with an unknown key, a value the field cannot hold or a number that another fixed
-  entry has; calculated values with sources in different lists or a list source and a target outside a list; and
+- The loader refuses fixed entries with a value the field cannot hold (the unset_value is accepted; a field of a pack
+  type is left to the pack) or a number that another fixed entry has. The kit hands a key without a spec field to the
+  pack's import; the pack may check it, and a key that the pack does not know has no effect and gives no message.
+  The loader also refuses calculated values with sources in different lists or a list source and a target outside a list; and
   number map ranges that overflow 64-bit integers (R5.18, text unchanged).
 - A target list with a dotted path is filled at its own place in the document.
 - Tests in the CLI, the MCP convert tool, Python and JS check the exact error kind and the options of the source pack.

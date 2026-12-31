@@ -1521,9 +1521,15 @@ fn inconsistent_new_conversion_parts_are_refused_by_rule_key() {
 
 /// A conversion file of schema 1.1.0 over a demo spec whose item has an enum field and a range.
 fn load_list_rule(rule: Value) -> crate::Result<Spec> {
+    load_list_rule_with(rule, |_| {})
+}
+
+/// `load_list_rule` with a change of the fields file.
+fn load_list_rule_with(rule: Value, change: impl Fn(&mut Value)) -> crate::Result<Spec> {
     let mut files = with(with_conversion(rule), "fields.json", |f| {
         f["records"][1]["size"] = json!(4);
         f["fields"][4]["range"] = json!({"min": 0, "max": 100});
+        change(f);
         f["fields"].as_array_mut().unwrap().push(marks(json!({
             "key": "demo.item.e", "record": "demo.item", "offset": 2, "size": 1, "type": "u8",
             "kind": "decoded", "doc_key": "e", "enum": "demo.magic"})));
@@ -1549,7 +1555,6 @@ fn fixed_entries_are_checked_against_the_record_of_the_target_list() {
                     {"list": "items", "entry": {"index": 6, "v": 100}}]);
     load_list_rule(item_rule(ok)).expect("good fixed entries load");
     let cases = [
-        (json!({"index": 5, "nope": 1}), "no key of the target list"),
         (
             json!({"index": 5, "e": "THREE"}),
             "not accepted by field demo.item.e",
@@ -1572,11 +1577,11 @@ fn fixed_entries_are_checked_against_the_record_of_the_target_list() {
             "{what}: {e}"
         );
     }
-    // the unknown key is named, a value is not
-    let e = err(load_list_rule(item_rule(
+    // a key without a spec field is left to the pack's import
+    load_list_rule(item_rule(
         json!([{"list": "items", "entry": {"index": 5, "nope": 1}}]),
-    )));
-    assert!(e.contains("nope"), "{e}");
+    ))
+    .expect("an unknown key loads");
     let two = json!([{"list": "items", "entry": {"index": 5, "v": 1}},
                      {"list": "items", "entry": {"index": 5, "v": 2}}]);
     let e = err(load_list_rule(item_rule(two)));
@@ -1584,6 +1589,21 @@ fn fixed_entries_are_checked_against_the_record_of_the_target_list() {
         e.contains("fixed_entries items") && e.contains("same number"),
         "{e}"
     );
+}
+
+#[test]
+fn a_fixed_entry_may_hold_the_unset_value_of_a_field_outside_its_range() {
+    let entries = |v: i64| json!([{"list": "items", "entry": {"index": 5, "v": v}}]);
+    let with_unset = |v: i64| {
+        load_list_rule_with(item_rule(entries(v)), |f| {
+            f["schema_version"] = json!("1.4.0");
+            f["fields"][4]["unset_value"] = json!(255);
+        })
+    };
+    with_unset(255).expect("the unset_value loads");
+    with_unset(100).expect("a value in the range loads");
+    let e = err(with_unset(101));
+    assert!(e.contains("not accepted by field demo.item.v"), "{e}");
 }
 
 #[test]

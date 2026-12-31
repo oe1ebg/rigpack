@@ -10,6 +10,7 @@ const CASES = convertCases();
 const REFUSED_KIND: Record<string, string> = {
   image_scaled_param_missing: 'request',
   image_scaled_param_out_of_range: 'request',
+  numbered_region_a_refused: 'document',
   numbered_unknown_region_refused: 'request',
 };
 

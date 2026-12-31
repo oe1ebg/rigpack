@@ -2119,22 +2119,32 @@ impl Spec {
     }
 
     /// Does the target field `f` accept the document value `v` (a constant or a fixed entry value)?
+    /// The `unset_value` of the field is accepted also outside its range. A field of a pack type that the spec cannot
+    /// judge is left to the pack.
     fn accepts(&self, f: &Field, v: &Value) -> bool {
+        if f.unset_value.is_some() && v.as_i64() == f.unset_value {
+            return true;
+        }
         if let Some(e) = f.enum_key.as_deref() {
             return v.as_str().is_some_and(|n| self.enum_code(e, n).is_some());
         }
         match f.ty.as_str() {
             "ascii" | "utf8" | "utf16le" | "utf16be" => v.is_string(),
             "flag" => v.is_boolean(),
-            _ => match v.as_i64() {
-                Some(n) => {
-                    let r = f.range.as_ref();
-                    let min = r.and_then(|r| r.get("min")).and_then(Value::as_i64);
-                    let max = r.and_then(|r| r.get("max")).and_then(Value::as_i64);
-                    min.is_none_or(|m| n >= m) && max.is_none_or(|m| n <= m)
+            t if matches!(t, "bits" | "bcd_le" | "bcd_be")
+                || crate::container::int_type_width(t).is_some() =>
+            {
+                match v.as_i64() {
+                    Some(n) => {
+                        let r = f.range.as_ref();
+                        let min = r.and_then(|r| r.get("min")).and_then(Value::as_i64);
+                        let max = r.and_then(|r| r.get("max")).and_then(Value::as_i64);
+                        min.is_none_or(|m| n >= m) && max.is_none_or(|m| n <= m)
+                    }
+                    None => false,
                 }
-                None => false,
-            },
+            }
+            _ => true,
         }
     }
 
@@ -2432,11 +2442,9 @@ impl Spec {
                         }
                         continue;
                     }
+                    // A key without a spec field goes to the pack's import: the pack may add keys of its own.
                     let Some(f) = fields.iter().find(|f| f.doc_key.as_deref() == Some(k)) else {
-                        return bad(format!(
-                            "fixed_entries {}: the key {k} is no key of the target list",
-                            e.list
-                        ));
+                        continue;
                     };
                     if !self.accepts(f, v) {
                         return bad(format!(

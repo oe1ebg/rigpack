@@ -541,6 +541,14 @@
    "sha256": "8ddb73a2ad76b8cafa02d3767453f83c7071920f1afda98388fcfa6d450dacb0",
    "size": 357
   },
+  "toyclone/convert/numbered_region_a_refused/case.json": {
+   "sha256": "f7e995b96bf80f7a034607954f44f33e04b3b52dec19ef01e5dfec7b48edd3fa",
+   "size": 270
+  },
+  "toyclone/convert/numbered_region_a_refused/source.tpimg": {
+   "sha256": "8ddb73a2ad76b8cafa02d3767453f83c7071920f1afda98388fcfa6d450dacb0",
+   "size": 357
+  },
   "toyclone/convert/numbered_template_region_b/case.json": {
    "sha256": "9368e56edae1cdab9894dfbe9e3cf59bebdb39cc38935deea8d6439f5f8553bb",
    "size": 1487
