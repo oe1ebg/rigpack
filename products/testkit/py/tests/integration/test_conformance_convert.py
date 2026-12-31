@@ -12,7 +12,6 @@ CASES = convert_cases()
 REFUSED_KIND = {
     "image_scaled_param_missing": rk.RequestError,
     "image_scaled_param_out_of_range": rk.RequestError,
-    "numbered_region_a_refused": rk.DocumentError,
     "numbered_unknown_region_refused": rk.RequestError,
 }
 

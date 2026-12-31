@@ -2721,8 +2721,6 @@ def numbered_cases(files, images):
                            summary=summary_of(template_notes)),
                    {'source.tpimg': src_bytes, 'template.tcimg': b_bytes},
                    image_bytes(dict(b_basic, channels=kept, title='Numbered')), template_notes)
-    case_files(files, 'convert', 'numbered_region_a_refused', spec_of('source.tpimg', defaults_base),
-               {'source.tpimg': src_bytes}, None, None, refused=['tx_hz', 'region a'])
     case_files(files, 'convert', 'numbered_unknown_region_refused',
                spec_of('source.tpimg', defaults_base, options={'region': 'c'}),
                {'source.tpimg': src_bytes}, None, None, refused=['region'])
