@@ -565,3 +565,90 @@ fn the_stale_tail_is_found_by_the_name_of_the_list() {
         assert!(parent.is_empty(), "{name}");
     }
 }
+
+/// The mini dictionary with a settings record that holds a counted list of references under the doc_key `key`.
+fn settings_spec(key: &str) -> &'static Spec {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    let marked = |mut v: Value| {
+        v["evidence"] = json!("E");
+        v["source"] = json!(["capture"]);
+        v
+    };
+    f["records"]
+        .as_array_mut()
+        .unwrap()
+        .push(marked(json!({"key": "mini.cfg", "name": "R", "size": 4})));
+    f["fields"].as_array_mut().unwrap().extend([
+        marked(json!({"key": "mini.cfg.n", "record": "mini.cfg", "offset": 0, "size": 1, "type": "u8",
+            "kind": "decoded"})),
+        marked(json!({"key": "mini.cfg.refs", "record": "mini.cfg", "offset": 1, "size": 3, "type": "u8",
+            "kind": "decoded", "doc_key": key, "count": 3, "count_from": "mini.cfg.n",
+            "min_members": refusing(1)})),
+    ]);
+    f["tables"] = json!([marked(
+        json!({"key": "t.items", "path": "items", "record": "mini.row", "identity": "position"})
+    )]);
+    let name = key.strip_prefix("settings.").unwrap_or(key);
+    f["references"] = json!([marked(json!({"key": "r.refs", "field": "mini.cfg.refs",
+        "path": format!("settings.{name}"), "table": "t.items", "base": 1, "none": [0],
+        "on_delete": "drop"}))]);
+    mini::spec(files).expect("the dictionary loads")
+}
+
+/// The document with the list `refs` and its stale tail at the path of `key` below `settings`.
+fn settings_doc(key: &str, refs: Value) -> Value {
+    let name = key.strip_prefix("settings.").unwrap_or(key);
+    let mut parts: Vec<&str> = name.split('.').collect();
+    let last = parts.pop().unwrap();
+    let mut holder = json!({ last: refs, format!("{last}_tail_hex"): "05" });
+    for p in parts.iter().rev() {
+        holder = json!({ *p: holder });
+    }
+    json!({"items": [{}, {}, {}], "settings": holder})
+}
+
+/// The list and its stale tail of a document made by `settings_doc`.
+fn settings_list(doc: &Value, key: &str) -> (Value, Option<Value>) {
+    let name = key.strip_prefix("settings.").unwrap_or(key);
+    let mut parts: Vec<&str> = name.split('.').collect();
+    let last = parts.pop().unwrap();
+    let holder = parts.iter().fold(&doc["settings"], |v, p| &v[*p]);
+    (
+        holder[last].clone(),
+        holder.get(format!("{last}_tail_hex")).cloned(),
+    )
+}
+
+/// Set one element, set three elements and delete the row that the second element names give the same stale tail
+/// for each spelling of the doc_key of the list (SPEC R21.8).
+#[test]
+fn the_four_doc_keys_of_a_counted_list_give_the_same_tail() {
+    let keys = ["refs", "settings.refs", "audio.refs", "settings.audio.refs"];
+    let mut results: Vec<[(Value, Option<Value>); 3]> = Vec::new();
+    for key in keys {
+        let s = settings_spec(key);
+        let loc = Locator::new(s, &[]);
+        let before = settings_doc(key, json!([1, 2]));
+        let set = |refs: Value| {
+            let mut e = Engine::new(s, settings_doc(key, refs), &loc);
+            e.member_rules(&Change::Since {
+                before: &before,
+                deleted: None,
+            });
+            assert!(found(&e).is_empty(), "{key}: {:?}", found(&e));
+            settings_list(&e.doc, key)
+        };
+        let one = set(json!([1]));
+        let three = set(json!([1, 2, 3]));
+        let (d, f) = delete(s, before.clone(), 1);
+        assert!(f.is_empty(), "{key}: {f:?}");
+        let deleted = settings_list(&d, key);
+        assert_eq!(deleted, (json!([1]), Some(json!("0005"))), "{key}");
+        assert_eq!(one, (json!([1]), Some(json!("0005"))), "{key}");
+        assert_eq!(three, (json!([1, 2, 3]), None), "{key}");
+        results.push([one, three, deleted]);
+    }
+    assert!(results.windows(2).all(|w| w[0] == w[1]), "{results:?}");
+}

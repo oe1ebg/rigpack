@@ -1406,6 +1406,24 @@ fn a_tag_with_a_prefixed_doc_key_is_found_in_the_settings_section() {
         let e = request_error(settings_set(kit, p, "mode", &json!("b")));
         assert!(e.contains("mode") && e.contains("level"), "{e}");
     }
+    // a tag field is named by its setting name: the same reference infos and the same refusal text for both spellings
+    let infos = |kit: &Kit, p: &Parsed| {
+        let got = settings_get(kit, p, Some("level")).unwrap();
+        let info = got.settings.into_iter().next().expect("the setting level");
+        serde_json::to_value(info.field.references).unwrap()
+    };
+    let (prefixed, bare) = (infos(&pk, &pp), infos(&bk, &bp));
+    assert_eq!(prefixed, bare);
+    assert!(
+        prefixed.to_string().contains(r#""key":"mode""#),
+        "{prefixed}"
+    );
+    assert!(
+        !prefixed.to_string().contains("settings.mode"),
+        "{prefixed}"
+    );
+    let refusal = |kit: &Kit, p: &Parsed| request_error(settings_set(kit, p, "mode", &json!("b")));
+    assert_eq!(refusal(&pk, &pp), refusal(&bk, &bp));
 }
 
 #[test]
