@@ -1568,3 +1568,64 @@ fn a_table_row_with_prefixed_doc_keys_behaves_as_with_bare_ones() {
     assert_eq!(slots(&got), [1, 3]);
     assert_eq!(slots(&channels_get(&bk, &bp, "t.rows").unwrap()), [1, 3]);
 }
+
+/// The mini dictionary with a settings record: the tag field `mini.cfg.mode` has the doc_key `mode_key`, and the
+/// setting `to` names a row of `t.items` under the tag value 0.
+fn tagged_setting_spec(mode_key: &str) -> &'static rigpack_spec::Spec {
+    let mut files = mini::files();
+    files.retain(|(name, _)| *name != "conversion.json");
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    let marked = |mut v: Value| {
+        v["evidence"] = json!("E");
+        v["source"] = json!(["capture"]);
+        v
+    };
+    f["records"]
+        .as_array_mut()
+        .unwrap()
+        .push(marked(json!({"key": "mini.cfg", "name": "R", "size": 2})));
+    f["fields"].as_array_mut().unwrap().extend([
+        marked(json!({"key": "mini.cfg.mode", "record": "mini.cfg", "offset": 0, "size": 1, "type": "u8",
+            "kind": "decoded", "doc_key": mode_key})),
+        marked(json!({"key": "mini.cfg.to", "record": "mini.cfg", "offset": 1, "size": 1, "type": "u8",
+            "kind": "decoded", "doc_key": "settings.to"})),
+    ]);
+    f["tables"] = json!([marked(
+        json!({"key": "t.items", "path": "items", "record": "mini.row", "identity": "position"})
+    )]);
+    f["references"] = json!([marked(
+        json!({"key": "r.to", "field": "mini.cfg.to", "path": "settings.to",
+        "table": "t.items", "base": 1, "none": [0], "on_delete": "refuse",
+        "tag": {"field": "mini.cfg.mode", "value": 0}})
+    )]);
+    mini::spec(files).expect("the dictionary loads")
+}
+
+/// A tag field is named by its setting name: `settings.mode` and `mode` give the same reference infos and the same
+/// refusal of a change of the tag alone (SPEC R21.7).
+#[test]
+fn a_tag_field_is_named_by_its_setting_name() {
+    let mut seen = Vec::new();
+    for key in ["settings.mode", "mode"] {
+        let s = tagged_setting_spec(key);
+        let to = s.field("mini.cfg.to").unwrap();
+        let infos = reference_infos(s, to, "settings.to").expect("the setting has a reference");
+        assert_eq!(infos[0].tag.as_ref().unwrap().key, "mode", "{key}");
+        let obj = |mode: i64| match json!({"mode": mode, "to": 1}) {
+            Value::Object(m) => m,
+            _ => unreachable!(),
+        };
+        let given = match json!({"mode": 1}) {
+            Value::Object(m) => m,
+            _ => unreachable!(),
+        };
+        let refusal = request_error(tag_needs_target(s, "settings", &obj(0), &obj(1), &given));
+        assert!(
+            refusal.contains("mode") && refusal.contains("to"),
+            "{key}: {refusal}"
+        );
+        seen.push((serde_json::to_value(&infos).unwrap(), refusal));
+    }
+    assert_eq!(seen[0], seen[1]);
+}
