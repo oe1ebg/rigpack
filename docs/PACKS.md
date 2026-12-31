@@ -1449,9 +1449,10 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   setting `level`; a setting in a group is `audio.level` for the `doc_key` `settings.audio.level`. When two fields give
   one name, the field of a record named settings wins, else the first field. References, side effects, conditions,
   read-only and derived rules apply to a grouped setting, and the loader accepts a reference or a derived `target`
-  whose path ends with the whole `doc_key` of its field (`settings.audio.level`). The prefix counts only for a field of a
-  settings record, a record that is not a table record and not held inline by one. A field of a table record keeps its
-  full `doc_key`, so a row with the `doc_key` `settings.freq` is edited by that key and a loader rule compares the full
+  whose path ends with the whole `doc_key` of its field (`settings.audio.level`). A record is a settings record unless it is
+  the record of a table, the record of a region with a `count`, a record that a field with a `doc_key` holds (as
+  `element` or as a union case), or a record inline in one of these. The prefix counts only for a field of a settings
+  record. Any other field keeps its full `doc_key`, so a row with the `doc_key` `settings.freq` is edited by that key and a loader rule compares the full
   `doc_key`. Results and findings carry the path `settings.<name>`.
 - **Member lists and their minimum (ADR 0046).** A member list is a counted field whose elements a reference names:
   plain values, or member records of which one field is the reference. An edit that gives it more elements than its

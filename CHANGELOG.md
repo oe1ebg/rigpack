@@ -13,6 +13,9 @@ Not yet released:
   findings carry the prefix `settings.` once. The prefix is stripped only for a field of a settings record: a tagged
   reference, a member list and a delete that clears a prefixed setting follow the rules of the bare doc_key, and a table
   record keeps its full doc_key.
+  A record is a settings record unless it is the record of a table, of a region with a count, or held by a field with a
+  doc_key (as element or union case), or inline in one of these; the loader computes this once. The stale tail of a
+  counted list is found by the last segment of the list path.
 - **toypacket:** the synthetic pack has a dual file `tp_dual` (`.tpd`): a settings record with a prefixed and a grouped
   doc_key and a list of rows whose record a second region stores too. Edit cases replay the add to that list and the
   settings set by the names `squelch` and `audio.level`.

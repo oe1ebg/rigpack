@@ -158,7 +158,7 @@ fn reference_infos(spec: &Spec, f: &Field, path: &str) -> Option<Vec<ReferenceIn
             target_key,
             tag: r.tag.as_ref().and_then(|t| {
                 Some(TagInfo {
-                    key: doc_key(&t.field)?,
+                    key: name_of(spec, spec.field(&t.field)?)?.to_string(),
                     value: tag::document_value(spec, &t.field, t.value)?,
                 })
             }),
@@ -529,14 +529,9 @@ fn is_seed(spec: &Spec, f: &Field) -> bool {
     spec.masks.iter().any(|m| m.seed == f.key)
 }
 
-/// The name of the setting that a doc_key gives: its path below `settings` (ADR 0057). `settings.level` and `level`
-/// name the same setting `level`; `settings.audio.level` and `audio.level` name `audio.level`.
-pub(crate) fn setting_name(doc_key: &str) -> &str {
-    rigpack_spec::strip_settings_prefix(doc_key)
-}
-
-/// The name of a field in the document: [`setting_name`] of its doc_key for a field of a settings record, the full
-/// doc_key for a field of a table record or a record inline in one (ADR 0057).
+/// The name of a field in the document: its doc_key without a leading `settings.` for a field of a settings record,
+/// the full doc_key for any other field (ADR 0057). `settings.level` and `level` name the same setting `level`;
+/// `settings.audio.level` and `audio.level` name `audio.level`.
 pub(crate) fn name_of<'a>(spec: &Spec, f: &'a Field) -> Option<&'a str> {
     spec.doc_name(f)
 }
@@ -793,7 +788,7 @@ fn dangling(
                 // the encoder must never see a tag without its target: one that keeps missing keys would write 0
                 let given = get_path(m, target).filter(|v| !v.is_null());
                 if let (Some(t), None) = (&l.reference.tag, given) {
-                    let tag_key = spec.field(&t.field).and_then(|f| f.doc_key.as_deref());
+                    let tag_key = spec.field(&t.field).and_then(|f| name_of(spec, f));
                     return Err(request(format!(
                         "{here}: a member with the tag field {} needs the target field {target}",
                         tag_key.unwrap_or_default()
@@ -829,7 +824,7 @@ fn tag_needs_target(
             continue;
         };
         let (Some(tag_key), Some(target)) = (
-            spec.field(&t.field).and_then(|f| f.doc_key.as_deref()),
+            spec.field(&t.field).and_then(|f| name_of(spec, f)),
             spec.field(&r.field).and_then(|f| name_of(spec, f)),
         ) else {
             continue;

@@ -383,30 +383,52 @@ fn ends_path(doc_key: &str, path: &str) -> bool {
     doc_key == last_segment(path) || path == doc_key || path.ends_with(&format!(".{doc_key}"))
 }
 
-/// The name of the setting that the doc_key of a settings field gives: its path below `settings` (ADR 0057).
-pub fn strip_settings_prefix(doc_key: &str) -> &str {
-    doc_key.strip_prefix("settings.").unwrap_or(doc_key)
-}
-
 impl Spec {
-    /// Whether the fields of `record` are settings: the record is neither a table record nor held inline by one. Only
-    /// the doc_keys of such fields lose a leading `settings.` (ADR 0057).
+    /// The records that are not settings records: the record of a table, the record of a region with a `count`, a
+    /// record that a field with a doc_key holds (as `element` or as a union case), and each record inline in one of
+    /// these. Computed once when the spec is built (ADR 0057).
+    pub(crate) fn compute_non_settings(&self) -> HashSet<String> {
+        let roots = self
+            .tables
+            .iter()
+            .map(|t| t.record.as_str())
+            .chain(
+                self.regions
+                    .iter()
+                    .filter(|r| r.count.is_some())
+                    .filter_map(|r| r.record.as_deref()),
+            )
+            .chain(
+                self.fields
+                    .iter()
+                    .filter(|f| f.doc_key.is_some())
+                    .flat_map(|f| {
+                        f.element.as_deref().into_iter().chain(
+                            f.union
+                                .iter()
+                                .flat_map(|u| u.cases.iter().map(|c| c.record.as_str())),
+                        )
+                    }),
+            );
+        roots
+            .flat_map(|r| self.inline_records(r))
+            .map(|(r, _)| r.to_string())
+            .collect()
+    }
+
+    /// Whether the fields of `record` are settings: the record is not in the set that was computed when the spec was
+    /// built. Only the doc_keys of such fields lose a leading `settings.` (ADR 0057).
     pub fn is_settings_record(&self, record: &str) -> bool {
-        self.tables.iter().all(|t| {
-            self.inline_records(&t.record)
-                .iter()
-                .all(|(r, _)| *r != record)
-        })
+        !self.non_settings.contains(record)
     }
 
     /// The name of the field in the document: for a field of a settings record, its doc_key without a leading
     /// `settings.`; for any other field, its full doc_key (ADR 0057).
     pub fn doc_name<'a>(&self, f: &'a Field) -> Option<&'a str> {
         let k = f.doc_key.as_deref()?;
-        Some(if self.is_settings_record(&f.record) {
-            strip_settings_prefix(k)
-        } else {
-            k
+        Some(match k.strip_prefix("settings.") {
+            Some(rest) if self.is_settings_record(&f.record) => rest,
+            _ => k,
         })
     }
 

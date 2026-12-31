@@ -43,8 +43,7 @@ Option 3.
 - A setting is named by its path below `settings`. The `doc_key` `settings.<path>` and the `doc_key` `<path>` name the
   setting `<path>`. When two fields give one name, the field of a record named settings wins, else the first field. The
   loader accepts a reference whose path ends with the whole `doc_key` of its field. Paths in results and findings carry
-  the prefix `settings.` once. The prefix is stripped only for a field of a settings record, that is a record that is not
-  a table record and not held inline by one. A field of a table record keeps its full `doc_key`.
+  the prefix `settings.` once. A record is a settings record unless it is the record of a table, the record of a region with a `count`, a record that a field with a doc_key holds (as `element` or as a union case), or a record inline in one of these. The loader computes the set of the other records once, before its edit-rule checks. The prefix is stripped only for a field of a settings record; any other field keeps its full `doc_key`. The stale tail of a counted list is found by the last segment of the list path.
 
 ## Consequences
 

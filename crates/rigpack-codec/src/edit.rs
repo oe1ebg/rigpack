@@ -283,7 +283,7 @@ fn member_record(
     loc: &Locator,
     r: &RefDef,
     p: &[String],
-) -> Option<(RecordPlace, (String, usize))> {
+) -> Option<(RecordPlace, usize)> {
     let l = member_lists_in_file(spec, loc)
         .into_iter()
         .find(|l| l.reference.key == r.key && l.target.is_some())?;
@@ -291,8 +291,7 @@ fn member_record(
     let list = p.get(..n)?.to_vec();
     let at = p.get(n)?.parse().ok()?;
     let each = (l.field.size / l.field.count.unwrap_or(1).max(1)).max(1);
-    let doc_key = l.field.doc_key.clone().unwrap_or_default();
-    Some(((n, list, at), (doc_key, each)))
+    Some(((n, list, at), each))
 }
 
 // ---------------------------------------------------------------------------------------------- the engine
@@ -517,7 +516,7 @@ impl<'a> Engine<'a> {
         let spec: &'a Spec = self.spec;
         // member records that `drop` removes, by list and place: removed after every renumbering, so that the paths
         // stay valid meanwhile
-        let mut dropped: BTreeMap<(usize, Path, usize), (String, usize)> = BTreeMap::new();
+        let mut dropped: BTreeMap<(usize, Path, usize), usize> = BTreeMap::new();
         let mut fallbacks = Vec::new();
         for r in refs {
             let Some(f) = spec.field(&r.field) else {
@@ -581,11 +580,7 @@ impl<'a> Engine<'a> {
                         }
                         set_at(&mut self.doc, &p, int_list(out));
                         if removed > 0 {
-                            self.grow_tail(
-                                &p,
-                                f.doc_key.as_deref().unwrap_or_default(),
-                                removed * each,
-                            );
+                            self.grow_tail(&p, removed * each);
                         }
                     }
                     Value::Number(n) => {
@@ -620,22 +615,23 @@ impl<'a> Engine<'a> {
         }
         self.fallbacks.extend(fallbacks);
         // the deepest lists first, and each list from its back
-        for ((_, list, at), (doc_key, bytes)) in dropped.into_iter().rev() {
+        for ((_, list, at), bytes) in dropped.into_iter().rev() {
             if let Some(Value::Array(a)) = get_mut(&mut self.doc, &list) {
                 if at < a.len() {
                     a.remove(at);
-                    self.grow_tail(&list, &doc_key, bytes);
+                    self.grow_tail(&list, bytes);
                 }
             }
         }
     }
 
     /// A counted list got shorter: the freed elements are zero bytes in front of its stale tail.
-    fn grow_tail(&mut self, list_path: &[String], doc_key: &str, bytes: usize) {
-        let Some((_, parent)) = list_path.split_last() else {
+    /// The tail is found by the last segment of the list path.
+    fn grow_tail(&mut self, list_path: &[String], bytes: usize) {
+        let Some((last, parent)) = list_path.split_last() else {
             return;
         };
-        let name = format!("{doc_key}_tail_hex");
+        let name = format!("{last}_tail_hex");
         if let Some(Value::Object(m)) = get_mut(&mut self.doc, parent) {
             if let Some(Value::String(h)) = m.get_mut(&name) {
                 let mut s = "00".repeat(bytes);

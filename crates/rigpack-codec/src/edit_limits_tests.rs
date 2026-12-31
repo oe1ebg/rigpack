@@ -551,3 +551,17 @@ fn the_declared_capacity_of_such_a_list_is_the_limit() {
     };
     assert_eq!(found[0].code, codes::TABLE_FULL);
 }
+
+/// The stale tail of a counted list is named by the last segment of the list path, whatever the doc_key of its field.
+#[test]
+fn the_stale_tail_is_found_by_the_name_of_the_list() {
+    for name in ["refs", "audio.refs"] {
+        let last = name.rsplit('.').next().unwrap();
+        let mut parent = serde_json::Map::new();
+        parent.insert(format!("{last}_tail_hex"), json!("05"));
+        super::fit_tail(&mut parent, last, 2);
+        assert_eq!(parent[&format!("{last}_tail_hex")], json!("0005"), "{name}");
+        super::fit_tail(&mut parent, last, 0);
+        assert!(parent.is_empty(), "{name}");
+    }
+}

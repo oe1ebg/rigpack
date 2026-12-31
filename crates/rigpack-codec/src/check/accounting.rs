@@ -380,7 +380,7 @@ impl DocLoc {
         }
         // the rule of the settings edit functions
         // a doc_key `settings.<path>` is the setting `<path>`: the prefix is in the path once
-        let name = crate::edit_api::setting_name(k);
+        let name = crate::edit_api::name_of(spec, f).unwrap_or(k);
         (self.settings
             && (f.record.rsplit('.').next() == Some("settings") || name != k)
             && crate::edit_api::setting_field(spec, name).is_some_and(|s| s.key == f.key))

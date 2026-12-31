@@ -34,7 +34,7 @@ Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api
 ### Requirement: R21.2 References are renumbered
 Every reference to an entry of a table SHALL be renumbered, or SHALL follow the delete policy that the dictionary declares for it, when an edit changes that entry. The policies are `refuse`, `clear`, `drop`, `gap` and `fallback` (ADR 0016, ADR 0046). A delete that clears a reference by its policy SHALL NOT be refused.
 
-Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api_tests.rs, crates/rigpack-codec/src/edit_limits_tests.rs
+Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api_tests.rs
 
 #### Scenario: Add renumbers a reference
 - **WHEN** an entry is added before the entry that a setting names
@@ -90,7 +90,7 @@ Tests: packs/toyclone/tests/integration/main.rs, packs/toypacket/tests/integrati
 ### Requirement: R21.6 A refused edit gives a finding
 An edit SHALL be refused with a finding, and no bytes SHALL be built, when a set of a reference names no live entry (`dangling-reference`) or no eligible target (`ineligible-target`), or when a list limit fails (`table-full`, `min-live`, `min-members`) (ADR 0016, ADR 0046, ADR 0057).
 
-Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api_tests.rs, crates/rigpack-codec/src/edit_limits_tests.rs, crates/rigpack-spec/src/list_rule_tests.rs
+Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api_tests.rs
 
 #### Scenario: A setting names no live entry
 - **WHEN** a setting is set to the number of an entry that is not live
@@ -109,7 +109,7 @@ Tests: crates/rigpack-codec/src/edit_tests.rs, crates/rigpack-codec/src/edit_api
 - **THEN** the edit returns an error and builds no bytes
 
 ### Requirement: R21.7 A setting is named by its path below settings
-The settings edit functions SHALL name a setting by its path below `settings`: a field with the doc_key `settings.<path>` and a field with the doc_key `<path>` SHALL name the same setting `<path>`. The prefix SHALL be stripped only for a field of a settings record, never for a field of a table record (ADR 0057).
+A setting SHALL be named by its path below `settings`: `settings.<path>` and `<path>` of a field of a settings record name one setting. A record SHALL be a settings record unless a table, a counted region or a field with a doc_key holds it, or it is inline in one of these; the loader SHALL compute this once (ADR 0057).
 
 Tests: crates/rigpack-codec/src/edit_api_tests.rs, crates/rigpack-spec/src/tests.rs
 
@@ -121,6 +121,10 @@ Tests: crates/rigpack-codec/src/edit_api_tests.rs, crates/rigpack-spec/src/tests
 - **WHEN** a reference of the setting `level` is tagged by a field with the doc_key `settings.mode`, and `level` is set to an entry that is not live
 - **THEN** the edit is refused with `dangling-reference` and no bytes are built, as with the doc_keys `level` and `mode`
 
+#### Scenario: A tag field named by its setting name
+- **WHEN** the tag field of a reference of a setting has the doc_key `settings.mode` or `mode`
+- **THEN** `settings_get` gives the same references and a change of the tag alone gives the same refusal text
+
 #### Scenario: A field of a settings record wins a name
 - **WHEN** two fields give one setting name
 - **THEN** the field of a record named settings wins, else the first field
@@ -130,7 +134,8 @@ Tests: crates/rigpack-codec/src/edit_api_tests.rs, crates/rigpack-spec/src/tests
 - **THEN** `channels_set` of the locked field is refused with `field-not-editable`, a declared side effect of a row field fires, and the loader refuses a reference at `rows.*.settings.freq` whose field has the doc_key `settings.freq`, as before
 
 ### Requirement: R21.8 A grouped setting follows the rules of settings
-A setting in a group (document path `settings.<group>.<name>`) SHALL be read and set by the name `<group>.<name>`. References, side effects, conditions, read-only and derived rules SHALL apply to it as to other settings, and a path in a result or a finding SHALL carry the prefix `settings.` once. A prefixed setting SHALL follow the same rules as with the bare doc_key (ADR 0057).
+A grouped setting (path `settings.<group>.<name>`) SHALL be read and set by `<group>.<name>` and follow the rules of other settings, with the prefix `settings.` once in a path. A prefixed setting SHALL follow the rules of the bare doc_key. The stale tail of a counted list SHALL be found by the last segment of the list path (ADR 0057).
+
 Tests: crates/rigpack-codec/src/edit_api_tests.rs, crates/rigpack-spec/src/tests.rs
 
 #### Scenario: A grouped reference
@@ -145,6 +150,10 @@ Tests: crates/rigpack-codec/src/edit_api_tests.rs, crates/rigpack-spec/src/tests
 - **WHEN** `settings.refs` is a list of member records with the reference path `settings.refs.*.to`, and a set gives a member whose target is not live
 - **THEN** the edit is refused with `dangling-reference`, as with the doc_key `refs`
 
+#### Scenario: The stale tail of a counted list
+- **WHEN** a counted list with `count_from`, two live elements and one stale byte is set, or an element is dropped by a delete, for the doc_keys `refs`, `settings.refs`, `audio.refs` and `settings.audio.refs`
+- **THEN** the edit gives the same bytes for each doc_key and is not refused because the edited document does not build
+
 #### Scenario: A delete clears a prefixed setting reference
 - **WHEN** a delete clears the prefixed setting `level` (`on_delete: clear`) and the effect "level 9 sets mode b" is declared
 - **THEN** the document has level 9 and mode b below `settings`, and the applied effects name the target as with bare doc_keys
@@ -152,7 +161,7 @@ Tests: crates/rigpack-codec/src/edit_api_tests.rs, crates/rigpack-spec/src/tests
 ### Requirement: R21.9 The capacity of a list comes from its own place
 The capacity of a position or id list SHALL come from the list's own place only. When several places of a layout store its record and the table path selects none of them, the list has no capacity from the file and a declared `capacity` is its limit (ADR 0057).
 
-Tests: crates/rigpack-codec/src/edit_limits_tests.rs, crates/rigpack-spec/src/list_rule_tests.rs
+Tests: crates/rigpack-codec/src/edit_limits_tests.rs
 
 #### Scenario: A second region does not limit the list
 - **WHEN** a second region of the layout stores the record of a list with a count of 1 and the table path selects neither region

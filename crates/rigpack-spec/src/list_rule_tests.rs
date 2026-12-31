@@ -680,3 +680,60 @@ fn a_capacity_is_allowed_when_no_place_is_the_tables_own() {
         );
     }
 }
+
+/// The records that are no settings records: a table record, the record of a counted region and a record that a field
+/// with a doc_key holds. The record of a region without a count is one (ADR 0057).
+#[test]
+fn only_records_with_a_place_in_a_list_or_a_table_are_not_settings_records() {
+    let s = two_lists("other", Some(3)).expect("loads");
+    assert!(s.is_settings_record("demo.head"));
+    assert!(!s.is_settings_record("demo.item"), "a table record");
+    assert!(!s.is_settings_record("demo.outer"), "a counted region");
+    // a settings field keeps no prefix, a field of a table record does
+    let mut d = s.field("demo.head.mode").unwrap().clone();
+    d.doc_key = Some("settings.mode".into());
+    assert_eq!(s.doc_name(&d), Some("mode"));
+    let mut v = s.field("demo.item.v").unwrap().clone();
+    v.doc_key = Some("settings.v".into());
+    assert_eq!(s.doc_name(&v), Some("settings.v"));
+}
+
+/// The answers are computed when the spec is built: they do not need the tables, regions or fields again.
+#[test]
+fn the_settings_record_rule_is_not_computed_on_each_call() {
+    let mut s = two_lists("other", Some(3)).expect("loads");
+    let fields = s.fields.clone();
+    let records: Vec<String> = s.records.iter().map(|r| r.key.clone()).collect();
+    let ask = |s: &crate::Spec| {
+        let names: Vec<Option<String>> = fields
+            .iter()
+            .map(|f| s.doc_name(f).map(str::to_string))
+            .collect();
+        let settings: Vec<bool> = records.iter().map(|r| s.is_settings_record(r)).collect();
+        (names, settings)
+    };
+    let before = ask(&s);
+    s.tables.clear();
+    s.regions.clear();
+    s.fields.clear();
+    assert_eq!(ask(&s), before);
+    assert!(before.1.contains(&true) && before.1.contains(&false));
+}
+
+/// A settings field that has the doc_key `settings.mode` ends the target `settings.mode`. A field of a table record
+/// matches only by the last segment of the target.
+#[test]
+fn a_derived_target_of_a_settings_field_may_be_its_prefixed_doc_key() {
+    build(with(with_rules(), "fields.json", |f| {
+        f["fields"][1]["doc_key"] = json!("settings.mode");
+        f["derived"][0]["target"] = json!("settings.mode");
+    }))
+    .expect("the prefixed doc_key is the whole path");
+    let e = err(build(with(with_rules(), "fields.json", |f| {
+        f["fields"][4]["doc_key"] = json!("settings.v");
+        f["tables"][0]["sort"]["key"] = json!("settings.v");
+        f["derived"][0]["field"] = json!("demo.item.v");
+        f["derived"][0]["target"] = json!("items.*.settings.v");
+    })));
+    assert!(e.contains("last segment of target"), "{e}");
+}
