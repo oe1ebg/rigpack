@@ -70,8 +70,8 @@
       "sha256": "ee2a05d520ae76a4f2c3684085d8de01c5ee08e80b7388011e4cc39a46cab661"
     },
     "fields.schema.json": {
-      "version": "1.4.0",
-      "sha256": "73fac8a61eee0eb5616bad10419116a9018d8e178ecf323be06b0c8d4aa4fbd4"
+      "version": "1.5.0",
+      "sha256": "d3d795567b6d2a13bffefc66afd46a073d0b979442db47173c0371135dc348eb"
     },
     "findings.schema.json": {
       "version": "1.0.0",

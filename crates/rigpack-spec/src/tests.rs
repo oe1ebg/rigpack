@@ -1027,6 +1027,43 @@ fn a_slot_table_an_id_table_and_every_policy_load() {
     );
 }
 
+/// Schema 1.5.0 admits the `id_key` of a table that the edits do not run yet (issue 526): it is refused at load, never
+/// ignored, whatever version the dictionary declares and whatever else the table has.
+#[test]
+fn an_id_key_that_the_kit_does_not_run_is_refused_by_table_and_name() {
+    let load = |version: &str, table: Value| {
+        build(with(with_rules(), "fields.json", |f| {
+            f["schema_version"] = json!(version);
+            let t = f["tables"][0].as_object_mut().unwrap();
+            t.remove("sort");
+            t.extend(table.as_object().unwrap().clone());
+        }))
+    };
+    let id_key = json!({"key": "slot", "min": 1, "max": 6});
+    for version in ["1.0.0", "1.4.0", "1.5.0"] {
+        // the identities of the older schemas load as before
+        load(version, json!({})).unwrap();
+        load(
+            version,
+            json!({"identity": "id", "id_field": "demo.item.v"}),
+        )
+        .unwrap();
+        for table in [
+            json!({"identity": "id", "id_key": id_key}),
+            json!({"identity": "id", "id_field": "demo.item.v", "id_key": id_key}),
+            json!({"id_key": id_key}),
+        ] {
+            let e = err(load(version, table.clone()));
+            assert!(
+                e.contains(
+                    "table demo.items: id_key is declared, but this kit does not run it yet"
+                ),
+                "{version} {table}: {e}"
+            );
+        }
+    }
+}
+
 // ------------------------------------------------------------------------------------ defaults, fill, conversion
 
 fn conversion(rule: Value) -> Value {

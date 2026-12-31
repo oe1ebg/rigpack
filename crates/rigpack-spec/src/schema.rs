@@ -305,7 +305,8 @@ mod tests {
             // protocol schema for the mode and the block retry of the prepared read (issue 474), its minor 1.2.0 for two more
             // checksum kinds of a binary frame layout (issue 473) and its minor 1.3.0 for the connect step and the discard
             // window of the prepared read (issue 492), and the minor 1.1.0 of the conversion schema for the rules between
-            // different channel lists (issue 516)
+            // different channel lists (issue 516), and the minor 1.5.0 of the fields schema for a list whose numbers the
+            // format gives (issue 526)
             let kit = match *name {
                 "transcript.schema.json" => "1.0.1",
                 "machine_results.schema.json"
@@ -315,7 +316,7 @@ mod tests {
                 "binding_api.schema.json" | "cli_results.schema.json" | "protocol.schema.json" => {
                     "1.3.0"
                 }
-                "fields.schema.json" => "1.4.0",
+                "fields.schema.json" => "1.5.0",
                 _ => "1.0.0",
             };
             assert_eq!(schema_version(name).unwrap(), kit, "{name}");
@@ -886,6 +887,11 @@ mod tests {
                 json!([{"models": ["A", "C"], "capacity": 64}, {"models": ["B"], "capacity": 128}]),
             ),
             (
+                "table",
+                "id_key",
+                json!({"key": "slot", "min": 0, "max": 98}),
+            ),
+            (
                 "field",
                 "min_members",
                 json!({"count": 2, "below": "refuse"}),
@@ -942,6 +948,20 @@ mod tests {
                 "table",
                 "capacity",
                 json!([{"models": ["A"], "capacity": 64, "layouts": ["l"]}]),
+            ),
+            ("table", "id_key", json!("slot")),
+            ("table", "id_key", json!({"min": 0, "max": 98})),
+            ("table", "id_key", json!({"key": "slot", "max": 98})),
+            ("table", "id_key", json!({"key": "slot", "min": 0})),
+            (
+                "table",
+                "id_key",
+                json!({"key": "slot", "min": "0", "max": 98}),
+            ),
+            (
+                "table",
+                "id_key",
+                json!({"key": "slot", "min": 0, "max": 98, "step": 2}),
             ),
             ("field", "min_members", json!(1)),
             ("field", "min_members", json!({"count": 1})),

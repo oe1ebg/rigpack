@@ -82,8 +82,8 @@
       "sha256": "ee2a05d520ae76a4f2c3684085d8de01c5ee08e80b7388011e4cc39a46cab661"
     },
     "fields.schema.json": {
-      "version": "1.4.0",
-      "sha256": "73fac8a61eee0eb5616bad10419116a9018d8e178ecf323be06b0c8d4aa4fbd4"
+      "version": "1.5.0",
+      "sha256": "d3d795567b6d2a13bffefc66afd46a073d0b979442db47173c0371135dc348eb"
     },
     "findings.schema.json": {
       "version": "1.0.0",
@@ -270,6 +270,12 @@
       "date": "2026-12-30",
       "schema": "conversion.schema.json",
       "change": "1.1.0 additive: the optional number_map, constants, fixed_entries and calculated of a rule, enum_fallback, enum_note and text of a field, and min, max, in and note of a filter (issue 516)"
+    },
+    {
+      "owner": "owner",
+      "date": "2026-12-31",
+      "schema": "fields.schema.json",
+      "change": "1.5.0 additive: the optional id_key of a table, with key, min and max, for a list whose numbers the format gives (issue 526)"
     }
   ]
 }

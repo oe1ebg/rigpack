@@ -490,7 +490,7 @@ def test_the_conversion_dictionary_is_validated_against_its_schema(tree):
 def test_the_conversion_schema_is_versioned_and_a_change_needs_a_bump(tree):
     versions = load(tree / 'spec' / 'schema' / 'versions.json')['schemas']
     assert versions['conversion.schema.json']['version'] == '1.1.0'
-    assert versions['fields.schema.json']['version'] == '1.4.0'
+    assert versions['fields.schema.json']['version'] == '1.5.0'
     p = tree / 'spec' / 'schema' / 'conversion.schema.json'
     schema = load(p)
     schema['description'] += ' (changed)'
@@ -965,6 +965,29 @@ def test_the_limits_and_target_rules_follow_the_fields_schema(tmp_path):
     for i, change in enumerate(malformed):
         edited = make_tree(tmp_path / ('t%d' % i), change)
         assert any('fields.json' in p and 'fields.schema.json' in p for p in problems_of(edited)), i
+
+
+def _id_key_problems(tree, id_key):
+    # the shape only: the other rules of an id_key are the loader's
+    edit_dictionary(tree, 'fields.json', lambda d: (d.update(schema_version='1.5.0'), d['tables'][0].update(id_key=id_key)))
+    return problems_of(tree)
+
+
+@pytest.mark.parametrize('id_key', [
+    {'key': 'slot', 'min': 0, 'max': 98}, {'key': 'slot', 'min': 1, 'max': 99}, {'key': 'n', 'min': 5, 'max': 5},
+    # the loader refuses these, so that the error can name the table
+    {'key': '', 'min': 1, 'max': 6}, {'key': 'slot', 'min': 6, 'max': 1}, {'key': 'slot', 'min': -1, 'max': 6},
+])
+def test_a_table_takes_the_id_key_of_schema_1_5_0(tree, id_key):
+    assert _id_key_problems(tree, id_key) == []
+
+
+@pytest.mark.parametrize('id_key', [
+    'slot', {'min': 1, 'max': 6}, {'key': 'slot', 'max': 6}, {'key': 'slot', 'min': 1},
+    {'key': 'slot', 'min': 1.5, 'max': 6}, {'key': 1, 'min': 1, 'max': 6}, {'key': 'slot', 'min': 1, 'max': 6, 'step': 1},
+])
+def test_a_table_with_a_wrong_id_key_does_not_follow_the_schema(tree, id_key):
+    assert any('fields.json: does not follow fields.schema.json' in x for x in _id_key_problems(tree, id_key))
 
 
 def test_the_mask_declarations_follow_the_fields_schema(tmp_path):
