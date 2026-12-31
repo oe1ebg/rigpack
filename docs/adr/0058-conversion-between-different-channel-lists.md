@@ -36,10 +36,11 @@ Option 1.
 - The positions in the target list are the ranks of the target numbers among the entries that stay and the fixed
   entries that no mapped entry replaces. The capacity check uses these positions.
 - Over a template, a mapped list replaces the template's list as a whole. A key without a value takes the default of its
-  target field with a `defaulted` note, or the conversion is refused and names the field. Without a source list, the
+  target field (the field of the record of the target list, never of another counted list) with a `defaulted` note, or the conversion is refused and names the field. Without a source list, the
   template's list stays. The import refuses a list that is shorter than the region count, so the mapped list is padded
   with default-only entries up to the region count. No entry of the template's list is kept.
-- A constant gives a key that the source does not map. A value from the source replaces it.
+- A constant gives a key of a converted entry that the source does not map. A value from the source replaces it. The place
+  of a dropped entry takes no constant. A fixed entry beyond the capacity gives one `entry-dropped` note.
 - A calculated integer takes the first source that applies and goes through the target range. No source: a
   `field-missing` note.
 - The text rule changes the case and removes the characters outside the declared set, before the length cut. It gives

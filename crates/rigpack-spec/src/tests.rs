@@ -1519,6 +1519,133 @@ fn inconsistent_new_conversion_parts_are_refused_by_rule_key() {
     assert!(err(load(r)).contains("conversion.schema.json"));
 }
 
+/// A conversion file of schema 1.1.0 over a demo spec whose item has an enum field and a range.
+fn load_list_rule(rule: Value) -> crate::Result<Spec> {
+    let mut files = with(with_conversion(rule), "fields.json", |f| {
+        f["records"][1]["size"] = json!(4);
+        f["fields"][4]["range"] = json!({"min": 0, "max": 100});
+        f["fields"].as_array_mut().unwrap().push(marks(json!({
+            "key": "demo.item.e", "record": "demo.item", "offset": 2, "size": 1, "type": "u8",
+            "kind": "decoded", "doc_key": "e", "enum": "demo.magic"})));
+    });
+    files.last_mut().unwrap().1["schema_version"] = json!("1.1.0");
+    build(files)
+}
+
+fn item_rule(entries: Value) -> Value {
+    let mut r = rule();
+    r["fields"] = json!([
+        {"from": "items[].v", "to": "demo.item.v", "to_path": "items[].v"},
+        {"from": "items[].e", "to": "demo.item.e", "to_path": "items[].e"}]);
+    r["number_map"] = json!([{"list": "items", "source_key": "n", "target_key": "index",
+        "ranges": [{"from": 1, "count": 2, "to": 0}]}]);
+    r["fixed_entries"] = entries;
+    r
+}
+
+#[test]
+fn fixed_entries_are_checked_against_the_record_of_the_target_list() {
+    let ok = json!([{"list": "items", "entry": {"index": 5, "v": 7, "e": "ONE"}},
+                    {"list": "items", "entry": {"index": 6, "v": 100}}]);
+    load_list_rule(item_rule(ok)).expect("good fixed entries load");
+    let cases = [
+        (json!({"index": 5, "nope": 1}), "no key of the target list"),
+        (
+            json!({"index": 5, "e": "THREE"}),
+            "not accepted by field demo.item.e",
+        ),
+        (
+            json!({"index": 5, "v": 101}),
+            "not accepted by field demo.item.v",
+        ),
+        (
+            json!({"index": 5, "v": "x"}),
+            "not accepted by field demo.item.v",
+        ),
+    ];
+    for (entry, what) in cases {
+        let e = err(load_list_rule(item_rule(
+            json!([{"list": "items", "entry": entry}]),
+        )));
+        assert!(
+            e.contains("rule from_other") && e.contains("fixed_entries items") && e.contains(what),
+            "{what}: {e}"
+        );
+    }
+    // the unknown key is named, a value is not
+    let e = err(load_list_rule(item_rule(
+        json!([{"list": "items", "entry": {"index": 5, "nope": 1}}]),
+    )));
+    assert!(e.contains("nope"), "{e}");
+    let two = json!([{"list": "items", "entry": {"index": 5, "v": 1}},
+                     {"list": "items", "entry": {"index": 5, "v": 2}}]);
+    let e = err(load_list_rule(item_rule(two)));
+    assert!(
+        e.contains("fixed_entries items") && e.contains("same number"),
+        "{e}"
+    );
+}
+
+#[test]
+fn calculated_values_of_one_list_or_none_load_and_other_mixes_are_refused() {
+    let calc = |sources: Value, to_path: &str| {
+        let mut r = item_rule(json!([]));
+        r["calculated"] = json!([{"to": "demo.item.v", "to_path": to_path, "sources": sources}]);
+        load_list_rule(r)
+    };
+    let r = calc(
+        json!([{"from": "items[].a", "plus": "items[].b", "sign_by": "items[].c", "sign_map": {"x": "plus"}}]),
+        "items[].v",
+    );
+    assert!(r.is_ok(), "{:?}", r.err());
+    assert!(calc(json!([{"from": "a", "plus": "b"}]), "items[].v").is_ok());
+    for (sources, to_path) in [
+        (
+            json!([{"from": "items[].a"}, {"from": "other[].a"}]),
+            "items[].v",
+        ),
+        (
+            json!([{"from": "items[].a", "plus": "other[].b"}]),
+            "items[].v",
+        ),
+        (json!([{"from": "items[].a", "minus": "b"}]), "items[].v"),
+        (
+            json!([{"from": "items[].a", "plus": 1, "sign_by": "other[].c", "sign_map": {"x": "plus"}}]),
+            "items[].v",
+        ),
+        (json!([{"from": "items[].a"}]), "count"),
+    ] {
+        let e = err(calc(sources, to_path));
+        assert!(
+            e.contains("rule from_other") && e.contains("calculated"),
+            "{e}"
+        );
+    }
+}
+
+#[test]
+fn a_number_map_range_that_overflows_is_refused_by_rule_and_list() {
+    let load = |range: Value| {
+        let mut r = item_rule(json!([]));
+        r["number_map"][0]["ranges"] = json!([range]);
+        load_list_rule(r)
+    };
+    // the last number of a range that fits loads
+    assert!(load(json!({"from": i64::MAX - 5, "count": 5, "to": 0})).is_ok());
+    assert!(load(json!({"from": 0, "count": 5, "to": i64::MAX - 5})).is_ok());
+    for range in [
+        json!({"from": i64::MAX - 1, "count": 5, "to": 0}),
+        json!({"from": i64::MAX, "count": i64::MAX, "to": 0}),
+        json!({"from": 0, "count": 5, "to": i64::MAX - 1}),
+    ] {
+        let e = err(load(range));
+        assert!(
+            e.contains("rule from_other") && e.contains("number_map items"),
+            "{e}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------------------------- container items (0.1.6)
 
 /// The demo spec with a checksum of the image (stored in `demo.head.magic`), a `length_of` field and a

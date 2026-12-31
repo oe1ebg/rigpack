@@ -248,7 +248,7 @@ Three calls of `rigpack-codec` build a file without reading a radio. They never 
     target list holds the mapped entries in ascending order of target number, with no empty entries; each holds its
     number at `target_key`. The capacity of the target counts the mapped list. Over a template the mapped list replaces the
     template's list as a whole: a key without a mapped value, constant or fallback takes the default of its target field
-    with a `defaulted` note, or the conversion is refused and names the field, and a template value is never used by
+    (the field of the record of the target list, never of another counted list) with a `defaulted` note, or the conversion is refused and names the field, and a template value is never used by
     position. The import refuses a list shorter than the region count, so the mapped list is padded with default-only
     entries up to that count; no entry of the template's list is kept. When the source has no such list, the
     template's list stays. The loader refuses ranges that overlap (in the
@@ -256,10 +256,15 @@ Three calls of `rigpack-codec` build a file without reading a radio. They never 
   - `filters` also take `min` and `max` (inclusive integers) or `in` (a list of values); an entry whose value fails the
     check or is missing is dropped. The checks run in the order of the rule and the first one that fails gives the one
     note.
-  - `constants` (`to`, `to_path`, `value`) fix a key; a path with `[]` fixes it in every converted entry. A value from
+  - `constants` (`to`, `to_path`, `value`) fix a key; a path with `[]` fixes it in every converted entry; the place of an entry that a
+    filter or a map dropped takes no constant. A value from
     the source replaces a constant, and a constant wins over the defaults and the template. `fixed_entries` (`list`,
     `entry`) put an entry into a mapped target list at the position of its number; a mapped entry with the same number
-    replaces it. The loader refuses a constant that its target field does not accept.
+    replaces it. A fixed entry beyond the capacity of the target list gives one `entry-dropped` note that names the list
+    and the capacity. The loader refuses a constant that its target field does not accept, a fixed entry with a key that
+    is no key of the target list's record or a value its field cannot hold, two fixed entries with one number, a
+    `calculated` value whose paths are not all in one list or that has a list source and a target outside a list, and a
+    number map range that ends beyond the 64-bit integers.
   - `enum_fallback` (with `enum_note`) of a field mapping: the target enum name for every source value without a partner,
     with an `enum-unmapped` note.
   - `text` of a field mapping: `upper` and `charset` (the characters that stay; the loader refuses an empty set) change

@@ -148,3 +148,55 @@ fn a_refused_conversion_and_an_unknown_pack_write_nothing() {
     assert_eq!(o.code, 1, "{}", o.out);
     assert!(!d.has("out.bin"));
 }
+
+#[test]
+fn a_json_source_is_read_with_the_options_of_its_own_pack() {
+    // the target pack declares the option `region`, the source pack does not: the option of the target must not
+    // refuse the source document
+    let d = Dir::new("convert-json-source");
+    let case = root("toyclone").join("convert/numbered_defaults_region_b");
+    let exported = cli(&["export", "--lossless", &s(&case.join("source.tpimg"))]);
+    assert_eq!(exported.code, 0, "{}", exported.err);
+    let mut doc: Value = serde_json::from_str(&exported.out).unwrap();
+    // the export redacts the pin; a document that is to be built needs a value
+    doc["settings"]["pin"] = Value::from(1234);
+    fs::write(d.path("source.json"), doc.to_string()).unwrap();
+    let (input, out) = (d.path("source.json"), d.path("out.bin"));
+    let o = cli(&[
+        "convert",
+        &input,
+        "--to-pack",
+        "toyclone",
+        "--to",
+        "tc_image",
+        "-o",
+        &out,
+        "--model",
+        "TC1B",
+        "--param",
+        "model=TC1B",
+        "--option",
+        "region=b",
+    ]);
+    assert_eq!(o.code, 0, "{}", o.err);
+    assert!(d.has("out.bin"));
+    // an option that the target pack does not declare is still refused
+    let o = cli(&[
+        "convert",
+        &input,
+        "--to-pack",
+        "toyclone",
+        "--to",
+        "tc_image",
+        "-o",
+        &d.path("no.bin"),
+        "--model",
+        "TC1B",
+        "--param",
+        "model=TC1B",
+        "--option",
+        "nope=b",
+    ]);
+    assert_ne!(o.code, 0);
+    assert!(!d.has("no.bin"));
+}

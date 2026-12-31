@@ -262,6 +262,8 @@ struct Ctx<'a> {
     notes: Vec<Note>,
     /// The source field of the value at hand is secret: no note shows its value.
     src_secret: bool,
+    /// Target list -> the places of its converted entries: the source entries that no filter, map or capacity dropped.
+    kept: BTreeMap<String, BTreeSet<usize>>,
 }
 
 impl Ctx<'_> {
@@ -554,10 +556,13 @@ impl Ctx<'_> {
             for (i, e) in list.iter().enumerate() {
                 let n = e.get(&nm.source_key).and_then(Value::as_i64);
                 let target = n.and_then(|n| {
-                    nm.ranges
-                        .iter()
-                        .find(|g| n >= g.from && n - g.from < g.count)
-                        .map(|g| g.to + (n - g.from))
+                    nm.ranges.iter().find_map(|g| {
+                        let off = i128::from(n) - i128::from(g.from);
+                        (0..i128::from(g.count))
+                            .contains(&off)
+                            .then(|| i64::try_from(i128::from(g.to) + off).ok())
+                            .flatten()
+                    })
                 });
                 let why = match target {
                     None => "is outside every range of the number map",
@@ -627,7 +632,20 @@ impl Ctx<'_> {
                     Ok(i) => {
                         ml.entries.insert(i, (pos, n));
                     }
-                    Err(_) if ml.cap.is_some_and(|c| pos >= c) => {}
+                    Err(_) if ml.cap.is_some_and(|c| pos >= c) => {
+                        let target = &ml.target_list;
+                        let text = format!(
+                            "{target}: the fixed entry {n} is beyond the target table of {} entries",
+                            ml.cap.unwrap_or(0)
+                        );
+                        self.note(Note::new(
+                            code::ENTRY_DROPPED,
+                            target.clone(),
+                            Value::Null,
+                            Value::Null,
+                            text,
+                        ))?;
+                    }
                     Err(k) => ml.placed_fixed.push((pos, ml.fixed[k].1.clone())),
                 }
             }
@@ -665,6 +683,9 @@ impl Ctx<'_> {
                         },
                         None => i,
                     };
+                    if let Some(l) = split_path(&c.to_path).0 {
+                        self.kept.entry(l.to_owned()).or_default().insert(at);
+                    }
                     let path = concrete(&c.to_path, at);
                     if let Some(v) = self.calc_one(c, f, sdoc, Some(e), &path, secret)? {
                         put(target, &c.to_path, Some(at), v);
@@ -749,24 +770,30 @@ impl Ctx<'_> {
             let (list, rest) = split_path(&c.to_path);
             match list {
                 Some(prefix) => {
-                    let len = match get_path(&Value::Object(target.clone()), prefix) {
-                        Some(Value::Array(a)) => a.len(),
-                        _ => 0,
-                    };
-                    let fixed: Vec<usize> = slots
-                        .values()
-                        .filter(|l| l.target_list == prefix)
-                        .flat_map(|l| l.placed_fixed.iter().map(|(p, _)| *p))
-                        .collect();
-                    for i in (0..len).filter(|i| !fixed.contains(i)) {
-                        let has =
-                            get_path(&Value::Object(target.clone()), &concrete(&c.to_path, i))
-                                .is_some();
-                        if !has {
-                            put(target, &c.to_path, Some(i), c.value.clone());
+                    // only converted entries take the constant: the places of kept source entries, never a place
+                    // that a filter or a map dropped, and never a fixed entry
+                    let mut places: BTreeSet<usize> =
+                        self.kept.get(prefix).cloned().unwrap_or_default();
+                    for l in slots.values().filter(|l| l.target_list == prefix) {
+                        places.extend(l.entries.values().map(|&(p, _)| p));
+                        for (p, _) in &l.placed_fixed {
+                            places.remove(p);
                         }
                     }
-                    let _ = rest;
+                    let doc = Value::Object(target.clone());
+                    let list = get_path(&doc, prefix).and_then(Value::as_array);
+                    let missing: Vec<usize> = places
+                        .into_iter()
+                        .filter(|&i| {
+                            !list
+                                .and_then(|l| l.get(i))
+                                .and_then(|e| get_path(e, rest))
+                                .is_some()
+                        })
+                        .collect();
+                    for i in missing {
+                        put(target, &c.to_path, Some(i), c.value.clone());
+                    }
                 }
                 None => {
                     if get_path(&Value::Object(target.clone()), &c.to_path).is_none() {
@@ -836,7 +863,6 @@ impl Ctx<'_> {
             mode: ExportMode::Lossless,
         })?;
         let mut notes: BTreeMap<String, Note> = BTreeMap::new();
-        let entry_records = list_records(self.spec, &template.detected().format);
         for list in lists {
             let keys: Vec<String> = match get_path(&tdoc, list).and_then(|l| l.get(0)) {
                 Some(Value::Object(m)) => m
@@ -846,11 +872,16 @@ impl Ctx<'_> {
                     .collect(),
                 _ => Vec::new(),
             };
-            // a mapped list that kept no entry (all dropped, or an empty source list) still replaces the template's list
-            if !matches!(target.get(list), Some(Value::Array(_))) {
-                target.insert(list.clone(), Value::Array(Vec::new()));
-            }
-            let Some(Value::Array(entries)) = target.get_mut(list) else {
+            // the fields of the record of this list, never those of another counted list
+            let list_fields: Vec<&Field> = self
+                .spec
+                .conversion_list_fields(self.rule, list)
+                .into_iter()
+                .filter(|f| !f.derived)
+                .collect();
+            // a mapped list that kept no entry (all dropped, or an empty source list) still replaces the template's
+            // list, at its own place in the document
+            let Some(entries) = list_at(target, list) else {
                 continue;
             };
             // a list of a fixed count has all its entries: the entries after the mapped ones hold only defaults
@@ -867,11 +898,8 @@ impl Ctx<'_> {
                         e.insert(k.clone(), Value::from(pos));
                         continue;
                     }
-                    let Some(f) = self.spec.fields.iter().find(|f| {
-                        f.doc_key.as_deref() == Some(k)
-                            && !f.derived
-                            && entry_records.contains(f.record.as_str())
-                    }) else {
+                    let Some(&f) = list_fields.iter().find(|f| f.doc_key.as_deref() == Some(k))
+                    else {
                         continue;
                     };
                     let (v, text) = match (&f.default, &f.default_param) {
@@ -910,25 +938,31 @@ impl Ctx<'_> {
     }
 }
 
-/// The records of the entries of the counted regions of `format`: the record of each region and the records of its
-/// sub-records.
-fn list_records<'a>(spec: &'a Spec, format: &str) -> BTreeSet<&'a str> {
-    fn add<'a>(spec: &'a Spec, record: &'a str, out: &mut BTreeSet<&'a str>) {
-        if out.insert(record) {
-            for f in spec.record_fields(record) {
-                if let (true, Some(el)) = (f.ty == "record", f.element.as_deref()) {
-                    add(spec, el, out);
-                }
+/// The list at the dotted `path` of `m`; objects and the list are made when they are missing.
+fn list_at<'a>(m: &'a mut Map<String, Value>, path: &str) -> Option<&'a mut Vec<Value>> {
+    let parts: Vec<&str> = path.split('.').collect();
+    let mut cur = m;
+    for (n, part) in parts.iter().enumerate() {
+        let last = n + 1 == parts.len();
+        let slot = cur.entry((*part).to_owned()).or_insert_with(|| {
+            if last {
+                Value::Array(Vec::new())
+            } else {
+                Value::Object(Map::new())
             }
+        });
+        if last {
+            if !slot.is_array() {
+                *slot = Value::Array(Vec::new());
+            }
+            return slot.as_array_mut();
         }
-    }
-    let mut out = BTreeSet::new();
-    for r in spec.regions.iter().filter(|r| r.format == format) {
-        if let (Some(_), Some(rec)) = (r.count, r.record.as_deref()) {
-            add(spec, rec, &mut out);
+        if !slot.is_object() {
+            *slot = Value::Object(Map::new());
         }
+        cur = slot.as_object_mut()?;
     }
-    out
+    None
 }
 
 /// The paths of the leaves of a plain document, with `[]` for the entries of a list of objects.
@@ -1074,6 +1108,7 @@ impl Kit {
             factors,
             notes: Vec::new(),
             src_secret: false,
+            kept: BTreeMap::new(),
         };
         let mut target = Map::new();
         let plan = cx.plan_lists(&sdoc, target_format)?;
@@ -1170,6 +1205,9 @@ impl Kit {
                                 i
                             }
                         };
+                        if let Some(l) = split_path(&m.to_path).0 {
+                            cx.kept.entry(l.to_owned()).or_default().insert(at);
+                        }
                         let Some(v) = get_path(e, rest) else { continue };
                         if let Some(out) = cx.value(f, m, v, (&concrete(&m.to_path, at), unset))? {
                             put(&mut target, &m.to_path, Some(at), out);
@@ -1247,6 +1285,7 @@ impl Kit {
                     factors: BTreeMap::new(),
                     notes: Vec::new(),
                     src_secret: false,
+                    kept: BTreeMap::new(),
                 };
                 cx2.fill_mapped(&mut target, &replaced, &caps, t, params)?;
                 notes.extend(cx2.notes);

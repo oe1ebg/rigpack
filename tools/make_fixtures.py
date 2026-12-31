@@ -2643,8 +2643,8 @@ def convert_fixtures(images, blob):
     return files
 
 
-# The import of a tc_image refuses a channel list with fewer than 100 entries ("expected a list of 100 entries"), so a
-# mapped list that replaces the list of a template as a whole cannot be built; the case stays off until that works.
+# The case is on. A mapped list that replaces the list of a template as a whole has a fixed count (100 entries): the
+# entries after the mapped ones hold only defaults, so the import of a tc_image accepts the list.
 NUMBERED_TEMPLATE_CASE = True
 
 

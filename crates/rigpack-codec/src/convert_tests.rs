@@ -274,6 +274,7 @@ fn text_the_target_cannot_hold_is_replaced_or_removed_and_cut() {
         factors: BTreeMap::new(),
         notes: Vec::new(),
         src_secret: false,
+        kept: Default::default(),
     };
     let out = cx.text(name, with, "é", "p").unwrap();
     assert_eq!(out, Some(json!("?")));
@@ -307,6 +308,7 @@ fn text_the_target_cannot_hold_is_replaced_or_removed_and_cut() {
         factors: BTreeMap::new(),
         notes: Vec::new(),
         src_secret: false,
+        kept: Default::default(),
     };
     let e = cx
         .text(name, with, "abcd", "header.name")
@@ -327,6 +329,7 @@ fn text_the_target_cannot_hold_is_replaced_or_removed_and_cut() {
         factors: BTreeMap::new(),
         notes: Vec::new(),
         src_secret: false,
+        kept: Default::default(),
     };
     assert_eq!(
         cx.text(name, with, "abcd", "header.name").unwrap(),
@@ -1303,4 +1306,296 @@ fn the_options_of_a_conversion_are_checked_and_an_unknown_name_is_a_request_erro
         .convert_by_key(&source, "mini", "mini_image", "copy", &defaults(&p))
         .unwrap();
     assert_eq!(a, b);
+}
+
+// ---------------------------------------------------------------------------------------------- review fixes
+
+/// The rows of a conversion over defaults: the bytes of the four entries.
+fn rows_of(bytes: &[u8]) -> Vec<&[u8]> {
+    bytes[10..26].chunks(4).collect()
+}
+
+fn constant_mode_b(r: &mut Value) {
+    r["constants"] = json!([{"to": "mini.row.mode", "to_path": "rows[].mode", "value": "b"}]);
+}
+
+#[test]
+fn a_constant_never_fills_the_place_of_an_entry_that_a_filter_dropped() {
+    // the filter of the rule drops the mode c of source row 2
+    let kit = kit_rule(constant_mode_b);
+    let (bytes, notes) = convert_defaults(&kit, &src()).unwrap();
+    let rows = rows_of(&bytes);
+    // converted entries take the constant, the dropped place has the default of the target field
+    assert_eq!(rows[0], [0, 100, 1, b'a']);
+    assert_eq!(rows[1], [0, 200, 1, b'b']);
+    assert_eq!(rows[2], [3, 232, 0, b'.']);
+    assert_eq!(rows[3], [1, 144, 1, b'd']);
+    assert_eq!(dropped(&notes), ["rows[2]"]);
+    assert!(notes.iter().all(|n| !n.path.starts_with("rows[2].")));
+    // over a template the place keeps the mode a of the template's row 2
+    let template = kit
+        .parse(&mini::image("M1", [(7, 0, b'q'); 4], [9, 9, 9, 9]))
+        .unwrap();
+    let (bytes, notes) = kit
+        .convert(
+            &kit.parse(&src()).unwrap(),
+            "mini",
+            "mini_image",
+            &ConvertBase::Template(&template, &Params::new()),
+        )
+        .unwrap();
+    assert_eq!(rows_of(&bytes)[2], [0, 7, 0, b'q']);
+    assert_eq!(rows_of(&bytes)[0], [0, 100, 1, b'a']);
+    assert_eq!(dropped(&notes), ["rows[2]"]);
+}
+
+#[test]
+fn a_mapped_source_value_replaces_the_constant_and_a_map_drop_leaves_the_place_without_it() {
+    let kit = kit_rule(|r| {
+        constant_mode_b(r);
+        r["fields"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from": "rows[].mode", "to": "mini.row.mode", "to_path": "rows[].mode"}));
+        r["ignore"] = json!(["header.magic", "header.model_code"]);
+    });
+    let (bytes, _) = convert_defaults(&kit, &src()).unwrap();
+    // source mode a replaces the constant b
+    assert_eq!(rows_of(&bytes)[0][2], 0);
+    assert_eq!(rows_of(&bytes)[1][2], 1);
+    // a number map drops entry 400: the constant goes only to the kept entries
+    let kit = kit_rule(|r| {
+        constant_mode_b(r);
+        r["number_map"] = rows_map(json!([{"from": 100, "count": 1, "to": 0}]));
+    });
+    let (bytes, notes) = convert_defaults(&kit, &src()).unwrap();
+    assert_eq!(rows_of(&bytes)[0], [0, 100, 1, b'a']);
+    assert_eq!(rows_of(&bytes)[1], [3, 232, 0, b'.']);
+    assert_eq!(dropped(&notes), ["rows[1]", "rows[2]", "rows[3]"]);
+}
+
+/// A spec whose first field with the doc_key `mode` belongs to another counted list (`mini.alt`, default c).
+fn alt_spec(row_default: bool) -> &'static Spec {
+    let files = mini::edit(mini::files(), "fields.json", |f| {
+        let mark = |mut v: Value| {
+            v["evidence"] = json!("E");
+            v["source"] = json!(["capture"]);
+            v
+        };
+        let regions = f["regions"].as_array_mut().unwrap();
+        regions.retain(|r| r["key"] != "mini_image.tail");
+        regions.insert(
+            0,
+            mark(json!({"key": "mini_image.alts", "format": "mini_image", "layouts": ["main"], "offset": 26,
+                "size": 4, "kind": "decoded", "name": "Alts", "record": "mini.alt", "count": 4})),
+        );
+        f["records"]
+            .as_array_mut()
+            .unwrap()
+            .push(mark(json!({"key": "mini.alt", "name": "Alt", "size": 1})));
+        f["fields"].as_array_mut().unwrap().insert(
+            0,
+            mark(json!({"key": "mini.alt.mode", "record": "mini.alt", "offset": 0, "size": 1, "type": "u8",
+                "kind": "decoded", "doc_key": "mode", "default": "c", "enum": "mini.mode"})),
+        );
+        if !row_default {
+            let i = f["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|x| x["key"] == "mini.row.mode")
+                .unwrap();
+            f["fields"][i].as_object_mut().unwrap().remove("default");
+        }
+    });
+    mini::spec(files).unwrap()
+}
+
+/// `fill_mapped` of `spec` over a template, for two mapped rows with no mode.
+fn fill_rows(spec: &'static Spec) -> (Result<()>, Map<String, Value>, Vec<Note>) {
+    let (kit, _) = mini::default_kit();
+    let template = kit
+        .parse(&mini::image("M1", [(7, 1, b'q'); 4], [9, 9, 9, 9]))
+        .unwrap();
+    let rule = spec.conversion("copy").unwrap();
+    let mut cx = Ctx {
+        spec,
+        rule,
+        factors: BTreeMap::new(),
+        notes: Vec::new(),
+        src_secret: false,
+        kept: Default::default(),
+    };
+    let mut target = Map::new();
+    target.insert("rows".into(), json!([{"freq": 1}, {"freq": 2}]));
+    let caps = BTreeMap::from([("rows".to_owned(), 4)]);
+    let r = cx.fill_mapped(
+        &mut target,
+        &["rows".to_owned()],
+        &caps,
+        &template,
+        &Params::new(),
+    );
+    (r, target, cx.notes)
+}
+
+#[test]
+fn a_mapped_list_takes_the_default_of_its_own_record_not_of_another_list() {
+    let (r, target, notes) = fill_rows(alt_spec(true));
+    r.unwrap();
+    let rows = target["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().all(|e| e["mode"] == "a"), "{rows:?}");
+    let modes: Vec<&str> = notes
+        .iter()
+        .filter(|n| n.path.ends_with(".mode"))
+        .map(|n| n.path.as_str())
+        .collect();
+    assert_eq!(modes, ["mini.row.mode"]);
+}
+
+#[test]
+fn a_mapped_list_without_a_default_is_refused_whatever_another_list_has() {
+    let (r, _, _) = fill_rows(alt_spec(false));
+    let e = r.unwrap_err().to_string();
+    assert!(
+        e.contains("mini.row.mode") && !e.contains("mini.alt"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_target_list_with_a_dotted_path_is_filled_at_its_own_place() {
+    let (kit, _) = mini::default_kit();
+    let template = kit
+        .parse(&mini::image("M1", [(7, 1, b'q'); 4], [9, 9, 9, 9]))
+        .unwrap();
+    let (spec, _) = (kit.pack("mini").unwrap().spec(), 0);
+    let rule = spec.conversion("copy").unwrap();
+    let mut cx = Ctx {
+        spec,
+        rule,
+        factors: BTreeMap::new(),
+        notes: Vec::new(),
+        src_secret: false,
+        kept: Default::default(),
+    };
+    let mut target = Map::new();
+    put(&mut target, "a.rows[].freq", Some(0), json!(5));
+    let caps = BTreeMap::from([("a.rows".to_owned(), 3)]);
+    cx.fill_mapped(
+        &mut target,
+        &["a.rows".to_owned()],
+        &caps,
+        &template,
+        &Params::new(),
+    )
+    .unwrap();
+    assert!(!target.contains_key("a.rows"), "{target:?}");
+    assert_eq!(target["a"]["rows"].as_array().unwrap().len(), 3);
+    assert_eq!(target["a"]["rows"][0]["freq"], 5);
+    // a list the conversion has not made yet is made at its own place too
+    let mut empty = Map::new();
+    cx.fill_mapped(
+        &mut empty,
+        &["b.c.rows".to_owned()],
+        &BTreeMap::new(),
+        &template,
+        &Params::new(),
+    )
+    .unwrap();
+    assert!(!empty.contains_key("b.c.rows"));
+    assert_eq!(empty["b"]["c"]["rows"], json!([]));
+}
+
+fn fixed_kit(fixed: Value, ranges: Value, edit: impl FnOnce(&mut Value)) -> crate::pack::Kit {
+    kit_rule(|r| {
+        r["number_map"] = rows_map(ranges);
+        r["fixed_entries"] = fixed;
+        edit(r);
+    })
+}
+
+#[test]
+fn a_fixed_entry_beyond_the_capacity_gives_one_note_and_the_result_keeps_the_capacity() {
+    // three mapped entries (the filter drops 300) at 0, 1, 3 and fixed entries at 2 and 4: the table has four entries
+    let kit = fixed_kit(
+        json!([{"list": "rows", "entry": {"index": 2, "freq": 555, "tag": "f"}},
+               {"list": "rows", "entry": {"index": 4, "freq": 556, "tag": "g"}}]),
+        json!([{"from": 100, "count": 1, "to": 0}, {"from": 200, "count": 1, "to": 1},
+               {"from": 400, "count": 1, "to": 3}]),
+        |_| {},
+    );
+    let (bytes, notes) = convert_defaults(&kit, &src()).unwrap();
+    assert_eq!(bytes.len(), 30);
+    assert_eq!(rows_of(&bytes)[2], [2, 43, 0, b'f']);
+    assert_eq!(rows_of(&bytes)[3], [1, 144, 0, b'd']);
+    let beyond: Vec<&Note> = notes
+        .iter()
+        .filter(|n| n.code == code::ENTRY_DROPPED && n.path == "rows")
+        .collect();
+    assert_eq!(beyond.len(), 1, "{notes:?}");
+    assert!(beyond[0].text.contains("rows") && beyond[0].text.contains("4 entries"));
+    // the fixed entry within the capacity gives no such note
+    let kit = fixed_kit(
+        json!([{"list": "rows", "entry": {"index": 2, "freq": 555, "tag": "f"}}]),
+        json!([{"from": 100, "count": 1, "to": 0}]),
+        |_| {},
+    );
+    let (_, notes) = convert_defaults(&kit, &src()).unwrap();
+    assert!(notes.iter().all(|n| n.path != "rows"), "{notes:?}");
+}
+
+#[test]
+fn a_mapped_entry_beyond_the_capacity_is_dropped_with_its_note() {
+    // three fixed entries come first: the mapped entries 11 and 12 sit at the positions 4 and 5
+    let kit = fixed_kit(
+        json!([{"list": "rows", "entry": {"index": 0, "freq": 1, "tag": "f"}},
+               {"list": "rows", "entry": {"index": 1, "freq": 2, "tag": "g"}},
+               {"list": "rows", "entry": {"index": 2, "freq": 3, "tag": "h"}}]),
+        json!([{"from": 100, "count": 1, "to": 10}, {"from": 200, "count": 1, "to": 11},
+               {"from": 400, "count": 1, "to": 12}]),
+        |_| {},
+    );
+    let (bytes, notes) = convert_defaults(&kit, &src()).unwrap();
+    assert_eq!(dropped(&notes).len(), 3, "{notes:?}");
+    assert!(dropped(&notes).contains(&"rows[1]") && dropped(&notes).contains(&"rows[3]"));
+    assert_eq!(rows_of(&bytes)[3][3], b'a');
+}
+
+#[test]
+fn a_mapped_entry_replaces_a_fixed_entry_with_the_same_number() {
+    let kit = fixed_kit(
+        json!([{"list": "rows", "entry": {"index": 1, "freq": 555, "tag": "f"}}]),
+        json!([{"from": 100, "count": 1, "to": 0}, {"from": 200, "count": 1, "to": 1}]),
+        |_| {},
+    );
+    let (bytes, _) = convert_defaults(&kit, &src()).unwrap();
+    assert_eq!(rows_of(&bytes)[1], [0, 200, 0, b'b']);
+    assert!(!bytes.windows(2).any(|w| w == 555u16.to_be_bytes()));
+}
+
+#[test]
+fn the_last_number_of_a_range_maps_and_the_next_is_outside_also_at_the_ends_of_the_integers() {
+    let kit = kit_rule(|r| {
+        r["number_map"] = rows_map(json!([{"from": 100, "count": 2, "to": 0}]));
+    });
+    // 100 and 101 are in the range; 200 is not
+    let source = mini::image(
+        "M1",
+        [
+            (100, 0, b'a'),
+            (101, 0, b'b'),
+            (102, 0, b'c'),
+            (99, 0, b'd'),
+        ],
+        [1, 2, 3, 4],
+    );
+    let (_, notes) = convert_defaults(&kit, &source).unwrap();
+    assert_eq!(dropped(&notes), ["rows[2]", "rows[3]"]);
+    // a range at the end of the 64-bit integers loads and converts without a panic
+    let kit = kit_rule(|r| {
+        r["number_map"] = rows_map(json!([{"from": i64::MAX - 1, "count": 1, "to": 0}]));
+    });
+    assert!(convert_defaults(&kit, &src()).is_ok());
 }

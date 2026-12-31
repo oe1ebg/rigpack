@@ -11,7 +11,7 @@
 //! required. Any other `*.json` file is the pack's own: it must be valid JSON and is kept raw
 //! ([`Spec::dictionary`]). Unknown keys are tolerated by the typed tables (the schemas decide what is allowed).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -2152,6 +2152,83 @@ impl Spec {
         (found.len() == 1).then(|| found[0].to_owned())
     }
 
+    /// `record` and its sub-records.
+    fn record_tree<'a>(&'a self, record: &'a str, out: &mut Vec<&'a str>) {
+        if out.contains(&record) {
+            return;
+        }
+        out.push(record);
+        for f in self.fields_of(record) {
+            if let (true, Some(el)) = (f.ty == "record", f.element.as_deref()) {
+                self.record_tree(el, out);
+            }
+        }
+    }
+
+    /// The record of the target list `list` of rule `r`: the record of the counted region of the target format that
+    /// holds the fields the rule writes into `list[]`. `None`: no such region, or more than one.
+    pub fn conversion_list_record(&self, r: &ConversionRule, list: &str) -> Option<&str> {
+        let prefix = format!("{list}[]");
+        let paths = r
+            .fields
+            .iter()
+            .map(|m| (&m.to, &m.to_path))
+            .chain(r.calculated.iter().map(|c| (&c.to, &c.to_path)))
+            .chain(r.constants.iter().map(|c| (&c.to, &c.to_path)))
+            .filter(|(_, p)| p.starts_with(&prefix));
+        let mut found: Vec<&str> = Vec::new();
+        for (to, _) in paths {
+            let Some(f) = self.field(to) else { continue };
+            for g in self
+                .regions
+                .iter()
+                .filter(|g| g.format == r.target && g.count.is_some())
+            {
+                let Some(rec) = g.record.as_deref() else {
+                    continue;
+                };
+                let mut tree = Vec::new();
+                self.record_tree(rec, &mut tree);
+                if tree.contains(&f.record.as_str()) && !found.contains(&rec) {
+                    found.push(rec);
+                }
+            }
+        }
+        (found.len() == 1).then(|| found[0])
+    }
+
+    /// The fields of the record of the target list `list` of rule `r`, and of its sub-records (derived fields
+    /// included). When no counted region names the record, the records of the fields that the rule writes into the
+    /// list stand for it. They never come from another list.
+    pub fn conversion_list_fields<'a>(
+        &'a self,
+        r: &'a ConversionRule,
+        list: &str,
+    ) -> Vec<&'a Field> {
+        let mut tree = Vec::new();
+        match self.conversion_list_record(r, list) {
+            Some(rec) => self.record_tree(rec, &mut tree),
+            None => {
+                let prefix = format!("{list}[]");
+                let lines = r
+                    .fields
+                    .iter()
+                    .map(|m| (&m.to, &m.to_path))
+                    .chain(r.calculated.iter().map(|c| (&c.to, &c.to_path)))
+                    .chain(r.constants.iter().map(|c| (&c.to, &c.to_path)))
+                    .filter(|(_, p)| p.starts_with(&prefix));
+                for (to, _) in lines {
+                    if let Some(f) = self.field(to) {
+                        self.record_tree(&f.record, &mut tree);
+                    }
+                }
+            }
+        }
+        tree.into_iter()
+            .flat_map(|rec| self.fields_of(rec))
+            .collect()
+    }
+
     /// The new parts of a conversion rule (schema 1.1.0) are consistent. A message names the rule and the property,
     /// never a value of the rule.
     fn check_conversion_parts(&self, r: &ConversionRule) -> Result<()> {
@@ -2240,6 +2317,16 @@ impl Spec {
                     n.list
                 ));
             }
+            let fits = |a: i64, c: i64| i128::from(a) + i128::from(c) <= i128::from(i64::MAX);
+            if n.ranges
+                .iter()
+                .any(|g| !fits(g.from, g.count) || !fits(g.to, g.count))
+            {
+                return bad(format!(
+                    "number_map {}: a range ends beyond the 64-bit integers",
+                    n.list
+                ));
+            }
             let span = |a: i64, c: i64| (i128::from(a), i128::from(a) + i128::from(c));
             for (i, a) in n.ranges.iter().enumerate() {
                 for b in &n.ranges[..i] {
@@ -2286,8 +2373,34 @@ impl Spec {
             if !numeric {
                 return bad(format!("calculated: field {} is not an integer", c.to));
             }
+            let mut paths: Vec<&str> = Vec::new();
+            for s in &c.sources {
+                paths.push(&s.from);
+                paths.extend(s.sign_by.as_deref());
+                for o in [&s.plus, &s.minus].into_iter().flatten() {
+                    if let Operand::Path(p) = o {
+                        paths.push(p);
+                    }
+                }
+            }
+            let lists: BTreeSet<Option<&str>> = paths
+                .iter()
+                .map(|p| p.split_once("[]").map(|(l, _)| l))
+                .collect();
+            if lists.len() > 1 {
+                return bad(format!(
+                    "calculated: the source paths of {} are not all in the same list",
+                    c.to
+                ));
+            }
+            if lists.iter().any(Option::is_some) && !c.to_path.contains("[]") {
+                return bad(format!(
+                    "calculated: {} has a list source and a target path outside a list",
+                    c.to
+                ));
+            }
         }
-        for e in &r.fixed_entries {
+        for (i, e) in r.fixed_entries.iter().enumerate() {
             let key = r
                 .number_map
                 .iter()
@@ -2304,6 +2417,43 @@ impl Spec {
             if e.entry.get(key).and_then(Value::as_i64).is_none() {
                 return bad(format!(
                     "fixed_entries {}: the entry has no integer at {key}",
+                    e.list
+                ));
+            }
+            let fields = self.conversion_list_fields(r, &e.list);
+            if let Some(obj) = e.entry.as_object() {
+                for (k, v) in obj {
+                    if k == "index" {
+                        if v.as_i64().is_none() {
+                            return bad(format!(
+                                "fixed_entries {}: the value at {k} is not an integer",
+                                e.list
+                            ));
+                        }
+                        continue;
+                    }
+                    let Some(f) = fields.iter().find(|f| f.doc_key.as_deref() == Some(k)) else {
+                        return bad(format!(
+                            "fixed_entries {}: the key {k} is no key of the target list",
+                            e.list
+                        ));
+                    };
+                    if !self.accepts(f, v) {
+                        return bad(format!(
+                            "fixed_entries {}: the value at {k} is not accepted by field {}",
+                            e.list, f.key
+                        ));
+                    }
+                }
+            }
+            let number = e.entry.get(key).and_then(Value::as_i64);
+            if r.fixed_entries
+                .iter()
+                .take(i)
+                .any(|o| o.list == e.list && o.entry.get(key).and_then(Value::as_i64) == number)
+            {
+                return bad(format!(
+                    "fixed_entries {}: two entries have the same number",
                     e.list
                 ));
             }
