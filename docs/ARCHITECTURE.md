@@ -38,9 +38,66 @@ product binary / wheel / npm package
   packs (compiled in): spec data + radio-specific code
 ```
 
+The diagram shows the direct dependencies of the nine kit crates and packages, as stated in their `Cargo.toml` and `package.json` files. An arrow points from the depending crate to the one it needs. The three sans-IO crates form the lowest group. `rigpack-js` is built from a product's wasm crate, so it names no crate as a dependency; `rigpack-ui` takes it as a peer.
+
+```mermaid
+flowchart TD
+    subgraph sansio["sans-IO crates (no I/O)"]
+        spec["rigpack-spec"]
+        codec["rigpack-codec"]
+        proto["rigpack-proto"]
+    end
+    io["rigpack-io"]
+    cli["rigpack-cli"]
+    py["rigpack-py"]
+    wasm["rigpack-wasm"]
+    js["rigpack-js"]
+    ui["rigpack-ui"]
+    codec --> spec
+    proto --> spec
+    io --> spec
+    io --> codec
+    io --> proto
+    cli --> spec
+    cli --> codec
+    cli --> proto
+    cli --> io
+    py --> spec
+    py --> codec
+    py --> cli
+    wasm --> spec
+    wasm --> codec
+    wasm --> proto
+    wasm --> io
+    ui --> js
+```
+
 ## Pack and kit boundary
 
 A product depends on rigpack and on its pack crates. It builds its binaries from a static pack list. A pack embeds its spec with `include_str!`, so rigpack never parses a spec that came from outside the binary. The trait split of the pack interface is decided in an ADR before K1.
+
+The diagram shows the example of the synthetic packs. Each pack embeds its own spec. The test product links the kit and both packs at compile time and builds its CLI, wheel and WebAssembly crate from that static list; the npm tarball is `rigpack-js` built from its wasm crate. Nothing is loaded at run time.
+
+```mermaid
+flowchart LR
+    kit["rigpack kit crates"]
+    toyclone["pack toyclone"]
+    toypacket["pack toypacket"]
+    specclone["embedded spec of toyclone"]
+    specpacket["embedded spec of toypacket"]
+    subgraph product["test product: products/testkit"]
+        cli["CLI and MCP binary"]
+        wheel["Python wheel"]
+        wasmcrate["WebAssembly crate"]
+    end
+    js["rigpack-js npm tarball"]
+    toyclone --> specclone
+    toypacket --> specpacket
+    kit -->|compile time| product
+    toyclone -->|compile time| product
+    toypacket -->|compile time| product
+    wasmcrate --> js
+```
 
 ## Seed
 
@@ -220,6 +277,46 @@ one `Identity`, over a `SessionLink` (`StreamLink`, `PacketLink`), with the gate
 creates. The driver is built with `Driver::<P>::new(options)` and names its backup files with `GatePack::ID`. Its
 entries all run on that loop: `write` and `write_packets` (backup, write, read-back), `read` and `read_packets` (read
 and save the image of a radio of an expected identity) and `search_rate` (ADR 0014, `docs/SAFETY.md`).
+
+The diagram shows the frame path. A machine returns plain frame bytes. Only the gate turns them into a gated value, and only that value reaches a transport. The driver entries and the wasm/JS `Session` all run on the one session core; `run_session` is its native pump. No second path leads from a machine to a transport.
+
+```mermaid
+flowchart LR
+    driver["driver entries"]
+    session["wasm/JS Session"]
+    core["session core of rigpack-io (native pump: run_session)"]
+    machine["machine"]
+    gate["gate"]
+    transport["transport"]
+    driver --> core
+    session --> core
+    core --> machine
+    machine -->|plain frame bytes| gate
+    gate -->|gated value| transport
+```
+
+The next diagram shows the order of a live write, as the driver table of [SAFETY.md](SAFETY.md#the-driver) states it. Without the live flag the run ends after the dry-run plan and opens nothing.
+
+```mermaid
+sequenceDiagram
+    participant Caller
+    participant Driver
+    participant Radio
+    Caller->>Driver: write request
+    Note over Driver: no live flag: dry-run plan, nothing opened
+    Note over Driver: live flag and backup folder checked before any open
+    Driver->>Radio: backup read on a read-path session
+    Radio-->>Driver: backup image
+    Note over Driver: model, firmware and size checks, before the backup save
+    Note over Driver: backup saved
+    Note over Driver: image policy approves the image
+    Driver->>Radio: write session
+    Driver->>Radio: reconnect
+    Driver->>Radio: read-back on a fresh read-path session
+    Radio-->>Driver: image
+    Note over Driver: comparison with the approved image
+    Driver-->>Caller: result
+```
 
 ## Schema versions and the 1.0 freeze
 

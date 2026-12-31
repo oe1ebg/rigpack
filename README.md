@@ -12,20 +12,26 @@ rigpack holds no facts about real radios.
 
 - Scope and plan: [`openspec/project.md`](openspec/project.md). Requirements: [`openspec/specs/`](openspec/specs/). Decision log: [`openspec/notes.md`](openspec/notes.md).
 - Working rules for agents and people: [`AGENTS.md`](AGENTS.md).
-- Architecture (planned layout): [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+- Architecture, with diagrams: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - Safety invariants for anything that talks to a radio: [`docs/SAFETY.md`](docs/SAFETY.md).
-- How to write a pack (draft): [`docs/PACKS.md`](docs/PACKS.md).
+- How to write a pack: [`docs/PACKS.md`](docs/PACKS.md).
+- What both radio families need, in generic words: [`docs/CAPABILITIES.md`](docs/CAPABILITIES.md).
+- What a product supplies to the UI: [`docs/PRODUCT-UI.md`](docs/PRODUCT-UI.md).
 - Development setup: [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 - Architecture decisions: [`docs/adr/`](docs/adr/README.md).
 
 ## Status
 
-Milestone K0: repository skeleton and tooling. There is no Rust, Python or JavaScript code yet.
-K1 adds the seed from jayt and the codec layer.
+The kit has the Rust crates (spec, codec, proto, io, cli), the Python and WebAssembly/JS bindings, the CLI and MCP
+shells, the UI shell, the two synthetic packs `toyclone` and `toypacket`, and a test product that builds them into a
+CLI, a wheel and an npm package. For the current state, read the verdict line of [`openspec/project.md`](openspec/project.md)
+and [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Quick start
 
-You need [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/).
+You need [uv](https://docs.astral.sh/uv/), [just](https://just.systems/), the Rust toolchain of
+`rust-toolchain.toml` (through rustup), and pnpm with Node.js. [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) has the
+versions and the install commands.
 
 ```sh
 uv sync --group dev
