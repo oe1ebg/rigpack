@@ -5,6 +5,21 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 Not yet released:
 
 - **codec:** the conversion runs the parts of conversion schema 1.1.0: number maps (one per source list), acceptance checks (`min`, `max`, `in`), `constants` and `fixed_entries`, `enum_fallback`, the text rule (`upper`, `charset`), calculated integers and the note texts of a rule with `{value}`. A conversion takes the options of the target pack (ADR 0047): `Kit::convert_with_options`, the CLI `convert --option NAME=VALUE`, the `options` of the MCP `convert` tool and of the Python and JS `convert`. `Kit::convert` and `Kit::convert_by_key` are unchanged. The loader refuses an inconsistent rule, naming the rule key, and a new property in a file of schema 1.0.x. ADR 0058.
+- **codec:** the capacity of a list comes from the list's own place only (ADR 0057). When several places of a layout store
+  the record of a position or id list with different counts and the table path selects none of them, the list has no
+  capacity from the file (before, the smallest count limited it, for example to 1). A pack may declare `capacity` on
+  such a list, and the loader still refuses it on a slot table and on a list with one place or a place that its path
+  selects. The settings edit functions name a setting by its path below `settings`: `settings.level` and `level` are
+  the setting `level`, and a grouped setting is `audio.level`. A reference or a derived rule on such a field loads, and
+  findings carry the prefix `settings.` once. The prefix is stripped only for a field of a settings record: a tagged
+  reference, a member list and a delete that clears a prefixed setting follow the rules of the bare doc_key, and a table
+  record keeps its full doc_key.
+  A record is a settings record unless it is the record of a table, of a region with a count, or held by a field with a
+  doc_key (as element or union case), or inline in one of these; the loader computes this once. The stale tail of a
+  counted list is found by the last segment of the list path.
+- **toypacket:** the synthetic pack has a dual file `tp_dual` (`.tpd`): a settings record with a prefixed and a grouped
+  doc_key and a list of rows whose record a second region stores too. Edit cases replay the add to that list and the
+  settings set by the names `squelch` and `audio.level`.
 - **driver (breaking, pack interface):** the declaration check also compares the model status that the `model_access` hook returns with the status of the pack's version dictionary. A better status (verified for unverified or unknown, unverified for unknown) ends the run with a `pack` error that names `model_access`, before any line opens, any backup or any frame; an equal or worse status passes as before. `DriverPack` has the new required method `spec() -> &'static Spec`, with no default. One step for a product: implement `DriverPack::spec()` and return the pack's embedded `Spec` (the one its codec uses). ADR 0056.
 - **errors:** an error no longer quotes file content (R20.10). Import and build name the document key path with the list
   entry (for example `channels[3].name`), the reason and the sizes, never the value. The same holds for capture text,

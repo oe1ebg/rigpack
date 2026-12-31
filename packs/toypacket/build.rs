@@ -14,12 +14,13 @@ use std::{env, fs};
 use serde_json::Value;
 
 /// The format names of toypacket and those of the variant.
-const FORMATS: [(&str, &str); 5] = [
+const FORMATS: [(&str, &str); 6] = [
     ("tp_image", "tpble_image"),
     ("tp_container", "tpble_container"),
     ("tp_sealed", "tpble_sealed"),
     ("tp_named", "tpble_named"),
     ("tp_masked", "tpble_masked"),
+    ("tp_dual", "tpble_dual"),
 ];
 
 /// `text` renamed when it is a format name or a key below one (`<format>.<region>`).

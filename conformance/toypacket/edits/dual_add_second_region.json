@@ -1,0 +1,25 @@
+{
+ "base": "files/dual_a.tpd",
+ "covers": [
+  "add",
+  "position",
+  "second-region"
+ ],
+ "description": "An add to the rows, whose record the home region stores too: the list has no capacity of its own, so the add is applied.",
+ "edits": [
+  {
+   "entry": {
+    "name": "Ccc",
+    "step": 30
+   },
+   "op": "add",
+   "table": "tp.dual_rows"
+  }
+ ],
+ "name": "dual_add_second_region",
+ "outcome": {
+  "file": "dual_add_second_region.tpd",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

@@ -846,6 +846,10 @@ impl Ctx<'_> {
                     .collect(),
                 _ => Vec::new(),
             };
+            // a mapped list that kept no entry (all dropped, or an empty source list) still replaces the template's list
+            if !matches!(target.get(list), Some(Value::Array(_))) {
+                target.insert(list.clone(), Value::Array(Vec::new()));
+            }
             let Some(Value::Array(entries)) = target.get_mut(list) else {
                 continue;
             };

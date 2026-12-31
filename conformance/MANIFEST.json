@@ -2517,6 +2517,26 @@
    "sha256": "4e863abb67eb4877db7dcde4f493fb07a48d72cf102a63aa1bb99c75288bd71b",
    "size": 509
   },
+  "toypacket/api_edits/dual_setting_grouped.json": {
+   "sha256": "d5163e1506f4f3eaa4b8889e7e696319749de69c97d9b1f4b8ec66cb93507e5f",
+   "size": 464
+  },
+  "toypacket/api_edits/dual_setting_grouped.tpd": {
+   "sha256": "c9198e1ec8c43fc2e1ae5d3bdcd83a0e45810a543c377809a3a040f7f6b7d961",
+   "size": 30
+  },
+  "toypacket/api_edits/dual_setting_grouped_dangling.json": {
+   "sha256": "31d2f47918bfa9f60c44901b8c7969af46284bdd91f25ae335ab0f37b2ee12ef",
+   "size": 505
+  },
+  "toypacket/api_edits/dual_setting_prefixed.json": {
+   "sha256": "d60fa4170bcb2b03a694d64edb7d926b808c6d8d1b23f83e84e4a99f170200bf",
+   "size": 406
+  },
+  "toypacket/api_edits/dual_setting_prefixed.tpd": {
+   "sha256": "7bd0834762d5cb5575e1edd30806de4b199b94455a89b23b86b30c9026a27cbe",
+   "size": 30
+  },
   "toypacket/api_edits/duplicate_end.json": {
    "sha256": "d658c828c9f6107ca15fe7326a6265c7e05921f8c9706f582c993814d8aee232",
    "size": 349
@@ -3245,6 +3265,14 @@
    "sha256": "fb146d3392361a913a99d6b9c7ed3ddc3ee24b421cf3145b13180f50ee036df4",
    "size": 180
   },
+  "toypacket/edits/dual_add_second_region.json": {
+   "sha256": "baa3b8469ffd73b945d8520e24ee342d21a22fe7ba34495c41bf2f1d37393ac7",
+   "size": 490
+  },
+  "toypacket/edits/dual_add_second_region.tpd": {
+   "sha256": "6b8f1fe31d6d6830d89011cfbf6fc68b49fc3e029c34fc687f57c292035cbb3e",
+   "size": 30
+  },
   "toypacket/edits/eligible_fallback_refused.json": {
    "sha256": "78285c4c74c98378b3679de987da7ca6f2db6c60546155215605339ba069141d",
    "size": 539
@@ -3504,6 +3532,30 @@
   "toypacket/files/container_noncanonical.tpc": {
    "sha256": "0a75f660e8eda6bcda0a01e8d00c368fd1e6ba2fab9588428231ecc77810da75",
    "size": 154
+  },
+  "toypacket/files/dual_a.detect.json": {
+   "sha256": "2b9451f1db2efe0fd490d26171030d9202c336a7b31a07e792255867aa0ae398",
+   "size": 144
+  },
+  "toypacket/files/dual_a.findings.json": {
+   "sha256": "78a1ffba8434da2419e34a8db262f516ae16c4de0dd3c5d6ebcdada4aaf7bbd9",
+   "size": 147
+  },
+  "toypacket/files/dual_a.lossless.json": {
+   "sha256": "f00e1bcd32db4bd4d97e2a22332a80e9b6ca4b138737639509d5aaaa2fe544c4",
+   "size": 528
+  },
+  "toypacket/files/dual_a.plain.json": {
+   "sha256": "f00e1bcd32db4bd4d97e2a22332a80e9b6ca4b138737639509d5aaaa2fe544c4",
+   "size": 528
+  },
+  "toypacket/files/dual_a.secrets.json": {
+   "sha256": "95c533ca0910b25ea7d1cefb42862239ebf17c81a02ed4a0301f2f5960601691",
+   "size": 188
+  },
+  "toypacket/files/dual_a.tpd": {
+   "sha256": "f482dddbf37515a2a0f52a2842d61dd5af9ef689a83c6a82a4f62272a383c361",
+   "size": 30
   },
   "toypacket/files/entry_0.bin": {
    "sha256": "f90edbbb60efe29714a69f98a3e407562d869352c8ec223e01f144a6cef98494",
@@ -4250,8 +4302,8 @@
    "size": 348
   },
   "toypacket/lookup/search_limit_clamp.json": {
-   "sha256": "c4e8ce44655813ffb8c898d970f68f3ae480c6c1821587ce81d5785d9833ef69",
-   "size": 27900
+   "sha256": "ff2468c1bbeb30715b4b0f0686c65aa7493275582734e7e3284498411f2cd67d",
+   "size": 29099
   },
   "toypacket/lookup/search_no_words.json": {
    "sha256": "b684dbff95dd02def71c2b6b8cd0b3f74642603335797d53644464f380c1b476",

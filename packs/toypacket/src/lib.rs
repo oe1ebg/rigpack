@@ -12,6 +12,8 @@
 //!
 //! * `tp_named` (`.tpn`): groups and members whose group is named by position. `tp_masked` (`.tpk`): a settings record
 //!   whose text and secret are stored masked with a seed beside each (keyed masking, schema 0.1.13).
+//!   `tp_dual` (`.tpd`): a settings record with prefixed and grouped doc_keys and a list whose record a second region
+//!   stores too (ADR 0057).
 //!
 //! The radio side is a packet protocol over USB (`spec/protocol.json`, schema 0.3.1, no serial transport):
 //!
@@ -33,6 +35,7 @@ use rigpack_codec::{embed_spec, CheckRule, FieldType, FieldTypes, Format, Pack, 
 
 pub mod ble_only;
 pub mod driver;
+pub mod dual;
 pub mod fake_radio;
 mod formats;
 pub mod gate;
@@ -44,6 +47,7 @@ mod rules;
 pub mod seal;
 
 pub use ble_only::{ToyPacketBle, TpBleGate, TOYPACKET_BLE};
+pub use dual::{TpDual, DUAL, DUAL_MAGIC};
 pub use formats::{TpContainer, TpImage, TpSealed, IMAGE_MAGIC};
 pub use gate::TpGate;
 pub use image::IMAGE;
@@ -77,7 +81,14 @@ pub fn tp_spec() -> &'static Spec {
 }
 
 static TYPES: [&dyn FieldType; 0] = [];
-static FORMATS: [&dyn Format; 5] = [&TpImage, &TpContainer, &TpSealed, &TpNamed, &TpMasked];
+static FORMATS: [&dyn Format; 6] = [
+    &TpImage,
+    &TpContainer,
+    &TpSealed,
+    &TpNamed,
+    &TpMasked,
+    &TpDual,
+];
 static RULES: [&dyn CheckRule; 4] = [&TpImageRule, &ByteAccounting, &TpChecksum, &TpSealedRule];
 
 /// The codec of the pack: its spec (no pack field types).

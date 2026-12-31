@@ -248,6 +248,12 @@
     },
     {
      "dictionary": "toypacket/fields",
+     "doc": "Made up: a header, two settings with a prefixed and a grouped doc_key (the document path of each begins with settings), four rows of one record and, in a second region, the same record once more (a home row). The list of rows has no capacity of its own.",
+     "key": "tp_dual",
+     "section": "formats"
+    },
+    {
+     "dictionary": "toypacket/fields",
      "doc": "The size in a file may differ; only the fields that fit are decoded.",
      "key": "tp.channel",
      "section": "records"
@@ -284,6 +290,12 @@
     },
     {
      "dictionary": "toypacket/fields",
+     "doc": "0-based row position; a delete of the row is refused.",
+     "key": "tp.dual_level",
+     "section": "references"
+    },
+    {
+     "dictionary": "toypacket/fields",
      "doc": "The image, compressed and obfuscated.",
      "key": "tp_container.body",
      "section": "regions"
@@ -293,6 +305,24 @@
      "doc": "The tp_image bytes, verbatim.",
      "key": "tp_sealed.image",
      "section": "regions"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Decoded into the document root: the doc_key of each field has the prefix settings.",
+     "key": "tp_dual.settings",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "The same record once more, with a count of 1: it is not the list of rows.",
+     "key": "tp_dual.home",
+     "section": "regions"
+    },
+    {
+     "dictionary": "toypacket/fields",
+     "doc": "Dual rows, named by position. Their record is stored a second time in the home region, so no capacity follows from the layout.",
+     "key": "tp.dual_rows",
+     "section": "tables"
     },
     {
      "dictionary": "toypacket/check",
@@ -787,8 +817,8 @@
      "section": "write_set"
     }
    ],
-   "shown": 128,
-   "total": 128
+   "shown": 133,
+   "total": 133
   }
  },
  "name": "search_limit_clamp",

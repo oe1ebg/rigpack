@@ -828,8 +828,13 @@ pub mod mini {
     }
 
     impl MiniFormat {
-        /// The record and the document key of the first region: a settings section when the spec names it so.
+        /// The record and the document key of the first region: a settings section when the spec names it so, the
+        /// document root (key `""`) when the spec has a record `mini.root`: its fields have doc_keys such as
+        /// `settings.level`.
         fn head(&self) -> (&'static str, &'static str) {
+            if self.spec.record("mini.root").is_some() {
+                return ("mini.root", "");
+            }
             match self.spec.record("mini.settings") {
                 Some(_) => ("mini.settings", "settings"),
                 None => ("mini.header", "header"),
@@ -865,7 +870,11 @@ pub mod mini {
                 At::new(0, "mini_image.header"),
                 &mut header,
             )?;
-            doc.insert(section.into(), Value::Object(header));
+            if section.is_empty() {
+                doc = header;
+            } else {
+                doc.insert(section.into(), Value::Object(header));
+            }
             let mut rows = Vec::new();
             for i in 0..4 {
                 let mut row = Map::new();
@@ -916,9 +925,12 @@ pub mod mini {
             let c = self.codec();
             let mut buf = vec![0u8; 30];
             let (record, section) = self.head();
-            let header = doc
-                .get(section)
-                .ok_or_else(|| Error::Document("the document has no header".into()))?;
+            let header = if section.is_empty() {
+                doc
+            } else {
+                doc.get(section)
+                    .ok_or_else(|| Error::Document("the document has no header".into()))?
+            };
             c.encode_record(record, header, &mut buf, 0, EncodeOptions::STRICT)?;
             let rows = doc
                 .get("rows")

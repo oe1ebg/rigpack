@@ -1002,6 +1002,50 @@ fn a_mapped_list_replaces_the_template_list_and_a_missing_key_takes_the_default(
     );
 }
 
+/// A conversion of `source` over a template with entries (7, 1, q); the bytes of the four rows.
+fn rows_over_template(kit: &crate::pack::Kit, source: &[u8]) -> Vec<u8> {
+    let template = kit
+        .parse(&mini::image("M1", [(7, 1, b'q'); 4], [9, 9, 9, 9]))
+        .unwrap();
+    let (bytes, _) = kit
+        .convert(
+            &kit.parse(source).unwrap(),
+            "mini",
+            "mini_image",
+            &ConvertBase::Template(&template, &Params::new()),
+        )
+        .unwrap();
+    bytes[10..26].to_vec()
+}
+
+/// Four rows with only the defaults: no entry of the template stays.
+fn default_rows() -> Vec<u8> {
+    [3u8, 232, 0, b'.'].repeat(4)
+}
+
+#[test]
+fn a_mapped_list_without_a_kept_entry_still_replaces_the_template_list() {
+    // every number is outside the ranges of the map
+    let kit = kit_rule(|r| {
+        r["number_map"] = rows_map(json!([{"from": 5000, "count": 1, "to": 0}]));
+    });
+    assert_eq!(rows_over_template(&kit, &src()), default_rows());
+    // every entry fails an acceptance check
+    let kit = kit_rule(|r| {
+        r["number_map"] = rows_map(json!([
+            {"from": 100, "count": 1, "to": 0}, {"from": 200, "count": 1, "to": 1},
+            {"from": 300, "count": 1, "to": 2}, {"from": 400, "count": 1, "to": 3}]));
+        r["filters"] = json!([{"path": "rows[].freq", "min": 5000}]);
+    });
+    assert_eq!(rows_over_template(&kit, &src()), default_rows());
+    // an empty source list: the places of the image are all empty
+    let kit = kit_rule(|r| {
+        r["number_map"] = rows_map(json!([{"from": 100, "count": 1, "to": 0}]));
+    });
+    let empty = mini::image("M1", [(100, 0, 0xFF); 4], [1, 2, 3, 4]);
+    assert_eq!(rows_over_template(&kit, &empty), default_rows());
+}
+
 #[test]
 fn a_source_without_the_mapped_list_leaves_the_template_list() {
     let kit = kit_rule(|r| {

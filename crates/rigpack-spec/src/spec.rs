@@ -11,7 +11,7 @@
 //! required. Any other `*.json` file is the pack's own: it must be valid JSON and is kept raw
 //! ([`Spec::dictionary`]). Unknown keys are tolerated by the typed tables (the schemas decide what is allowed).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -1070,6 +1070,8 @@ pub struct Spec {
     enum_by_name: HashMap<String, HashMap<String, i64>>,
     enum_by_value: HashMap<String, HashMap<i64, String>>,
     residual: HashMap<String, Vec<u8>>,
+    /// The records that are not settings records, computed once when the spec is built (ADR 0057).
+    pub(crate) non_settings: HashSet<String>,
 }
 
 /// Before the schema check: an empty `ranges` list or a size-0 range is refused here so that the error names the
@@ -1409,6 +1411,7 @@ impl Spec {
             enum_by_name,
             enum_by_value,
             residual: HashMap::new(),
+            non_settings: HashSet::new(),
         };
         index(&spec.undecoded, |x| &x.key, "undecoded range")?;
         index(&spec.check_codes, |x| &x.key, "check code")?;
@@ -1419,6 +1422,7 @@ impl Spec {
         spec.check_conversions()?;
         spec.build_plans()?;
         spec.check_tiling()?;
+        spec.non_settings = spec.compute_non_settings();
         spec.check_edit_rules()?;
         spec.check_attributes()?;
         spec.check_dependencies()?;

@@ -133,10 +133,10 @@ fn is_member(spec: &Spec, g: &Group, holder: Option<&Value>, element: &Value) ->
         })
 }
 
-/// Make the stale tail of a counted list (`<doc_key>_tail_hex`) fit a list of `len` elements: freed elements are zero
+/// Make the stale tail of a counted list (`<name>_tail_hex`, `name` is the last segment of the list path) fit a list of `len` elements: freed elements are zero
 /// bytes in front of it, new elements overwrite its front.
-fn fit_tail(parent: &mut Map<String, Value>, doc_key: &str, free_bytes: usize) {
-    let name = format!("{doc_key}_tail_hex");
+fn fit_tail(parent: &mut Map<String, Value>, list_name: &str, free_bytes: usize) {
+    let name = format!("{list_name}_tail_hex");
     let Some(Value::String(h)) = parent.get(&name) else {
         return;
     };
@@ -366,17 +366,14 @@ impl<'a> Engine<'a> {
 
     fn fit_list_tail(&mut self, l: &MemberList, path: &[String], len: usize) {
         let f = l.field;
-        let (Some(cap), Some(_), Some((_, parent))) = (f.count, &f.count_from, path.split_last())
+        let (Some(cap), Some(_), Some((last, parent))) =
+            (f.count, &f.count_from, path.split_last())
         else {
             return;
         };
         let each = f.size / cap.max(1);
         if let Some(Value::Object(m)) = get_mut(&mut self.doc, parent) {
-            fit_tail(
-                m,
-                f.doc_key.as_deref().unwrap_or_default(),
-                cap.saturating_sub(len) * each,
-            );
+            fit_tail(m, last, cap.saturating_sub(len) * each);
         }
     }
 

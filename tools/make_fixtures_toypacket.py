@@ -1253,6 +1253,76 @@ def edit(data, at, value):
     return bytes(b)
 
 
+# The dual files (ADR 0057): a settings record whose doc_keys carry the prefix `settings` and a group, four rows of one
+# record and the same record once more in a second region (a home row), so the list of rows has no capacity of its own.
+DUAL_ROWS = 4
+DUAL_NO_ROW = 255   # the level value that names no row
+DUAL_FIXTURES = {   # name -> (model, squelch, level, rows as (name, step), home row)
+    'dual_a': ('TP1A', 6, 1, [('Aaa', 10), ('Bbb', 20)], ('Hom', 5)),
+}
+
+
+def dual_bytes(model, squelch, level, rows, home):
+    """A dual file (.tpd): TPDL, the model code, the squelch, the level, four places of rows (a name of 3 characters and
+    a step; an empty place has the step byte 0xFF) and the home row."""
+    assert len(rows) <= DUAL_ROWS and 0 <= squelch <= 15
+    out = b'TPDL' + model.encode('ascii') + bytes([squelch, level])
+    for i in range(DUAL_ROWS):
+        out += (rows[i][0].encode('ascii') + bytes([rows[i][1]])) if i < len(rows) else b'\x00\x00\x00\xff'
+    return out + home[0].encode('ascii') + bytes([home[1]])
+
+
+def dual_docs(data, model, squelch, level, rows, home):
+    """(plain, lossless, secrets) of a dual file: the settings are nested by their doc_key."""
+    doc = {'radio': RADIO, 'pack': PACK, 'layout': 'main',
+           'source': {'format': 'tp_dual', 'file': {'size': len(data), 'sha256': sha(data)}},
+           'header': {'magic': 'TPDL', 'model': model},
+           'settings': {'squelch': squelch, 'audio': {'level': level}},
+           'rows': [{'index': i, 'name': n, 'step': s} for i, (n, s) in enumerate(rows)],
+           'home': [{'index': 0, 'name': home[0], 'step': home[1]}]}
+    return doc, json.loads(json.dumps(doc)), {'radio': RADIO, 'source': doc['source'], 'secrets': {}}
+
+
+def dual_cases():
+    """-> {relative path: bytes}: the edit case of the add to a list whose record a second region stores too, and the
+    cases of the settings set with a prefixed (`squelch`) and a grouped (`audio.level`) doc_key."""
+    out = {}
+    model, squelch, level, rows, home = DUAL_FIXTURES['dual_a']
+    new = ('Ccc', 30)
+
+    def put(path, d):
+        out['toypacket/' + path] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False) + '\n').encode('utf-8')
+
+    def case(folder, name, text, covers, body, result=None, findings=None):
+        d = {'name': name, 'description': text, 'base': 'files/dual_a.tpd', 'covers': covers,
+             'schema_version': SCHEMA_VERSION, **body}
+        if findings is None:
+            out['toypacket/%s/%s.tpd' % (folder, name)] = result
+            d['outcome'] = {'kind': 'bytes', 'file': '%s.tpd' % name}
+        else:
+            d['outcome'] = {'kind': 'refused', 'findings': findings}
+        put('%s/%s.json' % (folder, name), d)
+
+    case('edits', 'dual_add_second_region', 'An add to the rows, whose record the home region stores too: the list has '
+         'no capacity of its own, so the add is applied.', ['add', 'position', 'second-region'],
+         {'edits': [{'op': 'add', 'table': 'tp.dual_rows', 'entry': {'name': new[0], 'step': new[1]}}]},
+         dual_bytes(model, squelch, level, rows + [new], home))
+    case('api_edits', 'dual_setting_prefixed', 'The setting squelch has the doc_key settings.squelch: it is set by the '
+         'name squelch.', ['setting-range', 'setting-prefixed'],
+         {'call': {'fn': 'settings_set', 'setting': 'squelch', 'value': 9}},
+         dual_bytes(model, 9, level, rows, home))
+    case('api_edits', 'dual_setting_grouped', 'The setting audio.level has the doc_key settings.audio.level: it is '
+         'set by the name audio.level, and the reference to a live row is kept.', ['setting-reference', 'setting-grouped'],
+         {'call': {'fn': 'settings_set', 'setting': 'audio.level', 'value': 0}},
+         dual_bytes(model, squelch, 0, rows, home))
+    case('api_edits', 'dual_setting_grouped_dangling', 'The setting audio.level names row 3, which is not live: '
+         'refused.', ['dangling-reference', 'setting-grouped'],
+         {'call': {'fn': 'settings_set', 'setting': 'audio.level', 'value': 3}}, findings=[
+             {'code': 'dangling-reference', 'severity': 'error', 'offset': 9, 'region': 'tp_dual.settings'}])
+    return out
+
+
+
 def build_fixtures():
     """-> {path relative to conformance/: bytes}"""
     files = {}
@@ -1317,6 +1387,13 @@ def build_fixtures():
         blob = masked_bytes(*args)
         put_fixture(name, '.tpk', blob, masked_docs(blob, *args),
                     detect_doc(blob, 'tp_masked', args[0]), findings_doc(name, 'tp_masked', name, 'none', []))
+
+    # the dual files (ADR 0057): prefixed and grouped settings, a list whose record a second region stores too
+    for name, args in DUAL_FIXTURES.items():
+        blob = dual_bytes(*args)
+        put_fixture(name, '.tpd', blob, dual_docs(blob, *args), detect_doc(blob, 'tp_dual', args[0]),
+                    findings_doc(name, 'tp_dual', name, 'none', []))
+    files.update(dual_cases())
 
     # ---- check mutants
     def mutant(case, ext, fmt, base, blob, mutation, found):

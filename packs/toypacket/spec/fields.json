@@ -335,6 +335,62 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp_dual",
+   "name": "TP-1 dual file (.tpd)",
+   "radio": "TP-1",
+   "doc": "Made up: a header, two settings with a prefixed and a grouped doc_key (the document path of each begins with settings), four rows of one record and, in a second region, the same record once more (a home row). The list of rows has no capacity of its own.",
+   "detect": {
+    "rules": [
+     {
+      "key": "magic",
+      "kind": "bytes_at",
+      "offset": 0,
+      "hex": "5450444c",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "model",
+      "kind": "model_code",
+      "offset": 4,
+      "size": 4,
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     },
+     {
+      "key": "size",
+      "kind": "layout_size",
+      "evidence": "E",
+      "source": [
+       "capture"
+      ]
+     }
+    ],
+    "evidence": "E",
+    "source": [
+     "capture"
+    ]
+   },
+   "layouts": [
+    {
+     "name": "main",
+     "size": 30,
+     "models": [
+      "TP1A",
+      "TP1B"
+     ]
+    }
+   ],
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "regions": [
@@ -497,6 +553,75 @@
    "kind": "decoded",
    "name": "Settings",
    "record": "tp.masked_settings",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_dual.header",
+   "format": "tp_dual",
+   "layouts": [
+    "main"
+   ],
+   "offset": 0,
+   "size": 8,
+   "kind": "structure",
+   "name": "Header",
+   "record": "tp.dual_header",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_dual.settings",
+   "format": "tp_dual",
+   "layouts": [
+    "main"
+   ],
+   "offset": 8,
+   "size": 2,
+   "kind": "decoded",
+   "name": "Settings",
+   "record": "tp.dual_settings",
+   "doc": "Decoded into the document root: the doc_key of each field has the prefix settings.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_dual.rows",
+   "format": "tp_dual",
+   "layouts": [
+    "main"
+   ],
+   "offset": 10,
+   "size": 16,
+   "kind": "decoded",
+   "name": "Rows",
+   "record": "tp.dual_row",
+   "count": 4,
+   "doc": "Four places; a row whose last byte is 0xFF is an empty place.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp_dual.home",
+   "format": "tp_dual",
+   "layouts": [
+    "main"
+   ],
+   "offset": 26,
+   "size": 4,
+   "kind": "decoded",
+   "name": "Home row",
+   "record": "tp.dual_row",
+   "count": 1,
+   "doc": "The same record once more, with a count of 1: it is not the list of rows.",
    "evidence": "E",
    "source": [
     "capture"
@@ -675,6 +800,33 @@
    "key": "tp.tag_member",
    "name": "Crew member",
    "size": 2,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dual_header",
+   "name": "Dual header",
+   "size": 8,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dual_settings",
+   "name": "Dual settings",
+   "size": 2,
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dual_row",
+   "name": "Dual row",
+   "size": 4,
    "evidence": "E",
    "source": [
     "capture"
@@ -1759,6 +1911,90 @@
    "source": [
     "capture"
    ]
+  },
+  {
+   "key": "tp.dual_header.magic",
+   "record": "tp.dual_header",
+   "offset": 0,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "magic",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dual_header.model_code",
+   "record": "tp.dual_header",
+   "offset": 4,
+   "size": 4,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "model",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dual_settings.squelch",
+   "record": "tp.dual_settings",
+   "offset": 0,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "settings.squelch",
+   "range": {
+    "min": 0,
+    "max": 15
+   },
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dual_settings.level",
+   "record": "tp.dual_settings",
+   "offset": 1,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "settings.audio.level",
+   "doc": "Position of a row (0-based); 255 means no row.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dual_row.name",
+   "record": "tp.dual_row",
+   "offset": 0,
+   "size": 3,
+   "type": "ascii",
+   "kind": "decoded",
+   "doc_key": "name",
+   "padding": "0x20",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dual_row.step",
+   "record": "tp.dual_row",
+   "offset": 3,
+   "size": 1,
+   "type": "u8",
+   "kind": "decoded",
+   "doc_key": "step",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
   }
  ],
  "tables": [
@@ -1862,6 +2098,20 @@
    "record": "tp.team",
    "identity": "position",
    "doc": "Teams, named by position.",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dual_rows",
+   "path": "rows",
+   "record": "tp.dual_row",
+   "identity": "position",
+   "name": {
+    "field": "tp.dual_row.name"
+   },
+   "doc": "Dual rows, named by position. Their record is stored a second time in the home region, so no capacity follows from the layout.",
    "evidence": "E",
    "source": [
     "capture"
@@ -2032,6 +2282,22 @@
     "value": 1
    },
    "on_delete": "drop",
+   "evidence": "E",
+   "source": [
+    "capture"
+   ]
+  },
+  {
+   "key": "tp.dual_level",
+   "field": "tp.dual_settings.level",
+   "path": "settings.audio.level",
+   "table": "tp.dual_rows",
+   "base": 0,
+   "on_delete": "refuse",
+   "none": [
+    255
+   ],
+   "doc": "0-based row position; a delete of the row is refused.",
    "evidence": "E",
    "source": [
     "capture"
