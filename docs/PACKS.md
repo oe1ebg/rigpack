@@ -1458,8 +1458,9 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   numbers the format gives and no field of the record holds (ADR 0059). A table declares exactly one of `id_field` and
   `id_key`. The loader refuses, and names the table and the property, an `id_key` beside an `id_field`, without either
   on an `id` table, on another identity, with `min` above `max`, with a negative `min`, with an empty key or a key with a
-  dot, with the key `index` or the doc_key of a field of the record, with a `capacity`, and in a fields file below
-  schema 1.5.0. A `sort` rule may name the key. Changing a table from `position` to `id` with `id_key` changes what
+  dot, with the key `index` or the doc_key of a field of the record or of a field of an inline sub-record (a sub-record
+  without a doc_key of its own, at any depth: its fields are keys of the entry), with a `capacity`, and in a fields
+  file below schema 1.5.0. A `sort` rule may name the key. Changing a table from `position` to `id` with `id_key` changes what
   `slot` and `at` mean: they are the number. The import of the format takes the number from the `id_key` before any key
   that the format derives from it (a label, for example).
 - **References.** A referrer is a scalar, a list of values or a bitmap (the document lists its set bits). `path` may
@@ -1978,7 +1979,8 @@ step). What `at` and `to` mean depends on the identity of the table:
   A requested id of an add or a duplicate must lie in the declared range of the id field. An id names an entry, not its
   order, so a move is a request error.
 - **Id list with `id_key`.** The number is in the range and not in use, else the call is a request error that names the
-  list, the number and the range. `channels_add` takes it from `at`, else from the value under the key, else the kit
+  list, the number and the range (one text for a number in use, a negative place, a number outside the range and a
+  value under the key that differs from `at` or `slot`). `channels_add` takes it from `at`, else from the value under the key, else the kit
   chooses the smallest free number that is no `none` value of a reference (none: `table-full`). `channels_duplicate`
   takes it from `at`, else the kit chooses. A `channels_set` that creates an entry takes it from `slot`. `Edit::Add` takes
   it from the entry under the key, and its `at` is a place in the list, never the number. A value under the key that is no

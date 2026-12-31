@@ -1048,6 +1048,18 @@ fn an_id_key_loads_and_each_inconsistent_form_is_refused_by_table_and_property()
     let k = ok.table("demo.items").unwrap().id_key.clone().unwrap();
     assert_eq!((k.key.as_str(), k.min, k.max, k.size()), ("slot", 1, 6, 6));
     assert_eq!(k.numbers().collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+    // the size saturates for a range that no count holds: no panic, no wrap
+    let wide = |min, max| crate::IdKey {
+        key: "slot".into(),
+        min,
+        max,
+    };
+    assert_eq!(
+        wide(0, i64::MAX).size(),
+        usize::try_from(1u64 << 63).unwrap_or(usize::MAX)
+    );
+    assert_eq!(wide(0, 0).size(), 1);
+    assert!(wide(0, i64::MAX).size() > 0);
     // the identities of the older forms load as before
     load("1.0.0", json!({})).unwrap();
     load(
@@ -1104,6 +1116,74 @@ fn an_id_key_loads_and_each_inconsistent_form_is_refused_by_table_and_property()
     }
     let e = err(load("1.4.0", json!({"identity": "id", "id_key": id_key})));
     assert!(e.contains("id_key") && e.contains("1.5.0"), "{e}");
+}
+
+/// An `id_key` whose key is the doc_key of a field of an inline sub-record (one without a doc_key of its own, at any
+/// depth) is refused: that field lands on the level of the entry. A sub-record with its own doc_key still loads.
+#[test]
+fn an_id_key_equal_to_a_doc_key_of_an_inline_sub_record_is_refused() {
+    // `outer_doc_key`: the doc_key of the field that holds `demo.mid` in the table record (None: inline);
+    // `mid_doc_key`: the same for `demo.inner` in `demo.mid`.
+    let load = |outer_doc_key: Option<&str>, mid_doc_key: Option<&str>| {
+        build(with(with_rules(), "fields.json", |f| {
+            f["schema_version"] = json!("1.5.0");
+            let t = f["tables"][0].as_object_mut().unwrap();
+            t.remove("sort");
+            t.insert("identity".into(), json!("id"));
+            t.insert("id_key".into(), json!({"key": "slot", "min": 1, "max": 6}));
+            f["records"][1]["size"] = json!(4);
+            f["records"].as_array_mut().unwrap().extend([
+                marks(json!({"key": "demo.mid", "name": "Mid", "size": 2})),
+                marks(json!({"key": "demo.inner", "name": "Inner", "size": 1})),
+            ]);
+            let sub = |key: &str,
+                       record: &str,
+                       offset: u32,
+                       size: u32,
+                       element: &str,
+                       dk: Option<&str>| {
+                let mut v = marks(json!({"key": key, "record": record, "offset": offset,
+                    "size": size, "type": "record", "element": element, "kind": "decoded"}));
+                if let Some(dk) = dk {
+                    v["doc_key"] = json!(dk);
+                }
+                v
+            };
+            let fields = f["fields"].as_array_mut().unwrap();
+            fields.push(sub(
+                "demo.item.mid",
+                "demo.item",
+                2,
+                2,
+                "demo.mid",
+                outer_doc_key,
+            ));
+            fields.push(sub(
+                "demo.mid.inner",
+                "demo.mid",
+                0,
+                1,
+                "demo.inner",
+                mid_doc_key,
+            ));
+            fields.push(marks(
+                json!({"key": "demo.inner.s", "record": "demo.inner", "offset": 0,
+                "size": 1, "type": "u8", "kind": "decoded", "doc_key": "slot"}),
+            ));
+        }))
+    };
+    // two levels of inlining: the field lands on the level of the entry
+    let e = err(load(None, None));
+    assert!(
+        e.contains("table demo.items")
+            && e.contains("id_key")
+            && e.contains("slot")
+            && e.contains("demo.inner.s"),
+        "{e}"
+    );
+    // a doc_key on either sub-record field keeps the field inside a named sub-record
+    load(None, Some("in")).expect("an inner sub-record with its own doc_key loads");
+    load(Some("m"), None).expect("a sub-record with its own doc_key loads");
 }
 
 // ------------------------------------------------------------------------------------ defaults, fill, conversion

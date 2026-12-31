@@ -1843,3 +1843,240 @@ fn a_number_of_a_pack_type_is_not_rounded() {
     assert_eq!(number_value(11.0), json!(11));
     assert_eq!(number_value(10.5), json!(10.5));
 }
+
+// ---------------------------------------------------------------------------- fixed entries in new forms (R5.12)
+
+/// A made-up pack whose rows hold a value that a `value_select` field names by the enum of the selected case, and a
+/// field of a pack type (`demo_tone`). The conversion of a file into the same format runs through a rule with fixed
+/// entries that hold these forms, and the tests check the converted values and the built bytes.
+mod typed {
+    use super::*;
+    use crate::detect::Detected;
+    use crate::document::{Document, ImportOptions, Parsed};
+    use crate::field_type::{FieldType, FieldTypes};
+    use crate::format::walker::{At, Codec, EncodeOptions};
+    use crate::format::{decoded_parse, Format};
+    use crate::secrets::Secrets;
+    use crate::testkit::DemoTone;
+    use rigpack_spec::{Error, Spec};
+
+    static TYPES: [&dyn FieldType; 1] = [&DemoTone];
+
+    /// 1 byte level, then two rows of 3 bytes: `v` (selected by `sel`), `sel` and `tone`.
+    const SIZE: usize = 7;
+
+    struct TyFormat {
+        spec: &'static Spec,
+    }
+
+    impl TyFormat {
+        fn codec(&self) -> Codec<'static> {
+            Codec::new(self.spec, FieldTypes::new(&TYPES))
+        }
+    }
+
+    impl Format for TyFormat {
+        fn key(&self) -> &'static str {
+            "ty_image"
+        }
+
+        fn detect(&self, bytes: &[u8]) -> Option<Detected> {
+            (bytes.len() == SIZE).then(|| Detected::new("ty_image", "main", "TY-1", SIZE))
+        }
+
+        fn parse(&self, d: Detected, bytes: &[u8]) -> rigpack_spec::Result<Parsed> {
+            let c = self.codec();
+            let mut head = Map::new();
+            c.decode_record(
+                "ty.head",
+                &bytes[0..1],
+                At::new(0, "ty_image.head"),
+                &mut head,
+            )?;
+            let mut rows = Vec::new();
+            for i in 0..2 {
+                let at = 1 + 3 * i;
+                let mut row = Map::new();
+                c.decode_record(
+                    "ty.row",
+                    &bytes[at..at + 3],
+                    At::new(at, "ty_image.rows"),
+                    &mut row,
+                )?;
+                row.insert("index".into(), i.into());
+                rows.push(Value::Object(row));
+            }
+            let mut doc = Map::new();
+            doc.insert("header".into(), Value::Object(head));
+            doc.insert("rows".into(), Value::Array(rows));
+            Ok(decoded_parse(
+                d,
+                bytes,
+                "ty",
+                doc,
+                Vec::new(),
+                Secrets::new(),
+            ))
+        }
+
+        fn import(
+            &self,
+            doc: &Document,
+            _options: &ImportOptions,
+        ) -> rigpack_spec::Result<Vec<u8>> {
+            let c = self.codec();
+            let mut buf = vec![0u8; SIZE];
+            let head = doc
+                .get("header")
+                .ok_or_else(|| Error::Document("no header".into()))?;
+            c.encode_record("ty.head", head, &mut buf, 0, EncodeOptions::STRICT)?;
+            let rows = doc.get("rows").and_then(Value::as_array);
+            for (i, r) in rows
+                .ok_or_else(|| Error::Document("no rows".into()))?
+                .iter()
+                .enumerate()
+            {
+                c.encode_entry(
+                    "ty.row",
+                    "rows",
+                    i,
+                    r,
+                    &mut buf,
+                    1 + 3 * i,
+                    EncodeOptions::STRICT,
+                )?;
+            }
+            Ok(buf)
+        }
+    }
+
+    struct TyPack {
+        spec: &'static Spec,
+        formats: &'static [&'static dyn Format],
+    }
+
+    impl Pack for TyPack {
+        fn id(&self) -> &'static str {
+            "ty"
+        }
+        fn display_name(&self) -> &'static str {
+            "Typed (test)"
+        }
+        fn spec(&self) -> &'static Spec {
+            self.spec
+        }
+        fn formats(&self) -> &'static [&'static dyn Format] {
+            self.formats
+        }
+        fn field_types(&self) -> &'static [&'static dyn FieldType] {
+            &TYPES
+        }
+    }
+
+    fn kit(fixed: Value) -> crate::pack::Kit {
+        let marked = |mut v: Value| {
+            v["evidence"] = json!("E");
+            v["source"] = json!(["capture"]);
+            v
+        };
+        let field =
+            |key: &str, record: &str, offset: usize, ty: &str, doc_key: &str, extra: Value| {
+                let mut v = marked(
+                    json!({"key": key, "record": record, "offset": offset, "size": 1,
+                "type": ty, "kind": "decoded", "doc_key": doc_key}),
+                );
+                for (k, x) in extra.as_object().unwrap() {
+                    v[k] = x.clone();
+                }
+                v
+            };
+        let fields = json!({
+            "schema_version": "1.1.0", "spec_version": "1.0.0",
+            "formats": [marked(json!({"key": "ty_image", "name": "Typed", "radio": "TY-1",
+                "build_from_defaults": true, "layouts": [{"name": "main", "size": SIZE, "models": ["M1"]}]}))],
+            "regions": [
+                marked(json!({"key": "ty_image.head", "format": "ty_image", "layouts": ["main"], "offset": 0,
+                    "size": 1, "kind": "structure", "name": "Head", "record": "ty.head"})),
+                marked(json!({"key": "ty_image.rows", "format": "ty_image", "layouts": ["main"], "offset": 1,
+                    "size": 6, "kind": "decoded", "name": "Rows", "record": "ty.row", "count": 2})),
+            ],
+            "records": [
+                marked(json!({"key": "ty.head", "name": "Head", "size": 1})),
+                marked(json!({"key": "ty.row", "name": "Row", "size": 3})),
+            ],
+            "fields": [
+                field("ty.head.level", "ty.head", 0, "u8", "level", json!({"default": 1})),
+                field("ty.row.v", "ty.row", 0, "u8", "v", json!({"default": 0,
+                    "value_select": {"selector": "ty.row.sel", "cases": [
+                        {"value": 0, "enum": "ty.level"}, {"value": 1, "offset": 0}]}})),
+                field("ty.row.sel", "ty.row", 1, "u8", "sel", json!({"default": 0})),
+                field("ty.row.tone", "ty.row", 2, "demo_tone", "tone", json!({"default": "T00"})),
+            ],
+        });
+        let enums = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "enums": [marked(json!({
+            "key": "ty.level", "name": "Level", "values": [{"value": 40, "name": "HIGH"}, {"value": 7, "name": "LOW"}]}))]});
+        let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01",
+            "radios": ["TY-1"], "models": [{"code": "M1", "verified": true}]});
+        let key = "copy";
+        let map =
+            |from: &str, to: &str, path: &str| json!({"from": from, "to": to, "to_path": path});
+        let conversion = json!({"schema_version": "1.1.0", "spec_version": "1.0.0", "rules": [{
+            "key": key, "source": {"pack": "ty", "format": "ty_image"}, "target": "ty_image",
+            "fields": [map("header.level", "ty.head.level", "header.level"),
+                map("rows[].v", "ty.row.v", "rows[].v"),
+                map("rows[].sel", "ty.row.sel", "rows[].sel"),
+                map("rows[].tone", "ty.row.tone", "rows[].tone")],
+            "number_map": [{"list": "rows", "source_key": "index", "target_key": "index",
+                "ranges": [{"from": 0, "count": 1, "to": 0}]}],
+            "fixed_entries": fixed,
+        }]});
+        let spec = mini::spec(vec![
+            ("fields.json", fields),
+            ("enums.json", enums),
+            ("version.json", version),
+            ("conversion.json", conversion),
+        ])
+        .expect("the dictionary loads");
+        let format: &'static TyFormat = Box::leak(Box::new(TyFormat { spec }));
+        let formats: &'static [&'static dyn Format] = Box::leak(Box::new([format as &dyn Format]));
+        let pack: &'static TyPack = Box::leak(Box::new(TyPack { spec, formats }));
+        crate::pack::Kit::new(Box::leak(Box::new([pack as &dyn Pack])))
+    }
+
+    /// The bytes of the target for the source file and fixed entry `entry` at the index 1.
+    fn converted(entry: Value) -> (Vec<u8>, Value) {
+        let kit = kit(json!([{"list": "rows", "entry": entry}]));
+        // the level, the row 0 (v 5, sel 1, tone T09) and the row 1 (v 6, sel 1, tone T08)
+        let source = kit.parse(&[3, 5, 1, 9, 6, 1, 8]).unwrap();
+        let p = params();
+        let (bytes, _) = kit
+            .convert(&source, "ty", "ty_image", &defaults(&p))
+            .unwrap();
+        let target = kit.parse(&bytes).unwrap();
+        (
+            bytes,
+            target
+                .export(crate::document::ExportOptions::default())
+                .unwrap(),
+        )
+    }
+
+    /// A fixed entry holds the enum name of a case of a `value_select` field: the target entry holds it, and the built
+    /// bytes hold its code. When the conversion drops or changes the form, the entry holds another value.
+    #[test]
+    fn a_fixed_entry_with_the_name_of_a_value_select_case_is_converted() {
+        let (bytes, doc) = converted(json!({"index": 1, "v": "HIGH", "sel": 0, "tone": "T01"}));
+        assert_eq!(doc["rows"][1]["v"], "HIGH");
+        assert_eq!(&bytes[4..7], &[40, 0, 1]);
+        // the mapped entry stays
+        assert_eq!(&bytes[1..4], &[5, 1, 9]);
+    }
+
+    /// A fixed entry holds a value for a field of a pack type: the target entry holds it and the bytes hold its code.
+    #[test]
+    fn a_fixed_entry_with_a_value_of_a_pack_type_is_converted() {
+        let (bytes, doc) = converted(json!({"index": 1, "v": 3, "sel": 1, "tone": "T42"}));
+        assert_eq!(doc["rows"][1]["tone"], "T42");
+        assert_eq!(&bytes[4..7], &[3, 1, 42]);
+    }
+}

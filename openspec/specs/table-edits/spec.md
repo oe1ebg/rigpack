@@ -200,6 +200,10 @@ Tests: crates/rigpack-spec/src/tests.rs, packs/toypacket/src/tests.rs
 - **WHEN** a table declares both `id_field` and `id_key`, neither, `id_key` with another identity, a `min` above `max`, a negative `min`, an empty key, a key with a dot, the key `index`, the doc_key of a field of the record, a `capacity`, or a fields file below schema 1.5.0
 - **THEN** the loader refuses the spec with an error that names the table and the property
 
+#### Scenario: An id_key equal to a key of an inline sub-record
+- **WHEN** the record of an `id_key` table holds a sub-record without a doc_key of its own, at any depth of such inlining, and a field of it has the doc_key that the `id_key` names
+- **THEN** the loader refuses the spec with an error that names the table, the key and the field, and a sub-record with its own doc_key that holds such a field still loads
+
 ### Requirement: R21.11 A number is free in the range
 A number SHALL be free when it is in the range and not in use. An explicit number SHALL need only this, else the call SHALL be a request error that names the list, the number and the range. The kit SHALL choose the smallest free number that is no `none` value of a reference, else the add gives `table-full`. A value under the key that is no integer, or differs from `at` or `slot`, SHALL be a request error.
 

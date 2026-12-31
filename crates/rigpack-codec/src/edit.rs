@@ -330,6 +330,20 @@ fn invalid(table: &str, what: impl std::fmt::Display) -> Error {
     Error::Request(format!("table {table}: {what}"))
 }
 
+/// The request error for an explicit number that a list with an `id_key` refuses: it names the list, the number and the
+/// range. The one place of this text, for the engine and the edit API.
+pub(crate) fn id_key_refusal(
+    list: &str,
+    number: impl std::fmt::Display,
+    k: &rigpack_spec::IdKey,
+    what: &str,
+) -> Error {
+    Error::Request(format!(
+        "list {list}: number {number} {what}; the range is {} to {}",
+        k.min, k.max
+    ))
+}
+
 fn cmp_values(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x.as_f64()?.partial_cmp(&y.as_f64()?),
@@ -806,13 +820,10 @@ impl<'a> Engine<'a> {
                     .as_i64()
                     .ok_or_else(|| invalid(&t.key, format!("{} is no integer", k.key)))?;
                 if !(k.min..=k.max).contains(&n) {
-                    return Err(invalid(
-                        &t.key,
-                        format!("number {n} is outside the range {} to {}", k.min, k.max),
-                    ));
+                    return Err(id_key_refusal(&t.key, n, k, "is outside the range"));
                 }
                 if used.contains(&n) {
-                    return Err(invalid(&t.key, format!("number {n} is in use")));
+                    return Err(id_key_refusal(&t.key, n, k, "is in use"));
                 }
                 Ok(Some(n))
             }

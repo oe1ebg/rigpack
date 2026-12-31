@@ -1658,15 +1658,39 @@ mod numbered {
         );
     }
 
+    /// Each refused number gives one request error that names the list, the number and the range. Each place has its
+    /// own assertion: the edit engine (an add that holds the number), the add of the API (the place, a negative place,
+    /// a value that differs from the place) and the set of the API (a value that differs from the slot).
     #[test]
     fn a_number_that_is_out_of_range_in_use_or_no_integer_is_a_request_error() {
         let p = base();
-        for at in [0, 7, 5] {
+        let names = |m: &str, n: &str| m.contains(LIST) && m.contains(n) && m.contains("1 to 6");
+        // the engine, through the add of the API: a number out of range, and a number in use
+        for at in [0, 7] {
             let m = is_request(channels_add(&KIT, &p, LIST, &json!({"freq": 1}), Some(at)));
-            assert!(m.contains(LIST) || m.contains("list"), "{m}");
+            assert!(names(&m, &at.to_string()), "{m}");
         }
-        let m = is_request(channels_add(&KIT, &p, LIST, &json!({"freq": 1}), Some(7)));
-        assert!(m.contains('7') && m.contains("1 to 6"), "{m}");
+        let m = is_request(channels_add(&KIT, &p, LIST, &json!({"freq": 1}), Some(5)));
+        assert!(names(&m, "5") && m.contains("in use"), "{m}");
+        // the engine itself
+        let add = |n: i64| {
+            is_request(KIT.edit(
+                &p,
+                &[Edit::Add {
+                    table: LIST.into(),
+                    at: None,
+                    entry: json!({"slot": n, "freq": 1, "label": "x"}),
+                }],
+            ))
+        };
+        let m = add(2);
+        assert!(names(&m, "2") && m.contains("in use"), "{m}");
+        let m = add(9);
+        assert!(names(&m, "9") && m.contains("outside"), "{m}");
+        // a negative place
+        let m = is_request(channels_add(&KIT, &p, LIST, &json!({"freq": 1}), Some(-3)));
+        assert!(names(&m, "-3") && m.contains("negative"), "{m}");
+        // a value under the key that differs from the place, in the add and in the set
         let m = is_request(channels_add(
             &KIT,
             &p,
@@ -1674,7 +1698,17 @@ mod numbered {
             &json!({"slot": 3, "freq": 1}),
             Some(4),
         ));
-        assert!(!m.is_empty());
+        assert!(names(&m, "4") && m.contains("differs"), "{m}");
+        let m = is_request(channels_set(&KIT, &p, LIST, 1, &json!({"slot": 2})));
+        assert!(names(&m, "1") && m.contains("differs"), "{m}");
+        let m = is_request(channels_set(
+            &KIT,
+            &p,
+            LIST,
+            3,
+            &json!({"slot": 2, "freq": 1}),
+        ));
+        assert!(names(&m, "3") && m.contains("differs"), "{m}");
         for bad in [json!("4"), json!(null), json!(4.5)] {
             is_request(channels_add(
                 &KIT,
@@ -1718,19 +1752,17 @@ mod numbered {
         );
     }
 
+    /// A file cannot store a number outside the range, so a document with one is refused on import. The edit on a
+    /// file with the numbers 1 to 5 gives the free number 6. (The edit on a document that holds an entry outside the
+    /// range is tested in rigpack-codec, where the engine takes any document.)
     #[test]
     fn an_entry_outside_the_range_is_no_used_place() {
-        // the document holds 1 to 5 and a number 9 that the file cannot store: it comes from an import of a document
         let mut d = plain(&base());
         d["entries"] = json!((1..=5)
             .map(|n| json!({"slot": n, "freq": 1}))
+            .chain([json!({"slot": 9, "freq": 1})])
             .collect::<Vec<_>>());
-        d["entries"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"slot": 9, "freq": 1}));
         assert!(KIT.import(&d, &ImportOptions::default()).is_err());
-        let engine_doc = d.clone();
         let EditOutcome::Applied(done) = KIT
             .edit(
                 &parsed(&[(1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]),
@@ -1745,7 +1777,6 @@ mod numbered {
             panic!("number 6 is free");
         };
         assert_eq!(numbers(&done.document), [1, 2, 3, 4, 5, 6]);
-        let _ = engine_doc;
     }
 
     #[test]

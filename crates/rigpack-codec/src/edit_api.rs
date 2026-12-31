@@ -28,7 +28,7 @@ use crate::attributes;
 use crate::check::{codes, Finding, Severity};
 use crate::dependencies::{self, AppliedEffect, ConditionInfo, EffectInfo};
 use crate::document::{Document, ExportOptions, ImportOptions, Parsed};
-use crate::edit::{Edit, EditOutcome, Engine, Locator};
+use crate::edit::{id_key_refusal, Edit, EditOutcome, Engine, Locator};
 use crate::edit_limits::{file_capacity, Change};
 use crate::format::walker::{get_path, set_path};
 use crate::pack::{Kit, Pack};
@@ -1179,10 +1179,12 @@ pub fn channels_set(
         if values.get(&k.key).is_some_and(|v| v.as_i64() == Some(slot)) {
             values.remove(&k.key);
         } else if values.contains_key(&k.key) {
-            return Err(request(format!(
-                "list {list}: {} differs from the slot",
-                k.key
-            )));
+            return Err(id_key_refusal(
+                list,
+                slot,
+                k,
+                &format!("differs from the value under {}", k.key),
+            ));
         }
     }
     let attrs = attributes_of(spec, parsed, t);
@@ -1318,7 +1320,12 @@ pub fn channels_set(
     if let (Some(k), Some(n)) = (&idk, id) {
         match entry.get(k) {
             Some(v) if v.as_i64() != Some(n) => {
-                return Err(request(format!("{k}: the id differs from the slot")))
+                return Err(match &t.id_key {
+                    Some(ik) => {
+                        id_key_refusal(list, n, ik, &format!("differs from the value under {k}"))
+                    }
+                    None => request(format!("{k}: the id differs from the slot")),
+                })
             }
             _ => {
                 entry.insert(k.clone(), n.into());
@@ -1435,7 +1442,10 @@ fn place_of(spec: &Spec, t: &TableDef, doc: &Value, at: Option<i64>) -> Result<P
     let list = &t.key;
     if let Some(a) = at {
         if a < 0 {
-            return Err(request(format!("list {list}: the place is negative")));
+            return Err(match &t.id_key {
+                Some(k) => id_key_refusal(list, a, k, "is negative"),
+                None => request(format!("list {list}: the place is negative")),
+            });
         }
     }
     Ok(match t.identity {
@@ -1501,7 +1511,10 @@ fn place_of(spec: &Spec, t: &TableDef, doc: &Value, at: Option<i64>) -> Result<P
         }
         Identity::Id => match at {
             Some(a) if live.iter().any(|(_, k)| *k == a) => {
-                return Err(request(format!("list {list}: id {a} is in use")))
+                return Err(match &t.id_key {
+                    Some(k) => id_key_refusal(list, a, k, "is in use"),
+                    None => request(format!("list {list}: id {a} is in use")),
+                })
             }
             Some(a) => Place {
                 at: None,
@@ -1546,7 +1559,12 @@ fn add_core(
     if let (Some(k), Some(n)) = (&idk, place.id) {
         match entry.get(k) {
             Some(v) if v.as_i64() != Some(n) => {
-                return Err(request(format!("{k}: the id differs from the place")))
+                return Err(match &t.id_key {
+                    Some(ik) => {
+                        id_key_refusal(list, n, ik, &format!("differs from the value under {k}"))
+                    }
+                    None => request(format!("{k}: the id differs from the place")),
+                })
             }
             _ => {
                 entry.insert(k.clone(), n.into());

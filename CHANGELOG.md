@@ -4,6 +4,7 @@ Generated from Conventional Commits by `release.py bump`; edit freely before com
 
 Not yet released:
 
+- **codec:** a refused number of an `id_key` list gives one request error that names the list, the number and the range (a number in use, a negative place, a number outside the range, a value that differs from `at` or `slot`); lists without `id_key` keep their texts. The loader refuses an `id_key` that equals the doc_key of a field of an inline sub-record, and `IdKey::size` no longer overflows for a very wide range.
 - **codec:** a table with identity `id` can declare `id_key` (fields schema 1.5.0, ADR 0059) for a list whose numbers the format gives. An add, a duplicate and a set take the number from `at`, from the entry or from the smallest free number; a move is a request error; the returned document is the document of the returned file. The capacity of a list comes from its own place only: when the table path selects no place and another table names the record, no place is the own place, also when the places have the same count.
 - **toypacket:** the synthetic pack has a numbered file `tp_numbered` (`.tpq`): six places numbered 1 to 6.
 - **codec:** the loader accepts every value form of a document for a constant and a fixed entry of a conversion rule, checks a `bytes` value as a hex string only, and accepts a calculated value with operands from one list and from paths outside a list.

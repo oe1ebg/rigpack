@@ -98,7 +98,8 @@ impl IdKey {
 
     /// How many places the range holds.
     pub fn size(&self) -> usize {
-        (self.max - self.min + 1) as usize
+        let n = i128::from(self.max) - i128::from(self.min) + 1;
+        usize::try_from(n).unwrap_or(usize::MAX)
     }
 }
 
@@ -604,6 +605,18 @@ impl Spec {
         {
             return bad("key is the doc_key of a field of the record");
         }
+        // an inline sub-record (no doc_key of its own) puts its fields on the level of the entry, at any depth
+        for (rec, _) in self.inline_records(&t.record).into_iter().skip(1) {
+            if let Some(f) = self
+                .fields_of(rec)
+                .find(|f| f.doc_key.as_deref() == Some(k.key.as_str()))
+            {
+                return bad(&format!(
+                    "key {} is the doc_key of the field {} of the inline record {rec}",
+                    k.key, f.key
+                ));
+            }
+        }
         if k.min < 0 {
             return bad("min is negative");
         }
@@ -1045,9 +1058,10 @@ impl Spec {
             .min()
     }
 
-    /// The count that `layout` of `format` stores the list of the table `t` with: that of the table's own place. When
-    /// the table path selects no place and more than one place is left, no place is the table's own and the count is
-    /// known only if all of them have the same one (ADR 0057).
+    /// The count that `layout` of `format` stores the list of the table `t` with: that of the table's own place, the
+    /// place that its path selects. When the path selects no place and another table names the same record, no place
+    /// is the own place of this table and the count is `None` (ADR 0059): equal counts of the places do not change
+    /// this. When no other table names the record, the common count of its places is the count.
     pub fn stored_count_of_table(&self, format: &str, layout: &str, t: &TableDef) -> Option<usize> {
         let (places, by_path) = self.select_places(self.places(format, layout, &t.record), t);
         if by_path {
