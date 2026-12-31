@@ -322,6 +322,19 @@ pub(crate) fn check_list_rule_versions(fields: &Value, declared: &str) -> Result
     Ok(())
 }
 
+/// Schema 1.5.0 admits the `id_key` of a table, which the edits do not run yet (issue 526). It is refused at load, under
+/// every declared version: beside an `id_field` or in a position table it would be ignored and nobody told.
+pub(crate) fn refuse_unrun_id_key(fields: &Value) -> Result<()> {
+    let tables = fields["tables"].as_array().into_iter().flatten();
+    match tables.into_iter().find(|t| t.get("id_key").is_some()) {
+        Some(t) => Err(Error::Spec(format!(
+            "table {}: id_key is declared, but this kit does not run it yet (issue 526)",
+            t["key"].as_str().unwrap_or_default()
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Is `ty` a built-in text type?
 fn is_text_type(ty: &str) -> bool {
     matches!(ty, "ascii" | "utf8" | "utf16le" | "utf16be")

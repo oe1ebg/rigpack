@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rigpack.invalid/spec/schema/fields.schema.json",
   "title": "spec/fields.json: formats, regions, records and fields",
-  "x-schema-version": "1.4.0",
+  "x-schema-version": "1.5.0",
   "description": "Where every byte of every format lives and what it means. A format is a gap-free tiling of regions per layout; a region of kind 'structure' or 'decoded' is described by a record; a record is a gap-free tiling of fields down to the bit. A pack may register extra field types in code; the kit's spec check fails on a type that nobody registers.",
   "type": "object",
   "additionalProperties": false,
@@ -1158,7 +1158,31 @@
               "$ref": "common.schema.json#/$defs/key"
             }
           ],
-          "description": "Field key of the integer id (identity id)."
+          "description": "Field key of the integer id (identity id). A table with identity id has exactly one of `id_field` and `id_key`."
+        },
+        "id_key": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "min",
+            "max"
+          ],
+          "description": "Schema 1.5.0 (issue 526). Identity id: the format, not a field of the record, gives each entry its number. A reference to the table holds the number. The loader refuses, and names the table, a table with both or neither of `id_field` and `id_key`, `id_key` with another identity and `id_key` with `capacity`.",
+          "properties": {
+            "key": {
+              "type": "string",
+              "description": "Document key that holds the number in each entry, as an integer. The loader refuses an empty key, a key with a dot, `index` and the doc_key of a field in an entry of the table."
+            },
+            "min": {
+              "type": "integer",
+              "description": "The lowest number of the list (inclusive). The loader refuses a negative one."
+            },
+            "max": {
+              "type": "integer",
+              "description": "The highest number of the list (inclusive). Every number from `min` to `max` names a place, and the size of the range is the capacity of the list. The loader refuses a `max` below `min`."
+            }
+          }
         },
         "live": {
           "type": "string",
@@ -1175,7 +1199,7 @@
           "properties": {
             "key": {
               "type": "string",
-              "description": "doc_key of a field of the record."
+              "description": "doc_key of a field of the record, or the `key` of the `id_key` (schema 1.5.0)."
             },
             "direction": {
               "enum": [

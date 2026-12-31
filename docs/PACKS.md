@@ -1450,6 +1450,9 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   liveness bitmap (`live`, a document path) says which are in use; a delete clears the bit and leaves the record as a
   stale slot. `id`: a reference holds the value of an integer field (`id_field`); inserts, deletes and moves never
   change it. An add without an id gets the smallest unused id above every `none` value; a duplicate id is invalid.
+  Fields schema 1.5.0 also declares `id_key` (`key`, `min`, `max`) of an `id` table, for a list whose numbers the format
+  gives and no field holds. The kit does not run it yet: the loader refuses a table that has it and names the table (issue
+  526).
 - **References.** A referrer is a scalar, a list of values or a bitmap (the document lists its set bits). `path` may
   use `*` for the elements of a list. `none` and `keep` values are never renumbered.
 - **Delete policies.** `refuse` (a `dangling-reference` finding per referrer), `clear`, `drop` (counted lists and
