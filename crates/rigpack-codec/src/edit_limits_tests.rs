@@ -461,3 +461,194 @@ fn a_record_held_in_a_second_place_does_not_shrink_the_list() {
     };
     assert_eq!(found[0].code, codes::TABLE_FULL);
 }
+
+/// The mini rows (4) with a second region that stores the record of the rows with a count of 1 (a home record): the
+/// path of the table selects neither region. `capacity` is declared on the table when it is `Some`.
+fn with_home(capacity: Option<usize>) -> crate::pack::Kit {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    let mut table = marked(
+        json!({"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position"}),
+    );
+    if let Some(c) = capacity {
+        table["capacity"] = json!(c);
+    }
+    f["tables"] = json!([table]);
+    let tail = &mut f["regions"][2];
+    tail["kind"] = json!("decoded");
+    tail["record"] = json!("mini.row");
+    tail["count"] = json!(1);
+    tail.as_object_mut().unwrap().remove("fill");
+    mini::kit(vec![mini::pack("mini", files)])
+}
+
+fn rows_image(last: u8) -> Vec<u8> {
+    mini::image(
+        "M1",
+        [(1, 0, b'a'), (2, 0, b'b'), (3, 0, b'c'), (4, 0, last)],
+        [0; 4],
+    )
+}
+
+fn add_one() -> [Edit; 1] {
+    [Edit::Add {
+        table: "t.rows".into(),
+        at: None,
+        entry: json!({"freq": 9, "mode": "a", "tag": "n"}),
+    }]
+}
+
+/// The home record is not a place of the list: the list has no capacity of its own, and an add to a list with room is
+/// applied (ADR 0057).
+#[test]
+fn a_second_region_with_a_count_gives_the_list_no_capacity() {
+    let kit = with_home(None);
+    let parsed = kit.parse(&rows_image(0xFF)).unwrap();
+    let done = kit.edit(&parsed, &add_one()).unwrap();
+    assert!(
+        matches!(done, crate::edit::EditOutcome::Applied(_)),
+        "{done:?}"
+    );
+    let (pack, _) = kit.format_of(&parsed).unwrap();
+    let t = pack.spec().table("t.rows").unwrap();
+    assert_eq!(
+        super::file_capacity(&kit, &parsed, pack.spec(), t).unwrap(),
+        None
+    );
+    assert_eq!(pack.spec().common_stored_count_of_table(t), None);
+    let lists = crate::edit_api::channels_get(&kit, &parsed, "t.rows").unwrap();
+    assert_eq!(lists.limits, None);
+}
+
+/// A list that does not fit gives an error and no bytes.
+#[test]
+fn an_add_to_a_full_list_without_a_known_capacity_builds_nothing() {
+    let kit = with_home(None);
+    let parsed = kit.parse(&rows_image(b'd')).unwrap();
+    let done = kit.edit(&parsed, &add_one());
+    assert!(done.is_err(), "{done:?}");
+}
+
+/// The pack may declare the capacity of such a list, and the declared number is the limit.
+#[test]
+fn the_declared_capacity_of_such_a_list_is_the_limit() {
+    let kit = with_home(Some(4));
+    let parsed = kit.parse(&rows_image(0xFF)).unwrap();
+    assert!(matches!(
+        kit.edit(&parsed, &add_one()).unwrap(),
+        crate::edit::EditOutcome::Applied(_)
+    ));
+    let (pack, _) = kit.format_of(&parsed).unwrap();
+    let t = pack.spec().table("t.rows").unwrap();
+    assert_eq!(
+        super::file_capacity(&kit, &parsed, pack.spec(), t).unwrap(),
+        Some(4)
+    );
+    let parsed = kit.parse(&rows_image(b'd')).unwrap();
+    let crate::edit::EditOutcome::Refused(found) = kit.edit(&parsed, &add_one()).unwrap() else {
+        panic!("a full list takes no entry");
+    };
+    assert_eq!(found[0].code, codes::TABLE_FULL);
+}
+
+/// The stale tail of a counted list is named by the last segment of the list path, whatever the doc_key of its field.
+#[test]
+fn the_stale_tail_is_found_by_the_name_of_the_list() {
+    for name in ["refs", "audio.refs"] {
+        let last = name.rsplit('.').next().unwrap();
+        let mut parent = serde_json::Map::new();
+        parent.insert(format!("{last}_tail_hex"), json!("05"));
+        super::fit_tail(&mut parent, last, 2);
+        assert_eq!(parent[&format!("{last}_tail_hex")], json!("0005"), "{name}");
+        super::fit_tail(&mut parent, last, 0);
+        assert!(parent.is_empty(), "{name}");
+    }
+}
+
+/// The mini dictionary with a settings record that holds a counted list of references under the doc_key `key`.
+fn settings_spec(key: &str) -> &'static Spec {
+    let mut files = mini::files();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    let marked = |mut v: Value| {
+        v["evidence"] = json!("E");
+        v["source"] = json!(["capture"]);
+        v
+    };
+    f["records"]
+        .as_array_mut()
+        .unwrap()
+        .push(marked(json!({"key": "mini.cfg", "name": "R", "size": 4})));
+    f["fields"].as_array_mut().unwrap().extend([
+        marked(json!({"key": "mini.cfg.n", "record": "mini.cfg", "offset": 0, "size": 1, "type": "u8",
+            "kind": "decoded"})),
+        marked(json!({"key": "mini.cfg.refs", "record": "mini.cfg", "offset": 1, "size": 3, "type": "u8",
+            "kind": "decoded", "doc_key": key, "count": 3, "count_from": "mini.cfg.n",
+            "min_members": refusing(1)})),
+    ]);
+    f["tables"] = json!([marked(
+        json!({"key": "t.items", "path": "items", "record": "mini.row", "identity": "position"})
+    )]);
+    let name = key.strip_prefix("settings.").unwrap_or(key);
+    f["references"] = json!([marked(json!({"key": "r.refs", "field": "mini.cfg.refs",
+        "path": format!("settings.{name}"), "table": "t.items", "base": 1, "none": [0],
+        "on_delete": "drop"}))]);
+    mini::spec(files).expect("the dictionary loads")
+}
+
+/// The document with the list `refs` and its stale tail at the path of `key` below `settings`.
+fn settings_doc(key: &str, refs: Value) -> Value {
+    let name = key.strip_prefix("settings.").unwrap_or(key);
+    let mut parts: Vec<&str> = name.split('.').collect();
+    let last = parts.pop().unwrap();
+    let mut holder = json!({ last: refs, format!("{last}_tail_hex"): "05" });
+    for p in parts.iter().rev() {
+        holder = json!({ *p: holder });
+    }
+    json!({"items": [{}, {}, {}], "settings": holder})
+}
+
+/// The list and its stale tail of a document made by `settings_doc`.
+fn settings_list(doc: &Value, key: &str) -> (Value, Option<Value>) {
+    let name = key.strip_prefix("settings.").unwrap_or(key);
+    let mut parts: Vec<&str> = name.split('.').collect();
+    let last = parts.pop().unwrap();
+    let holder = parts.iter().fold(&doc["settings"], |v, p| &v[*p]);
+    (
+        holder[last].clone(),
+        holder.get(format!("{last}_tail_hex")).cloned(),
+    )
+}
+
+/// Set one element, set three elements and delete the row that the second element names give the same stale tail
+/// for each spelling of the doc_key of the list (SPEC R21.8).
+#[test]
+fn the_four_doc_keys_of_a_counted_list_give_the_same_tail() {
+    let keys = ["refs", "settings.refs", "audio.refs", "settings.audio.refs"];
+    let mut results: Vec<[(Value, Option<Value>); 3]> = Vec::new();
+    for key in keys {
+        let s = settings_spec(key);
+        let loc = Locator::new(s, &[]);
+        let before = settings_doc(key, json!([1, 2]));
+        let set = |refs: Value| {
+            let mut e = Engine::new(s, settings_doc(key, refs), &loc);
+            e.member_rules(&Change::Since {
+                before: &before,
+                deleted: None,
+            });
+            assert!(found(&e).is_empty(), "{key}: {:?}", found(&e));
+            settings_list(&e.doc, key)
+        };
+        let one = set(json!([1]));
+        let three = set(json!([1, 2, 3]));
+        let (d, f) = delete(s, before.clone(), 1);
+        assert!(f.is_empty(), "{key}: {f:?}");
+        let deleted = settings_list(&d, key);
+        assert_eq!(deleted, (json!([1]), Some(json!("0005"))), "{key}");
+        assert_eq!(one, (json!([1]), Some(json!("0005"))), "{key}");
+        assert_eq!(three, (json!([1, 2, 3]), None), "{key}");
+        results.push([one, three, deleted]);
+    }
+    assert!(results.windows(2).all(|w| w[0] == w[1]), "{results:?}");
+}

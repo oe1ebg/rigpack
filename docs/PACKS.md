@@ -376,8 +376,8 @@ usually lists:
   defaults (code `value`, severity error, under the specific key). A finding carries `path`, the dotted document path
   of the edit functions, when the spec gives one: `<table path>.<i>.<doc_key>` for a field of a table record (`i` is the
   logical index, the inverse of the stored record order), with the parent's `doc_key` and the element index for a
-  sub-record and the element index for a counted value, and `settings.<doc_key>` for a field the settings edit
-  functions treat as a setting. No path for a record that is neither, for a field without a `doc_key`, or for a format
+  sub-record and the element index for a counted value, and `settings.<name>` for a field the settings edit
+  functions treat as a setting (once: a `doc_key` that starts with `settings.` adds no second prefix). No path for a record that is neither, for a field without a `doc_key`, or for a format
   embedded in a container.
 - Rules with their own codes. toyclone has `bad-checksum` (the container sum), `bad-load-length` (the stored load length), `bitmap-inconsistent` (a skipped slot
   that is not used, a used slot with the placeholder name) and a `structure` rule for the settings copy.
@@ -1437,9 +1437,23 @@ Code carries no second copy; `Spec::new` checks every rule once and refuses a ba
   form. A slot table (its slots) and a list that a region or a counted record field stores with a `count` have their
   capacity already: the count of the place that holds the list at the table's own path, in the layout of the file. A
   record that the format holds in more than one place (for example a second, smaller list of the same record in a
-  header) does not shrink the list of the table; a table path that no place matches takes the smallest count. The
-  loader refuses `capacity` on them, a model that `version.json` does not list and a model that is named twice. An add at the capacity is refused with `table-full`. A file that already holds more entries parses
+  header) does not shrink the list of the table. When the table path selects none of several places and their counts
+  differ, no place is the list's own (ADR 0057): the list has no capacity from the file, `channel_lists` and
+  `channels_get` report none, and the pack may declare `capacity`, which is then the limit. Without a declaration, an
+  add that does not fit gives an error and no bytes. The loader refuses `capacity` on a slot table, on a list with one
+  place and on a list whose path selects its counted place, a model that `version.json` does not list and a model that
+  is named twice. An add at the capacity is refused with `table-full`. A file that already holds more entries parses
   and builds as before and accepts every edit but an add.
+- **The name of a setting (ADR 0057).** The settings edit functions name a setting by its path below `settings`. A field
+  with the `doc_key` `settings.level` and a field with the `doc_key` `level` (in a record named settings) are both the
+  setting `level`; a setting in a group is `audio.level` for the `doc_key` `settings.audio.level`. When two fields give
+  one name, the field of a record named settings wins, else the first field. References, side effects, conditions,
+  read-only and derived rules apply to a grouped setting, and the loader accepts a reference or a derived `target`
+  whose path ends with the whole `doc_key` of its field (`settings.audio.level`). A record is a settings record unless it is
+  the record of a table, the record of a region with a `count`, a record that a field with a `doc_key` holds (as
+  `element` or as a union case), or a record inline in one of these. The prefix counts only for a field of a settings
+  record. Any other field keeps its full `doc_key`, so a row with the `doc_key` `settings.freq` is edited by that key and a loader rule compares the full
+  `doc_key`. Results and findings carry the path `settings.<name>`.
 - **Member lists and their minimum (ADR 0046).** A member list is a counted field whose elements a reference names:
   plain values, or member records of which one field is the reference. An edit that gives it more elements than its
   `count` is refused with `table-full`. `min_members` on the field is `{"count": 2, "below": "refuse"}` or `{"count":

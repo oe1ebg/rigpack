@@ -1269,3 +1269,363 @@ fn an_edit_accepts_exactly_the_unset_value_besides_the_range() {
         outside
     );
 }
+
+/// The mini rows with the header as the document root (`mini.root`): the doc_key of each of its fields is
+/// `prefix` and its name, and `change` edits the files.
+fn rooted(prefix: &str, change: impl FnOnce(&mut Value)) -> (Kit, Parsed) {
+    let mut files = mini::files();
+    files.retain(|(name, _)| *name != "conversion.json");
+    let fields = files[0].1.to_string().replace("mini.header", "mini.root");
+    files[0].1 = serde_json::from_str(&fields).unwrap();
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([{"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position",
+        "evidence": "E", "source": ["capture"]}]);
+    for field in f["fields"].as_array_mut().unwrap() {
+        if field["record"] == "mini.root" {
+            let key = field["doc_key"].as_str().unwrap().to_owned();
+            field["doc_key"] = json!(format!("{prefix}{key}"));
+        }
+    }
+    change(f);
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let rows = [(0, 0, b'p'), (1, 1, b'q'), (2, 0, b'r'), (3, 2, b's')];
+    let parsed = kit
+        .parse(&mini::image("M1", rows, [0x5A; 4]))
+        .expect("parses");
+    (kit, parsed)
+}
+
+fn level_reference(path: &str) -> Value {
+    json!([{"key": "r.a", "field": "mini.root.level", "path": path, "table": "t.rows", "base": 0,
+        "none": [9], "on_delete": "refuse", "evidence": "E", "source": ["capture"]}])
+}
+
+/// A doc_key `settings.<path>` and a doc_key `<path>` name the same setting (ADR 0057).
+#[test]
+fn a_prefixed_doc_key_names_the_setting_by_its_path_below_settings() {
+    let names = |kit: &Kit, p: &Parsed| -> Vec<String> {
+        settings_get(kit, p, None)
+            .unwrap()
+            .settings
+            .iter()
+            .map(|s| s.field.key.clone())
+            .collect()
+    };
+    let (kit, p) = rooted("settings.", |_| {});
+    let (bare_kit, bare) = tagged_settings(|_| {});
+    assert_eq!(names(&kit, &p).len(), 6);
+    assert_eq!(names(&kit, &p), names(&bare_kit, &bare));
+    let one = settings_get(&kit, &p, Some("level")).unwrap();
+    assert_eq!(one.settings[0].value, json!(5));
+    let set = settings_set(&kit, &p, "level", &json!(7)).unwrap();
+    let want = settings_set(&bare_kit, &bare, "level", &json!(7)).unwrap();
+    assert!(set.outcome.applied);
+    assert_eq!(set.outcome.bytes, want.outcome.bytes);
+    // the spelling with the prefix names nothing
+    assert!(request_error(settings_set(&kit, &p, "settings.level", &json!(7))).contains("unknown"));
+}
+
+/// A setting in a group has the name `<group>.<name>`, and its rules apply (references, read-only).
+#[test]
+fn a_grouped_setting_is_found_by_its_path_and_its_rules_apply() {
+    let (kit, p) = rooted("settings.audio.", |f| {
+        f["references"] = level_reference("settings.audio.level");
+        // a derived copy of the level: read-only
+        let mut extra = json!({"key": "mini.root.extra", "record": "mini.root", "offset": 9, "size": 1,
+            "type": "u8", "kind": "decoded", "doc_key": "settings.audio.extra", "default": 0,
+            "evidence": "E", "source": ["capture"]});
+        extra["range"] = json!({"min": 0, "max": 9});
+        f["fields"].as_array_mut().unwrap().push(extra);
+        f["derived"] = json!([{"key": "d.extra", "kind": "copy", "field": "mini.root.extra",
+            "target": "settings.audio.extra", "from": "settings.audio.level",
+            "evidence": "E", "source": ["capture"]}]);
+    });
+    let all = settings_get(&kit, &p, None).unwrap();
+    let level = all
+        .settings
+        .iter()
+        .find(|s| s.field.key == "audio.level")
+        .expect("the grouped setting is listed");
+    assert_eq!(level.value, json!(5));
+    let refs = level.field.references.as_ref().expect("references");
+    assert_eq!(refs[0].list, "t.rows");
+    assert!(
+        settings_set(&kit, &p, "audio.level", &json!(3))
+            .unwrap()
+            .outcome
+            .applied
+    );
+    // row 4 is not live: the finding path has the prefix once
+    let refused = settings_set(&kit, &p, "audio.level", &json!(4))
+        .unwrap()
+        .outcome;
+    assert_eq!(refused.findings[0].code, codes::DANGLING_REFERENCE);
+    assert_eq!(
+        refused.findings[0].path.as_deref(),
+        Some("settings.audio.level")
+    );
+    let e = request_error(settings_set(&kit, &p, "audio.extra", &json!(1)));
+    assert!(e.contains("read-only"), "{e}");
+    // the bare name of a grouped setting is no setting
+    assert!(request_error(settings_set(&kit, &p, "level", &json!(3))).contains("unknown"));
+}
+
+// ----------------------------------------------- a prefixed doc_key follows the rules of the bare one (ADR 0057)
+
+/// The settings of `rooted("settings.", ..)` and of `tagged_settings(..)` with the same `change` of the files, whose
+/// record names are `record`: the prefixed spelling and the bare spelling of one spec.
+fn both_spellings(change: impl Fn(&mut Value, &str)) -> [(Kit, Parsed); 2] {
+    let prefixed = rooted("settings.", |f| change(f, "mini.root"));
+    let bare = tagged_settings(|f| change(f, "mini.settings"));
+    [prefixed, bare]
+}
+
+#[test]
+fn a_tag_with_a_prefixed_doc_key_is_found_in_the_settings_section() {
+    let [(pk, pp), (bk, bp)] = both_spellings(|f, rec| {
+        f["references"] = two_tags(
+            &format!("{rec}.level"),
+            "settings.level",
+            &format!("{rec}.mode"),
+        );
+    });
+    for (kit, p) in [(&pk, &pp), (&bk, &bp)] {
+        // the stored tag is a: rows 0 to 3
+        assert!(
+            settings_set(kit, p, "level", &json!(3))
+                .unwrap()
+                .outcome
+                .applied
+        );
+        let refused = settings_set(kit, p, "level", &json!(4)).unwrap().outcome;
+        assert_eq!(refused.findings[0].code, codes::DANGLING_REFERENCE);
+        assert_eq!(refused.findings[0].rule, "r.a");
+        assert!(refused.bytes.is_none());
+        // a change of the tag alone needs its target
+        let e = request_error(settings_set(kit, p, "mode", &json!("b")));
+        assert!(e.contains("mode") && e.contains("level"), "{e}");
+    }
+    // a tag field is named by its setting name: the same reference infos and the same refusal text for both spellings
+    let infos = |kit: &Kit, p: &Parsed| {
+        let got = settings_get(kit, p, Some("level")).unwrap();
+        let info = got.settings.into_iter().next().expect("the setting level");
+        serde_json::to_value(info.field.references).unwrap()
+    };
+    let (prefixed, bare) = (infos(&pk, &pp), infos(&bk, &bp));
+    assert_eq!(prefixed, bare);
+    assert!(
+        prefixed.to_string().contains(r#""key":"mode""#),
+        "{prefixed}"
+    );
+    assert!(
+        !prefixed.to_string().contains("settings.mode"),
+        "{prefixed}"
+    );
+    let refusal = |kit: &Kit, p: &Parsed| request_error(settings_set(kit, p, "mode", &json!("b")));
+    assert_eq!(refusal(&pk, &pp), refusal(&bk, &bp));
+}
+
+#[test]
+fn the_member_records_of_a_prefixed_setting_list_are_checked_like_a_bare_one() {
+    let [(pk, pp), (bk, bp)] = both_spellings(|f, rec| {
+        let marked = |mut v: Value| {
+            v["evidence"] = json!("E");
+            v["source"] = json!(["capture"]);
+            v
+        };
+        f["records"]
+            .as_array_mut()
+            .unwrap()
+            .push(marked(json!({"key": "mini.ref", "name": "R", "size": 1})));
+        let fields = f["fields"].as_array_mut().unwrap();
+        fields.retain(|x| x["key"] != format!("{rec}.pin"));
+        let list_key = if rec == "mini.root" {
+            "settings.refs"
+        } else {
+            "refs"
+        };
+        for v in [
+            json!({"key": format!("{rec}.refs"), "record": rec, "offset": 8, "size": 2, "count": 2,
+                "type": "record", "element": "mini.ref", "doc_key": list_key}),
+            json!({"key": "mini.ref.to", "record": "mini.ref", "offset": 0, "size": 1, "type": "u8",
+                "doc_key": "to"}),
+        ] {
+            let mut v = marked(v);
+            v["kind"] = json!("decoded");
+            fields.push(v);
+        }
+        f["references"] = json!([marked(json!({"key": "r.m", "field": "mini.ref.to",
+            "path": "settings.refs.*.to", "table": "t.rows", "on_delete": "refuse"}))]);
+    });
+    // the spec holds the member list once
+    for (kit, _) in [(&pk, &pp), (&bk, &bp)] {
+        let pack = kit.pack("mini").expect("pack");
+        assert_eq!(pack.spec().member_lists().len(), 1);
+    }
+    for (kit, p) in [(&pk, &pp), (&bk, &bp)] {
+        let refused = settings_set(kit, p, "refs", &json!([{"to": 0}, {"to": 77}]))
+            .unwrap()
+            .outcome;
+        assert_eq!(refused.findings[0].code, codes::DANGLING_REFERENCE);
+        assert!(refused.bytes.is_none());
+        let fine = settings_set(kit, p, "refs", &json!([{"to": 0}, {"to": 3}]))
+            .unwrap()
+            .outcome;
+        assert!(fine.applied, "{:?}", fine.findings);
+    }
+}
+
+/// The rows of `rooted`, level 4 named: a delete of row 3 clears the level and fires the effects of the rules.
+fn clearing_prefixed() -> [(Kit, Parsed); 2] {
+    let [a, b] = both_spellings(|f, rec| {
+        f["references"] = json!([{"key": "r.lv", "field": format!("{rec}.level"), "path": "settings.level",
+            "table": "t.rows", "base": 1, "none": [9], "on_delete": "clear", "evidence": "E",
+            "source": ["capture"]}]);
+        f["dependencies"] = json!([{"key": "r.d_level", "record": rec, "field": format!("{rec}.level"),
+            "effects": [{"target": format!("{rec}.mode"), "set": "b", "when": {"op": "eq", "value": 9}}],
+            "evidence": "E", "source": ["capture"]}]);
+    });
+    [named_row_three(a.0, a.1), named_row_three(b.0, b.1)]
+}
+
+#[test]
+fn a_delete_that_clears_a_prefixed_setting_fires_its_effects_below_settings() {
+    let [(pk, pp), (bk, bp)] = clearing_prefixed();
+    let prefixed = channels_delete(&pk, &pp, "t.rows", &[3]).unwrap();
+    let bare = channels_delete(&bk, &bp, "t.rows", &[3]).unwrap();
+    assert!(prefixed.outcome.applied, "{:?}", prefixed.outcome.findings);
+    let doc = prefixed.outcome.document.clone().expect("a document");
+    assert_eq!(doc["settings"]["level"], json!(9));
+    assert_eq!(doc["settings"]["mode"], json!("b"));
+    assert!(doc.get("mode").is_none() && doc.get("level").is_none());
+    assert_eq!(
+        serde_json::to_value(&prefixed.effects).unwrap(),
+        json!([{"target": "mode", "action": "set", "old": "a", "new": "b", "cause": "level"}])
+    );
+    assert_eq!(
+        serde_json::to_value(&prefixed.effects).unwrap(),
+        serde_json::to_value(&bare.effects).unwrap()
+    );
+    assert_eq!(prefixed.outcome.document, bare.outcome.document);
+    assert_eq!(prefixed.outcome.bytes, bare.outcome.bytes);
+}
+
+/// The rows of `tagged_with` with the doc_keys `settings.freq` and `settings.mode` (`prefix` is `settings.`) or the
+/// bare ones: a table record keeps the full doc_key.
+fn rows_with_keys(prefix: &str) -> (Kit, Parsed) {
+    let mut files = mini::files();
+    // the conversion rules name the doc_keys of the rows
+    files.retain(|(name, _)| *name != "conversion.json");
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    f["tables"] = json!([{"key": "t.rows", "path": "rows", "record": "mini.row", "identity": "position",
+        "evidence": "E", "source": ["capture"]}]);
+    for field in f["fields"].as_array_mut().unwrap() {
+        let key = field["key"].as_str().unwrap().to_owned();
+        if key == "mini.row.freq" || key == "mini.row.mode" {
+            let doc = field["doc_key"].as_str().unwrap().to_owned();
+            field["doc_key"] = json!(format!("{prefix}{doc}"));
+        }
+    }
+    f["dependencies"] = json!([
+        {"key": "d.freq", "record": "mini.row", "field": "mini.row.freq",
+            "condition": {"field": "mini.row.mode", "op": "eq", "value": "a"},
+            "evidence": "E", "source": ["capture"]},
+        {"key": "d.tag", "record": "mini.row", "field": "mini.row.tag",
+            "effects": [{"target": "mini.row.freq", "set": 3000, "when": {"op": "eq", "value": "d"}}],
+            "evidence": "E", "source": ["capture"]}
+    ]);
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    let rows = [(0, 0, b'p'), (1, 1, b'q'), (2, 0, b'r'), (3, 2, b's')];
+    let parsed = kit
+        .parse(&mini::image("M1", rows, [0x5A; 4]))
+        .expect("parses");
+    (kit, parsed)
+}
+
+#[test]
+fn a_table_row_with_prefixed_doc_keys_behaves_as_with_bare_ones() {
+    let (pk, pp) = rows_with_keys("settings.");
+    let (bk, bp) = rows_with_keys("");
+    let prefixed = |v: Value| json!({ "settings.freq": v });
+    // row 1 has the mode b: its freq is locked
+    let locked = channels_set(&pk, &pp, "t.rows", 1, &prefixed(json!(9))).unwrap();
+    let want = channels_set(&bk, &bp, "t.rows", 1, &json!({"freq": 9})).unwrap();
+    assert!(!locked.outcome.applied);
+    assert_eq!(locked.outcome.findings[0].code, codes::FIELD_NOT_EDITABLE);
+    assert_eq!(want.outcome.findings[0].code, codes::FIELD_NOT_EDITABLE);
+    // row 0 has the mode a: the declared effect of the tag fires on the row field
+    let fired = channels_set(&pk, &pp, "t.rows", 0, &json!({"tag": "d"})).unwrap();
+    let want = channels_set(&bk, &bp, "t.rows", 0, &json!({"tag": "d"})).unwrap();
+    assert!(fired.outcome.applied, "{:?}", fired.outcome.findings);
+    assert_eq!(fired.effects.len(), 1);
+    assert_eq!(fired.effects[0].target, "settings.freq");
+    assert_eq!(want.effects[0].target, "freq");
+    assert_eq!(fired.outcome.bytes, want.outcome.bytes);
+    let got = channels_get(&pk, &pp, "t.rows").unwrap();
+    let slots = |g: &ChannelsGet| g.locked.iter().map(|l| l.slot).collect::<Vec<_>>();
+    assert_eq!(slots(&got), [1, 3]);
+    assert_eq!(slots(&channels_get(&bk, &bp, "t.rows").unwrap()), [1, 3]);
+}
+
+/// The mini dictionary with a settings record: the tag field `mini.cfg.mode` has the doc_key `mode_key`, and the
+/// setting `to` names a row of `t.items` under the tag value 0.
+fn tagged_setting_spec(mode_key: &str) -> &'static rigpack_spec::Spec {
+    let mut files = mini::files();
+    files.retain(|(name, _)| *name != "conversion.json");
+    let f = &mut files[0].1;
+    f["schema_version"] = json!("1.2.0");
+    let marked = |mut v: Value| {
+        v["evidence"] = json!("E");
+        v["source"] = json!(["capture"]);
+        v
+    };
+    f["records"]
+        .as_array_mut()
+        .unwrap()
+        .push(marked(json!({"key": "mini.cfg", "name": "R", "size": 2})));
+    f["fields"].as_array_mut().unwrap().extend([
+        marked(json!({"key": "mini.cfg.mode", "record": "mini.cfg", "offset": 0, "size": 1, "type": "u8",
+            "kind": "decoded", "doc_key": mode_key})),
+        marked(json!({"key": "mini.cfg.to", "record": "mini.cfg", "offset": 1, "size": 1, "type": "u8",
+            "kind": "decoded", "doc_key": "settings.to"})),
+    ]);
+    f["tables"] = json!([marked(
+        json!({"key": "t.items", "path": "items", "record": "mini.row", "identity": "position"})
+    )]);
+    f["references"] = json!([marked(
+        json!({"key": "r.to", "field": "mini.cfg.to", "path": "settings.to",
+        "table": "t.items", "base": 1, "none": [0], "on_delete": "refuse",
+        "tag": {"field": "mini.cfg.mode", "value": 0}})
+    )]);
+    mini::spec(files).expect("the dictionary loads")
+}
+
+/// A tag field is named by its setting name: `settings.mode` and `mode` give the same reference infos and the same
+/// refusal of a change of the tag alone (SPEC R21.7).
+#[test]
+fn a_tag_field_is_named_by_its_setting_name() {
+    let mut seen = Vec::new();
+    for key in ["settings.mode", "mode"] {
+        let s = tagged_setting_spec(key);
+        let to = s.field("mini.cfg.to").unwrap();
+        let infos = reference_infos(s, to, "settings.to").expect("the setting has a reference");
+        assert_eq!(infos[0].tag.as_ref().unwrap().key, "mode", "{key}");
+        let obj = |mode: i64| match json!({"mode": mode, "to": 1}) {
+            Value::Object(m) => m,
+            _ => unreachable!(),
+        };
+        let given = match json!({"mode": 1}) {
+            Value::Object(m) => m,
+            _ => unreachable!(),
+        };
+        let refusal = request_error(tag_needs_target(s, "settings", &obj(0), &obj(1), &given));
+        assert!(
+            refusal.contains("mode") && refusal.contains("to"),
+            "{key}: {refusal}"
+        );
+        seen.push((serde_json::to_value(&infos).unwrap(), refusal));
+    }
+    assert_eq!(seen[0], seen[1]);
+}

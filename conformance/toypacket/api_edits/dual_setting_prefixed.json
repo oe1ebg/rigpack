@@ -1,0 +1,19 @@
+{
+ "base": "files/dual_a.tpd",
+ "call": {
+  "fn": "settings_set",
+  "setting": "squelch",
+  "value": 9
+ },
+ "covers": [
+  "setting-range",
+  "setting-prefixed"
+ ],
+ "description": "The setting squelch has the doc_key settings.squelch: it is set by the name squelch.",
+ "name": "dual_setting_prefixed",
+ "outcome": {
+  "file": "dual_setting_prefixed.tpd",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

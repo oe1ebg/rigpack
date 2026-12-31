@@ -668,7 +668,7 @@ fn unknown_ambiguous_and_contradicting_references_name_the_record_field_and_path
 fn the_edit_api_works_on_the_named_file() {
     use rigpack_codec::edit_api::{channel_lists, channels_get};
     let lists = channel_lists(&KIT, "toypacket").unwrap();
-    assert_eq!(lists.len(), 7);
+    assert_eq!(lists.len(), 8);
     assert!(lists.iter().any(|l| l.list == "tp.groups"));
     let (bytes, _) = named("named_a");
     let parsed = KIT.parse(&bytes).unwrap();

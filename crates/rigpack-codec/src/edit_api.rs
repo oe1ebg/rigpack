@@ -158,7 +158,7 @@ fn reference_infos(spec: &Spec, f: &Field, path: &str) -> Option<Vec<ReferenceIn
             target_key,
             tag: r.tag.as_ref().and_then(|t| {
                 Some(TagInfo {
-                    key: doc_key(&t.field)?,
+                    key: name_of(spec, spec.field(&t.field)?)?.to_string(),
                     value: tag::document_value(spec, &t.field, t.value)?,
                 })
             }),
@@ -529,12 +529,20 @@ fn is_seed(spec: &Spec, f: &Field) -> bool {
     spec.masks.iter().any(|m| m.seed == f.key)
 }
 
+/// The name of a field in the document: its doc_key without a leading `settings.` for a field of a settings record,
+/// the full doc_key for any other field (ADR 0057). `settings.level` and `level` name the same setting `level`;
+/// `settings.audio.level` and `audio.level` name `audio.level`.
+pub(crate) fn name_of<'a>(spec: &Spec, f: &'a Field) -> Option<&'a str> {
+    spec.doc_name(f)
+}
+
 /// The field of the document's `settings` section named `key`.
 pub(crate) fn setting_field<'a>(spec: &'a Spec, key: &str) -> Option<&'a Field> {
     let table_records: Vec<&str> = spec.tables.iter().map(|t| t.record.as_str()).collect();
-    let mut hits = spec.fields.iter().filter(|f| {
-        f.doc_key.as_deref() == Some(key) && !table_records.contains(&f.record.as_str())
-    });
+    let mut hits = spec
+        .fields
+        .iter()
+        .filter(|f| name_of(spec, f) == Some(key) && !table_records.contains(&f.record.as_str()));
     let first = hits.next()?;
     let own = |f: &&Field| f.record.rsplit('.').next() == Some("settings");
     Some(
@@ -656,7 +664,7 @@ fn not_editable(
         };
         let at = spec
             .fields_of(record)
-            .find(|f| f.doc_key.as_deref() == Some(k.as_str()))
+            .find(|f| name_of(spec, f) == Some(k.as_str()))
             .and_then(|f| loc.field(record, element, f.offset))
             .unwrap_or((0, String::new()));
         let mut fi = finding(
@@ -725,7 +733,7 @@ fn dangling(
     for (k, v) in values {
         let Some(f) = spec
             .fields_of(record)
-            .find(|f| f.doc_key.as_deref() == Some(k.as_str()))
+            .find(|f| name_of(spec, f) == Some(k.as_str()))
         else {
             continue;
         };
@@ -780,7 +788,7 @@ fn dangling(
                 // the encoder must never see a tag without its target: one that keeps missing keys would write 0
                 let given = get_path(m, target).filter(|v| !v.is_null());
                 if let (Some(t), None) = (&l.reference.tag, given) {
-                    let tag_key = spec.field(&t.field).and_then(|f| f.doc_key.as_deref());
+                    let tag_key = spec.field(&t.field).and_then(|f| name_of(spec, f));
                     return Err(request(format!(
                         "{here}: a member with the tag field {} needs the target field {target}",
                         tag_key.unwrap_or_default()
@@ -816,8 +824,8 @@ fn tag_needs_target(
             continue;
         };
         let (Some(tag_key), Some(target)) = (
-            spec.field(&t.field).and_then(|f| f.doc_key.as_deref()),
-            spec.field(&r.field).and_then(|f| f.doc_key.as_deref()),
+            spec.field(&t.field).and_then(|f| name_of(spec, f)),
+            spec.field(&r.field).and_then(|f| name_of(spec, f)),
         ) else {
             continue;
         };
@@ -2019,7 +2027,8 @@ fn clearing_effects(
         let Some(f) = spec.field(&r.field) else {
             continue;
         };
-        let Some(key) = f.doc_key.as_deref() else {
+        // the name in the document: a setting is a key below `settings`, whichever way the dictionary spells it
+        let Some(key) = name_of(spec, f) else {
             continue;
         };
         let Some(&none) = r.none.first() else {
@@ -2104,14 +2113,14 @@ pub fn settings_get(kit: &Kit, parsed: &Parsed, setting: Option<&str>) -> Result
     let mut settings = Vec::new();
     let mut seen = BTreeSet::new();
     for f in &spec.fields {
-        let Some(k) = f.doc_key.as_deref() else {
+        let Some(k) = name_of(spec, f) else {
             continue;
         };
         // the seed of a masked field is file bookkeeping, never a setting
         if is_seed(spec, f) {
             continue;
         }
-        let Some(value) = section.and_then(|s| s.get(k)) else {
+        let Some(value) = section.and_then(|s| held(s, k)) else {
             continue;
         };
         if setting_field(spec, k).map(|g| g.key.as_str()) != Some(f.key.as_str())
@@ -2123,6 +2132,7 @@ pub fn settings_get(kit: &Kit, parsed: &Parsed, setting: Option<&str>) -> Result
             continue;
         }
         let mut info = field_info(spec, f, &derived);
+        info.key = k.to_owned();
         info.references = reference_infos(spec, f, &format!("settings.{k}"));
         if let Some(b) = section.and_then(|s| dependencies::blocked_by(spec, &f.record, k, s)) {
             if info.editable {
@@ -2159,7 +2169,7 @@ pub fn settings_set(
     let doc = parsed.export(ExportOptions::default())?;
     let old = doc
         .get("settings")
-        .and_then(|s| s.get(setting))
+        .and_then(|s| dotted(s, setting))
         .cloned()
         .ok_or_else(|| request(format!("unknown setting {setting:?}")))?;
     let f = setting_field(spec, setting)
@@ -2205,7 +2215,7 @@ pub fn settings_set(
         set_path(&mut resulting, &a.target, a.new.clone());
         let tagged = spec
             .fields_of(&f.record)
-            .filter(|f| f.doc_key.as_deref() == Some(a.target.as_str()))
+            .filter(|f| name_of(spec, f) == Some(a.target.as_str()))
             .any(|f| {
                 spec.references
                     .iter()
@@ -2226,7 +2236,7 @@ pub fn settings_set(
     let mut effects = Vec::new();
     if let Some(Value::Object(s)) = next.get_mut("settings") {
         let current = s.clone();
-        s.insert(setting.to_owned(), value.clone());
+        set_path(s, setting, value.clone());
         if old != *value {
             // a changed setting whose condition does not hold on the resulting section is refused
             let locked = not_editable(
@@ -2256,7 +2266,7 @@ pub fn settings_set(
         .document
         .as_ref()
         .filter(|_| is_member_list(spec, f))
-        .and_then(|d| d.get("settings")?.get(setting))
+        .and_then(|d| dotted(d.get("settings")?, setting))
         .cloned();
     let mut done = result(effects, outcome);
     if let Some(v) = held {

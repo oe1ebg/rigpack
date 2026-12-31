@@ -1240,6 +1240,32 @@ fn every_rule_of_the_edit_sections_is_checked_and_the_refusal_names_the_key() {
     }
 }
 
+/// A reference path ends with the whole doc_key of a settings field (ADR 0057), but a field of a table record keeps
+/// the rule of the last segment: its prefixed doc_key is no path end.
+#[test]
+fn the_settings_prefix_counts_for_a_settings_field_only() {
+    // a settings field: the prefixed and the bare doc_key give the same result
+    for key in ["settings.count", "count"] {
+        let files = with(with_rules(), "fields.json", |f| {
+            f["fields"][3]["doc_key"] = json!(key);
+            f["references"][0]["path"] = json!("settings.count");
+        });
+        assert!(build(files).is_ok(), "{key}");
+    }
+    // a field of a table record: the full doc_key is not the last segment of the path
+    let table_row = |key: &str, path: &str| {
+        err(build(with(with_rules(), "fields.json", |f| {
+            f["fields"][4]["doc_key"] = json!(key);
+            f["tables"][0]["sort"]["key"] = json!(key);
+            f["references"][0] = marks(json!({
+                "key": "demo.r_count", "field": "demo.item.v", "path": path, "table": "demo.items",
+                "none": [255], "on_delete": "clear"}));
+        })))
+    };
+    let e = table_row("settings.v", "items.*.settings.v");
+    assert!(e.contains("last segment of path"), "{e}");
+}
+
 #[test]
 fn a_field_with_a_default_and_a_default_param_or_a_bad_fill_is_refused() {
     let both = with(demo(), "fields.json", |f| {

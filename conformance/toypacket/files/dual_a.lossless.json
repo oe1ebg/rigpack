@@ -1,0 +1,41 @@
+{
+ "header": {
+  "magic": "TPDL",
+  "model": "TP1A"
+ },
+ "home": [
+  {
+   "index": 0,
+   "name": "Hom",
+   "step": 5
+  }
+ ],
+ "layout": "main",
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "rows": [
+  {
+   "index": 0,
+   "name": "Aaa",
+   "step": 10
+  },
+  {
+   "index": 1,
+   "name": "Bbb",
+   "step": 20
+  }
+ ],
+ "settings": {
+  "audio": {
+   "level": 1
+  },
+  "squelch": 6
+ },
+ "source": {
+  "file": {
+   "sha256": "f482dddbf37515a2a0f52a2842d61dd5af9ef689a83c6a82a4f62272a383c361",
+   "size": 30
+  },
+  "format": "tp_dual"
+ }
+}

@@ -376,7 +376,74 @@ fn last_segment(path: &str) -> &str {
     path.rsplit('.').next().unwrap_or(path)
 }
 
+/// Whether the doc_key of a field of a settings record ends a document path: it is the last segment, or the whole
+/// path, or its end after a dot. A doc_key `settings.audio.level` is the whole path of the setting `audio.level`
+/// (ADR 0057).
+fn ends_path(doc_key: &str, path: &str) -> bool {
+    doc_key == last_segment(path) || path == doc_key || path.ends_with(&format!(".{doc_key}"))
+}
+
 impl Spec {
+    /// The records that are not settings records: the record of a table, the record of a region with a `count`, a
+    /// record that a field with a doc_key holds (as `element` or as a union case), and each record inline in one of
+    /// these. Computed once when the spec is built (ADR 0057).
+    pub(crate) fn compute_non_settings(&self) -> HashSet<String> {
+        let roots = self
+            .tables
+            .iter()
+            .map(|t| t.record.as_str())
+            .chain(
+                self.regions
+                    .iter()
+                    .filter(|r| r.count.is_some())
+                    .filter_map(|r| r.record.as_deref()),
+            )
+            .chain(
+                self.fields
+                    .iter()
+                    .filter(|f| f.doc_key.is_some())
+                    .flat_map(|f| {
+                        f.element.as_deref().into_iter().chain(
+                            f.union
+                                .iter()
+                                .flat_map(|u| u.cases.iter().map(|c| c.record.as_str())),
+                        )
+                    }),
+            );
+        roots
+            .flat_map(|r| self.inline_records(r))
+            .map(|(r, _)| r.to_string())
+            .collect()
+    }
+
+    /// Whether the fields of `record` are settings: the record is not in the set that was computed when the spec was
+    /// built. Only the doc_keys of such fields lose a leading `settings.` (ADR 0057).
+    pub fn is_settings_record(&self, record: &str) -> bool {
+        !self.non_settings.contains(record)
+    }
+
+    /// The name of the field in the document: for a field of a settings record, its doc_key without a leading
+    /// `settings.`; for any other field, its full doc_key (ADR 0057).
+    pub fn doc_name<'a>(&self, f: &'a Field) -> Option<&'a str> {
+        let k = f.doc_key.as_deref()?;
+        Some(match k.strip_prefix("settings.") {
+            Some(rest) if self.is_settings_record(&f.record) => rest,
+            _ => k,
+        })
+    }
+
+    /// Whether the doc_key of the field `f` ends the document path `path`. A field of a table record ends it only as
+    /// its last segment.
+    fn field_ends_path(&self, f: &Field, path: &str) -> bool {
+        f.doc_key.as_deref().is_some_and(|k| {
+            if self.is_settings_record(&f.record) {
+                ends_path(k, path)
+            } else {
+                k == last_segment(path)
+            }
+        })
+    }
+
     /// The semantic checks of `tables`, `references` and `derived`.
     pub(crate) fn check_edit_rules(&self) -> Result<()> {
         let mut seen: HashSet<&str> = HashSet::new();
@@ -453,7 +520,7 @@ impl Spec {
             if t.identity == Identity::Slot {
                 return bad("a slot table takes no capacity: its number of slots is the capacity");
             }
-            if self.has_stored_count(&t.record) {
+            if self.has_own_stored_count(t) {
                 return bad("a list that is stored with a count takes no capacity");
             }
             if let Capacity::PerModel(list) = c {
@@ -701,7 +768,7 @@ impl Spec {
                             .iter()
                             .any(|(r, _)| *r == f.record.as_str())
                     })
-                    && holder.doc_key.as_deref() == Some(last_segment(list))
+                    && self.field_ends_path(holder, list)
                 {
                     out.push(MemberList {
                         field: holder,
@@ -786,6 +853,26 @@ impl Spec {
             .unwrap_or((field.record.as_str(), field.offset))
     }
 
+    /// Whether the list of the table `t` is stored with a count that the table owns. A count is owned when a layout
+    /// has it at the table's own place, or when no layout is open (below) and a record field or region has it. In a
+    /// layout that stores the record at several places with different counts and where the path selects none, no place
+    /// is the table's own: that layout is open, and the pack may declare a capacity (ADR 0057).
+    fn has_own_stored_count(&self, t: &TableDef) -> bool {
+        let layouts = || {
+            self.formats
+                .iter()
+                .flat_map(|f| f.layouts.iter().map(move |l| (&f.key, &l.name)))
+        };
+        if layouts().any(|(f, l)| self.stored_count_of_table(f, l, t).is_some()) {
+            return true;
+        }
+        let open = layouts().any(|(f, l)| {
+            let places = self.places(f, l, &t.record);
+            places.len() > 1 && places.iter().any(|p| p.count.is_some())
+        });
+        !open && self.has_stored_count(&t.record)
+    }
+
     /// Whether any layout stores the list of `record` with a count, in a region or in a counted record field.
     fn has_stored_count(&self, record: &str) -> bool {
         self.regions
@@ -795,13 +882,6 @@ impl Spec {
                 .fields
                 .iter()
                 .any(|f| f.element.as_deref() == Some(record) && f.count.is_some())
-            || self.formats.iter().any(|f| {
-                f.layouts.iter().any(|l| {
-                    self.places(&f.key, &l.name, record)
-                        .iter()
-                        .any(|p| p.count.is_some())
-                })
-            })
     }
 
     /// The places of the list of `record` in one layout. A record that another record holds once has the count of
@@ -853,6 +933,11 @@ impl Spec {
     /// The places of `places` that are the list of the table `t`: the field whose document path is the table's path,
     /// else the regions of the record, else every place.
     fn places_of_table<'a>(&self, places: Vec<Place<'a>>, t: &TableDef) -> Vec<Place<'a>> {
+        self.select_places(places, t).0
+    }
+
+    /// [`Spec::places_of_table`], and whether the table path selected them (`true`) or the fallback did.
+    fn select_places<'a>(&self, places: Vec<Place<'a>>, t: &TableDef) -> (Vec<Place<'a>>, bool) {
         let path: Vec<&str> = t.path.split('.').filter(|s| *s != "*").collect();
         let at_path = |p: &Place| {
             if p.chain.is_empty() {
@@ -868,14 +953,15 @@ impl Spec {
                 head.chain(p.chain.iter().copied()).eq(path.iter().copied())
             })
         };
-        for keep in [&at_path as &dyn Fn(&Place) -> bool, &|p: &Place| {
-            p.chain.is_empty()
-        }] {
+        for (by_path, keep) in [
+            (true, &at_path as &dyn Fn(&Place) -> bool),
+            (false, &|p: &Place| p.chain.is_empty()),
+        ] {
             if places.iter().any(keep) {
-                return places.into_iter().filter(|p| keep(p)).collect();
+                return (places.into_iter().filter(|p| keep(p)).collect(), by_path);
             }
         }
-        places
+        (places, false)
     }
 
     /// The count that `layout` of `format` stores the list of `record` with, from the dictionary's regions: the
@@ -887,12 +973,15 @@ impl Spec {
             .min()
     }
 
-    /// The count that `layout` of `format` stores the list of the table `t` with: that of the table's own place.
+    /// The count that `layout` of `format` stores the list of the table `t` with: that of the table's own place. When
+    /// the table path selects no place and more than one place is left, no place is the table's own and the count is
+    /// known only if all of them have the same one (ADR 0057).
     pub fn stored_count_of_table(&self, format: &str, layout: &str, t: &TableDef) -> Option<usize> {
-        self.places_of_table(self.places(format, layout, &t.record), t)
-            .into_iter()
-            .filter_map(|p| p.count)
-            .min()
+        let (places, by_path) = self.select_places(self.places(format, layout, &t.record), t);
+        if by_path {
+            return places.into_iter().filter_map(|p| p.count).min();
+        }
+        common_count(places.into_iter())
     }
 
     /// The count of the list of `record` when every layout that places it stores it with the same count.
@@ -922,7 +1011,7 @@ impl Spec {
         if !(is_bitmap || f.ty == "bits" || is_integer_type(&f.ty)) {
             return bad("the field is neither an integer nor a bitmap");
         }
-        if f.doc_key.as_deref() != Some(last_segment(&r.path)) {
+        if !self.field_ends_path(f, &r.path) {
             return bad("the doc_key of the field is not the last segment of path");
         }
         let Some(t) = self.table(&r.table) else {
@@ -1094,7 +1183,11 @@ impl Spec {
         };
         if d.kind != DerivedKind::ClassBitmap {
             need(&d.target, "target")?;
-            if f.doc_key.as_deref() != d.target.as_deref().map(last_segment) {
+            let ends = match (f.doc_key.as_deref(), d.target.as_deref()) {
+                (Some(_), Some(t)) => self.field_ends_path(f, t),
+                (k, t) => k == t,
+            };
+            if !ends {
                 return bad("the doc_key of the field is not the last segment of target");
             }
         }
