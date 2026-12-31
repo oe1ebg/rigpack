@@ -1289,7 +1289,10 @@ pub fn channels_set(
 
     // a slot that names no live entry creates one
     if slot < 0 {
-        return Err(request(format!("list {list}: the slot is negative")));
+        return Err(match &t.id_key {
+            Some(k) => id_key_refusal(list, slot, k, "is negative"),
+            None => request(format!("list {list}: the slot is negative")),
+        });
     }
     let len = all.len();
     let (at, element, id) = match t.identity {
