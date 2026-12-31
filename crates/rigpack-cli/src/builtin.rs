@@ -149,6 +149,17 @@ static CONVERT: CommandSpec = CommandSpec {
             "A parameter of the defaults, KEY=VALUE",
         )
         .repeatable(),
+        ArgSpec::option(
+            "option",
+            ValueType::Text,
+            "An option of the pack, NAME=VALUE",
+        )
+        .repeatable(),
+        ArgSpec::option(
+            "rule",
+            ValueType::Text,
+            "The key of the conversion rule to run",
+        ),
         ArgSpec::flag("force", "Write even when the check finds an error"),
     ],
     rest: false,

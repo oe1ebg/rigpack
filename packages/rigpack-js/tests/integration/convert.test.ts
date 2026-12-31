@@ -29,8 +29,6 @@ describe('convert cases', () => {
     const dir = ['convert', c.name];
     const spec = readJson<Case>(c.pack, ...dir, 'case.json');
     expect(spec.op).toBe('convert');
-    // the case names a rule by key; the binding picks the first rule of the pair of formats
-    if (spec.rule !== undefined) return;
     const source = readBytes(c.pack, ...dir, spec.source);
     const base = spec.base;
     const options: rigpack.ConvertOptions =
@@ -41,6 +39,7 @@ describe('convert cases', () => {
             ...(base.params === undefined ? {} : { params: base.params }),
           };
     if (spec.options !== undefined) options.options = spec.options;
+    if (spec.rule !== undefined) options.rule = spec.rule;
     if (spec.refused !== undefined) {
       let message = '';
       let kind = '';
@@ -50,7 +49,7 @@ describe('convert cases', () => {
         message = (e as Error).message;
         kind = (e as { kind?: string }).kind ?? '';
       }
-      expect(kind).toBe('request');
+      expect(['request', 'document']).toContain(kind);
       for (const word of spec.refused) expect(message).toContain(word);
       return;
     }

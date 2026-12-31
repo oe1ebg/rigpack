@@ -344,7 +344,7 @@ fn source_of(py: Python<'_>, kit: &Kit, arg: &Obj<'_>) -> PyResult<Parsed> {
 /// Convert a document (or a file) to another pack and format. The target is built over a `template` (a file or a
 /// document of the target format) or over the defaults of a `model` (with `params`).
 #[pyfunction]
-#[pyo3(signature = (document, to_pack, to, *, template=None, model=None, params=None, force=false, options=None))]
+#[pyo3(signature = (document, to_pack, to, *, template=None, model=None, params=None, force=false, options=None, rule=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn convert<'py>(
     py: Python<'py>,
@@ -356,6 +356,7 @@ pub fn convert<'py>(
     params: Option<&Obj<'py>>,
     force: bool,
     options: Option<&Obj<'py>>,
+    rule: Option<&str>,
 ) -> PyResult<Obj<'py>> {
     guard(py, || {
         let kit = kit(py)?;
@@ -387,7 +388,7 @@ pub fn convert<'py>(
         };
         let (bytes, notes) = run(
             py,
-            kit.convert_with_options(&source, to_pack, to, None, &base, &given),
+            kit.convert_with_options(&source, to_pack, to, rule, &base, &given),
         )?;
         let facts = convert_json(to_pack, to, &bytes, &notes);
         finish(py, kit, bytes, facts, force)

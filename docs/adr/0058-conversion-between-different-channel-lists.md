@@ -37,7 +37,8 @@ Option 1.
   entries that no mapped entry replaces. The capacity check uses these positions.
 - Over a template, a mapped list replaces the template's list as a whole. A key without a value takes the default of its
   target field with a `defaulted` note, or the conversion is refused and names the field. Without a source list, the
-  template's list stays.
+  template's list stays. The import refuses a list that is shorter than the region count, so the mapped list is padded
+  with default-only entries up to the region count. No entry of the template's list is kept.
 - A constant gives a key that the source does not map. A value from the source replaces it.
 - A calculated integer takes the first source that applies and goes through the target range. No source: a
   `field-missing` note.

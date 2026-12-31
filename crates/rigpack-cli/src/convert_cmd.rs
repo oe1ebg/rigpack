@@ -1,5 +1,5 @@
 //! `convert INPUT --to-pack PACK --to FORMAT -o OUT (--template FILE | --model MODEL [--param KEY=VALUE]...)
-//! [--option NAME=VALUE]... [--force]`.
+//! [--option NAME=VALUE]... [--rule KEY] [--force]`.
 
 use rigpack_codec::notes::convert_json;
 use rigpack_codec::yaml::sniff_document;
@@ -41,6 +41,7 @@ pub(crate) fn convert(call: &mut Call) -> u8 {
     if !known_pack(call, &pack) {
         return NOT_IMPLEMENTED;
     }
+    let rule = call.values.one("rule").map(str::to_owned);
     let template = call.values.one("template").map(str::to_owned);
     let model = call.values.one("model").map(str::to_owned);
     let params = match params(call) {
@@ -68,7 +69,7 @@ pub(crate) fn convert(call: &mut Call) -> u8 {
                 &source,
                 &pack,
                 &format,
-                None,
+                rule.as_deref(),
                 &ConvertBase::Template(&template, &params),
                 &options,
             )
@@ -77,7 +78,7 @@ pub(crate) fn convert(call: &mut Call) -> u8 {
             &source,
             &pack,
             &format,
-            None,
+            rule.as_deref(),
             &ConvertBase::Defaults {
                 model: &model,
                 params: &params,

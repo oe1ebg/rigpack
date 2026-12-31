@@ -996,7 +996,10 @@ fn a_mapped_list_replaces_the_template_list_and_a_missing_key_takes_the_default(
         .collect();
     // the list has a fixed count of 4: the entries after the mapped one hold only defaults
     assert_eq!(&bytes[14..18], &[3, 232, 0, b'.']);
-    assert_eq!(defaulted, ["mini.row.freq", "mini.row.mode", "mini.row.tag"]);
+    assert_eq!(
+        defaulted,
+        ["mini.row.freq", "mini.row.mode", "mini.row.tag"]
+    );
 }
 
 #[test]

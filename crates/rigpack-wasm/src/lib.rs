@@ -179,6 +179,7 @@ pub fn convert(
     params: JsValue,
     force: bool,
     options: JsValue,
+    conversion_key: Option<String>,
 ) -> Result<JsValue, JsValue> {
     let options = pack_options(options)?;
     let document = source_of(&document, "document")?;
@@ -198,6 +199,7 @@ pub fn convert(
         params,
         force,
         options,
+        rule: conversion_key,
     };
     built(run(api::convert(&document, to_pack, to, &convert_options))?)
 }

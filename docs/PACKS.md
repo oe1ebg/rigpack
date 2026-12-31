@@ -249,7 +249,9 @@ Three calls of `rigpack-codec` build a file without reading a radio. They never 
     number at `target_key`. The capacity of the target counts the mapped list. Over a template the mapped list replaces the
     template's list as a whole: a key without a mapped value, constant or fallback takes the default of its target field
     with a `defaulted` note, or the conversion is refused and names the field, and a template value is never used by
-    position. When the source has no such list, the template's list stays. The loader refuses ranges that overlap (in the
+    position. The import refuses a list shorter than the region count, so the mapped list is padded with default-only
+    entries up to that count; no entry of the template's list is kept. When the source has no such list, the
+    template's list stays. The loader refuses ranges that overlap (in the
     source or in the target numbers), two maps for one list, a count below 1 and an unknown `target_key`.
   - `filters` also take `min` and `max` (inclusive integers) or `in` (a list of values); an entry whose value fails the
     check or is missing is dropped. The checks run in the order of the rule and the first one that fails gives the one

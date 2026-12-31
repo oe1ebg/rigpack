@@ -103,13 +103,15 @@ export interface ConvertOptions extends ContractConvertOptions {
   params?: Record<string, unknown>;
   /** Build despite errors in the built file. */
   force?: boolean;
+  /** The key of the conversion rule to run; default: the first rule between the two formats. */
+  rule?: string;
 }
 
 // ADR 0024: the option names that the dictionary does not list as optional arguments but that the binding accepts beside
 // them. The generated table (FUNCTION_OPTIONS) has the dictionary's own names.
 const EXTRA_OPTIONS: Readonly<Record<string, readonly string[]>> = {
   build: ['template', 'to'],
-  convert: ['template', 'model', 'params', 'force'],
+  convert: ['template', 'model', 'params', 'force', 'rule'],
 };
 
 function bytesArg(value: unknown, what: string): Uint8Array {
@@ -257,6 +259,7 @@ export function convert(
       params,
       flag(o.force, 'force'),
       packOptions(o.options),
+      optionalText(o.rule, 'rule'),
     ) as BuiltFile<ConvertResult>;
   });
 }

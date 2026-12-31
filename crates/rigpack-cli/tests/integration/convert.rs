@@ -58,13 +58,24 @@ fn every_convert_case_writes_the_expected_bytes_and_notes() {
                 "--model".into(),
                 defaults["model"].as_str().unwrap().to_owned(),
             ]);
-            for (k, v) in defaults["params"].as_object().unwrap() {
+            for (k, v) in defaults["params"].as_object().into_iter().flatten() {
                 let v = v
                     .as_str()
                     .map(str::to_owned)
                     .unwrap_or_else(|| v.to_string());
                 args.extend(["--param".into(), format!("{k}={v}")]);
             }
+        }
+        for (k, v) in spec
+            .get("options")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            args.extend(["--option".into(), format!("{k}={}", v.as_str().unwrap())]);
+        }
+        if let Some(rule) = spec.get("rule").and_then(Value::as_str) {
+            args.extend(["--rule".into(), rule.to_owned()]);
         }
         let argv: Vec<&str> = args.iter().map(String::as_str).collect();
         let o = cli(&argv);
