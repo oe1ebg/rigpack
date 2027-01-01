@@ -7,6 +7,6 @@
     "reqs": "cd ../.. && openspec"
   },
   "devDependencies": {
-    "@fission-ai/openspec": "2.4.1"
+    "@fission-ai/openspec": "2.5.0"
   }
 }
