@@ -1104,6 +1104,11 @@ mod numbered_file {
     }
 
     fn kit() -> Kit {
+        kit_with(false)
+    }
+
+    /// The made-up file; `sorted` gives the list a sort rule by its number.
+    fn kit_with(sorted: bool) -> Kit {
         let marked = |mut v: Value| {
             v["evidence"] = json!("E");
             v["source"] = json!(["capture"]);
@@ -1117,7 +1122,7 @@ mod numbered_file {
             v["kind"] = json!("decoded");
             v
         };
-        let fields = json!({
+        let mut fields = json!({
             "schema_version": "1.5.0", "spec_version": "1.0.0",
             "formats": [marked(json!({"key": "num_image", "name": "Numbered", "radio": "NM-1",
                 "layouts": [{"name": "main", "size": 4}]}))],
@@ -1137,6 +1142,9 @@ mod numbered_file {
             "references": [marked(json!({"key": "r.to", "field": "num.head.to", "path": "to",
                 "table": "t.nums", "none": [0], "on_delete": "refuse"}))],
         });
+        if sorted {
+            fields["tables"][0]["sort"] = json!({"key": "slot", "direction": "asc"});
+        }
         let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01",
             "radios": ["NM-1"]});
         let spec = mini::spec(vec![("fields.json", fields), ("version.json", version)])
@@ -1190,5 +1198,50 @@ mod numbered_file {
         assert!(done.outcome.applied);
         assert_eq!(numbers(&done.outcome.document.unwrap()), [0, 1, 2]);
         assert_eq!(done.outcome.bytes.unwrap(), [0, 5, 7, 8]);
+    }
+
+    /// Test A: in a list sorted by its number, an add without a number takes the smallest free number that is no none
+    /// value of a reference. Only the number 1 is in use and the none value is 0, so the add takes 2 and the entry
+    /// stays at its sorted place, after the number 1.
+    #[test]
+    fn a_sorted_add_without_a_number_skips_the_none_value() {
+        let kit = kit_with(true);
+        let parsed = kit.parse(&[0, 0, 7, 0]).unwrap();
+        let done =
+            crate::edit_api::channels_add(&kit, &parsed, "t.nums", &json!({"v": 5}), None).unwrap();
+        assert!(done.outcome.applied, "{:?}", done.outcome.findings);
+        assert_eq!(done.slot, Some(2));
+        assert_eq!(numbers(&done.outcome.document.unwrap()), [1, 2]);
+        assert_eq!(done.outcome.bytes.unwrap(), [0, 0, 7, 5]);
+    }
+
+    /// Test C: a negative number that names no live entry is refused with the range of the list and no bytes.
+    #[test]
+    fn a_set_with_a_negative_number_names_the_list_the_number_and_the_range() {
+        let kit = kit();
+        let parsed = kit.parse(&[0, 0, 7, 8]).unwrap();
+        match crate::edit_api::channels_set(&kit, &parsed, "t.nums", -1, &json!({"v": 5})) {
+            Err(rigpack_spec::Error::Request(m)) => {
+                assert_eq!(m, "list t.nums: number -1 is negative; the range is 0 to 2")
+            }
+            other => panic!("expected a request error, got {other:?}"),
+        }
+    }
+}
+
+/// Test B: two tables name one record and the places have the same count: `channel_lists` reports no capacity for
+/// either table, and the spec gives no common count of the own place. With the guard of `own_places` removed, both
+/// tables would report the count of the places.
+#[test]
+fn channel_lists_of_two_tables_with_the_same_count_report_no_capacity() {
+    let kit = two_places(0, None);
+    let parsed = kit.parse(&two_places_image(0xFF)).unwrap();
+    let (pack, _) = kit.format_of(&parsed).unwrap();
+    let lists = crate::edit_api::channel_lists(&kit, "mini").unwrap();
+    for key in ["t.rows", "t.quick"] {
+        let list = lists.iter().find(|l| l.list == key).expect(key);
+        assert_eq!(list.limits, None, "{key}");
+        let t = pack.spec().table(key).unwrap();
+        assert_eq!(pack.spec().common_stored_count_of_table(t), None, "{key}");
     }
 }
