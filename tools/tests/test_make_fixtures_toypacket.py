@@ -932,6 +932,32 @@ def test_the_dual_cases_change_only_the_places_that_the_edit_names(files):
     assert refused['outcome']['kind'] == 'refused' and refused['outcome']['findings'][0]['offset'] == 9
 
 
+def test_the_numbered_file_has_six_places_and_stores_no_number(files):
+    """ADR 0059: TPNQ, the model, the picked number, six places of a label and a frequency; an unused place is zeros."""
+    model, pick, places = tp.NUMBERED_FIXTURES['numbered_a']
+    data = files['toypacket/files/numbered_a.tpq']
+    assert len(data) == 45 and data[:8] == b'TPNQ' + model.encode() and data[8] == pick
+    assert data[9:15] == b'P001' + (100).to_bytes(2, 'little') and data[15:21] == b'P002' + (200).to_bytes(2, 'little')
+    assert data[21:33] == bytes(12) and data[33:39] == b'P005' + (500).to_bytes(2, 'little') and data[39:] == bytes(6)
+    plain = json.loads(files['toypacket/files/numbered_a.plain.json'])
+    assert [(e['slot'], e['label']) for e in plain['entries']] == [(1, 'P001'), (2, 'P002'), (5, 'P005')]
+    assert 'toypacket/files/numbered_a.secrets.json' not in files
+    assert tp.numbered_bytes(model, pick, places) == data
+
+
+def test_the_numbered_cases_place_an_entry_by_its_number(files):
+    base = files['toypacket/files/numbered_a.tpq']
+    added = files['toypacket/api_edits/numbered_add_at.tpq']
+    assert added[:21] == base[:21] and added[21:27] == bytes(6)
+    assert added[27:33] == b'P004' + (400).to_bytes(2, 'little') and added[33:] == base[33:]
+    assert files['toypacket/api_edits/numbered_add_value.tpq'] == added
+    assert files['toypacket/edits/numbered_edit_add.tpq'] == added
+    refused = json.loads(files['toypacket/api_edits/numbered_move.json'])
+    assert refused['outcome'] == {'kind': 'error', 'error': 'request'}
+    deleted = files['toypacket/api_edits/numbered_delete.tpq']
+    assert deleted[15:21] == bytes(6) and deleted[8] == 5 and deleted[33:39] == base[33:39]
+
+
 def test_the_masking_functions_match_hand_computed_vectors_and_are_their_own_inverse():
     """F37: xor_repeat repeats the seed; xor_lcg32 steps state * 1664525 + 1013904223 and takes the top byte."""
     assert tp.mask_repeat(bytes([0x11, 0x22, 0x33]), bytes([0xAA] * 8)) == bytes.fromhex('bb8899bb8899bb88')

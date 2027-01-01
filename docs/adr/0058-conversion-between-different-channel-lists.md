@@ -15,7 +15,9 @@ this. The kit has to run them, and a conversion has to take the options of the t
 - A conversion never refuses without a reason and never drops an entry without a note.
 - A value of a source never reaches a note of a secret field.
 - The mapped list is the truth of the target: no value of a template entry may appear in it by position.
-- A rule that is valid under schema 1.0.0 converts as before.
+- A rule that is valid under schema 1.0.0 converts as before, except for the rounding and limit rule of R5.19: a number
+  that a mapping or a calculated value writes is a step of the target field and inside its range, under every schema
+  version.
 - The kit holds no radio facts: rules are pack data.
 
 ## Considered options

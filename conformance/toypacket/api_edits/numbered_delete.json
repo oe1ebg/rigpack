@@ -1,0 +1,21 @@
+{
+ "base": "files/numbered_a.tpq",
+ "call": {
+  "fn": "channels_delete",
+  "list": "tp.numbered",
+  "slots": [
+   2
+  ]
+ },
+ "covers": [
+  "delete",
+  "id-key"
+ ],
+ "description": "A delete of 2 keeps the numbers of the others: the setting that names 5 still holds 5.",
+ "name": "numbered_delete",
+ "outcome": {
+  "file": "numbered_delete.tpq",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

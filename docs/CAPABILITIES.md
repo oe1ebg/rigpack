@@ -161,6 +161,8 @@ Not built, see `docs/UI-EDITOR.md` section 6: N4 waits for F48.
 | N17 | A new entry shows its defaults, including preset references | one | F19 | #350 |
 | N18 | Export and import name the fields that the chosen form cannot carry | one | F18 | #352 |
 
+A list whose places the format numbers (ADR 0059) needs no new row: the edit functions add, duplicate and delete an entry by its number, a reference holds the number, and the capacity is the size of the number range.
+
 Open points, not answered here:
 
 - N3: it is not known for each collection whether the member order has a meaning, and no dictionary property declares it.

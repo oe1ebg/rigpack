@@ -79,7 +79,7 @@ fn the_pack_is_valid_and_describes_itself() {
     KIT.validate().unwrap();
     assert_eq!(TOYPACKET.id(), "toypacket");
     assert!(TOYPACKET.display_name().contains("synthetic"));
-    assert_eq!(TOYPACKET.formats().len(), 6);
+    assert_eq!(TOYPACKET.formats().len(), 7);
     assert!(TOYPACKET.field_types().is_empty());
     assert_eq!(TOYPACKET.check_rules().len(), 4);
     assert!(!tp_spec().formats.iter().any(|f| f.key.contains("proto")));
@@ -1566,5 +1566,258 @@ mod dual {
             refused.outcome.findings[0].path.as_deref(),
             Some("settings.audio.level")
         );
+    }
+}
+
+// ------------------------------------------------------------------------------------ the numbered file (ADR 0059)
+
+mod numbered {
+    use super::*;
+    use rigpack_codec::edit::{Edit, EditOutcome};
+    use rigpack_codec::edit_api::{
+        channel_lists, channels_add, channels_delete, channels_duplicate, channels_get,
+        channels_move, channels_set, settings_get,
+    };
+    use rigpack_spec::Error;
+
+    const LIST: &str = "tp.numbered";
+
+    /// A numbered file: the picked number and the places that are used (number, frequency).
+    fn file(pick: u8, places: &[(i64, u16)]) -> Vec<u8> {
+        let mut b = b"TPNQTP1A".to_vec();
+        b.push(pick);
+        for n in 1..=6i64 {
+            match places.iter().find(|(k, _)| *k == n) {
+                Some((_, f)) => {
+                    b.extend(format!("P{n:03}").as_bytes());
+                    b.extend(f.to_le_bytes());
+                }
+                None => b.extend([0; 6]),
+            }
+        }
+        b
+    }
+
+    fn parsed(places: &[(i64, u16)]) -> Parsed {
+        KIT.parse(&file(5, places)).unwrap()
+    }
+
+    fn base() -> Parsed {
+        parsed(&[(1, 100), (2, 200), (5, 500)])
+    }
+
+    fn numbers(doc: &Value) -> Vec<i64> {
+        doc["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["slot"].as_i64().unwrap())
+            .collect()
+    }
+
+    fn is_request<T: std::fmt::Debug>(r: rigpack_codec::Result<T>) -> String {
+        match r {
+            Err(Error::Request(m)) => m,
+            other => panic!("expected a request error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_file_gives_each_entry_its_number_and_rebuilds_byte_for_byte() {
+        let bytes = file(5, &[(1, 100), (2, 200), (5, 500)]);
+        let p = KIT.parse(&bytes).unwrap();
+        assert_eq!(KIT.build(&p).unwrap(), bytes);
+        let d = plain(&p);
+        assert_eq!(numbers(&d), [1, 2, 5]);
+        assert_eq!(d["entries"][2]["label"], "P005");
+        assert_eq!(d["settings"]["pick"], 5);
+        // a document entry without a number is refused
+        let mut bad = d.clone();
+        bad["entries"][0].as_object_mut().unwrap().remove("slot");
+        assert!(KIT.import(&bad, &ImportOptions::default()).is_err());
+    }
+
+    #[test]
+    fn an_add_by_its_number_gives_the_label_of_the_number_in_the_returned_document() {
+        let p = base();
+        let done = channels_add(&KIT, &p, LIST, &json!({"freq": 400}), Some(4)).unwrap();
+        assert!(done.outcome.applied);
+        let doc = done.outcome.document.unwrap();
+        assert_eq!(numbers(&doc), [1, 2, 4, 5]);
+        assert_eq!(doc["entries"][2]["label"], "P004");
+        let again = KIT.parse(&done.outcome.bytes.unwrap()).unwrap();
+        assert_eq!(doc, again.export(ExportOptions::default()).unwrap());
+        // the number in the values gives the same file; an add without a number gives 3
+        let by_value =
+            channels_add(&KIT, &p, LIST, &json!({"slot": 4, "freq": 400}), None).unwrap();
+        assert_eq!(by_value.slot, Some(4));
+        let free = channels_add(&KIT, &p, LIST, &json!({"freq": 300}), None).unwrap();
+        assert_eq!(
+            (free.slot, numbers(&free.outcome.document.unwrap())),
+            (Some(3), vec![1, 2, 3, 5])
+        );
+    }
+
+    /// Each refused number gives one request error that names the list, the number and the range. Each place has its
+    /// own assertion: the edit engine (an add that holds the number), the add of the API (the place, a negative place,
+    /// a value that differs from the place) and the set of the API (a value that differs from the slot).
+    #[test]
+    fn a_number_that_is_out_of_range_in_use_or_no_integer_is_a_request_error() {
+        let p = base();
+        let names = |m: &str, n: &str| m.contains(LIST) && m.contains(n) && m.contains("1 to 6");
+        // the engine, through the add of the API: a number out of range, and a number in use
+        for at in [0, 7] {
+            let m = is_request(channels_add(&KIT, &p, LIST, &json!({"freq": 1}), Some(at)));
+            assert!(names(&m, &at.to_string()), "{m}");
+        }
+        let m = is_request(channels_add(&KIT, &p, LIST, &json!({"freq": 1}), Some(5)));
+        assert!(names(&m, "5") && m.contains("in use"), "{m}");
+        // the engine itself
+        let add = |n: i64| {
+            is_request(KIT.edit(
+                &p,
+                &[Edit::Add {
+                    table: LIST.into(),
+                    at: None,
+                    entry: json!({"slot": n, "freq": 1, "label": "x"}),
+                }],
+            ))
+        };
+        let m = add(2);
+        assert!(names(&m, "2") && m.contains("in use"), "{m}");
+        let m = add(9);
+        assert!(names(&m, "9") && m.contains("outside"), "{m}");
+        // a negative place
+        let m = is_request(channels_add(&KIT, &p, LIST, &json!({"freq": 1}), Some(-3)));
+        assert!(names(&m, "-3") && m.contains("negative"), "{m}");
+        // a value under the key that differs from the place, in the add and in the set
+        let m = is_request(channels_add(
+            &KIT,
+            &p,
+            LIST,
+            &json!({"slot": 3, "freq": 1}),
+            Some(4),
+        ));
+        assert!(names(&m, "4") && m.contains("differs"), "{m}");
+        let m = is_request(channels_set(&KIT, &p, LIST, 1, &json!({"slot": 2})));
+        assert!(names(&m, "1") && m.contains("differs"), "{m}");
+        let m = is_request(channels_set(
+            &KIT,
+            &p,
+            LIST,
+            3,
+            &json!({"slot": 2, "freq": 1}),
+        ));
+        assert!(names(&m, "3") && m.contains("differs"), "{m}");
+        for bad in [json!("4"), json!(null), json!(4.5)] {
+            is_request(channels_add(
+                &KIT,
+                &p,
+                LIST,
+                &json!({"slot": bad, "freq": 1}),
+                None,
+            ));
+            is_request(channels_set(
+                &KIT,
+                &p,
+                LIST,
+                3,
+                &json!({"slot": bad, "freq": 1}),
+            ));
+        }
+        let edit = [Edit::Add {
+            table: LIST.into(),
+            at: None,
+            entry: json!({"slot": 4.5, "freq": 1, "label": "x"}),
+        }];
+        is_request(KIT.edit(&p, &edit));
+    }
+
+    #[test]
+    fn a_full_list_gives_table_full_for_an_add_without_a_number_and_a_request_error_for_a_used_one()
+    {
+        let all: Vec<(i64, u16)> = (1..=6).map(|n| (n, n as u16)).collect();
+        let p = parsed(&all);
+        let done = channels_add(&KIT, &p, LIST, &json!({"freq": 9}), None).unwrap();
+        assert!(!done.outcome.applied && done.outcome.bytes.is_none());
+        assert_eq!(done.outcome.findings[0].code, "table-full");
+        is_request(channels_add(&KIT, &p, LIST, &json!({"freq": 9}), Some(3)));
+        assert_eq!(
+            channels_get(&KIT, &p, LIST)
+                .unwrap()
+                .limits
+                .unwrap()
+                .capacity,
+            Some(6)
+        );
+    }
+
+    /// A file cannot store a number outside the range, so a document with one is refused on import. The edit on a
+    /// file with the numbers 1 to 5 gives the free number 6. (The edit on a document that holds an entry outside the
+    /// range is tested in rigpack-codec, where the engine takes any document.)
+    #[test]
+    fn an_entry_outside_the_range_is_no_used_place() {
+        let mut d = plain(&base());
+        d["entries"] = json!((1..=5)
+            .map(|n| json!({"slot": n, "freq": 1}))
+            .chain([json!({"slot": 9, "freq": 1})])
+            .collect::<Vec<_>>());
+        assert!(KIT.import(&d, &ImportOptions::default()).is_err());
+        let EditOutcome::Applied(done) = KIT
+            .edit(
+                &parsed(&[(1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]),
+                &[Edit::Add {
+                    table: LIST.into(),
+                    at: None,
+                    entry: json!({"freq": 6}),
+                }],
+            )
+            .unwrap()
+        else {
+            panic!("number 6 is free");
+        };
+        assert_eq!(numbers(&done.document), [1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn duplicate_delete_set_and_move_follow_the_numbers() {
+        let p = base();
+        let dup = channels_duplicate(&KIT, &p, LIST, 2, Some(6)).unwrap();
+        let doc = dup.outcome.document.unwrap();
+        assert_eq!((dup.slot, numbers(&doc)), (Some(6), vec![1, 2, 5, 6]));
+        assert_eq!(doc["entries"][3]["label"], "P006");
+        let del = channels_delete(&KIT, &p, LIST, &[2]).unwrap();
+        let doc = del.outcome.document.unwrap();
+        assert_eq!(numbers(&doc), [1, 5]);
+        assert_eq!(doc["settings"]["pick"], 5);
+        let set = channels_set(&KIT, &p, LIST, 3, &json!({"freq": 300})).unwrap();
+        let doc = set.outcome.document.unwrap();
+        assert_eq!(numbers(&doc), [1, 2, 3, 5]);
+        assert_eq!(doc["entries"][2]["label"], "P003");
+        is_request(channels_set(&KIT, &p, LIST, 1, &json!({"slot": 2})));
+        is_request(channels_move(&KIT, &p, LIST, 1, 2));
+        let mv = [Edit::Move {
+            table: LIST.into(),
+            from: 0,
+            to: 1,
+        }];
+        is_request(KIT.edit(&p, &mv));
+    }
+
+    #[test]
+    fn the_lists_report_the_size_of_the_range_as_their_capacity() {
+        let lists = channel_lists(&KIT, "toypacket").unwrap();
+        let l = lists.iter().find(|l| l.list == LIST).unwrap();
+        assert_eq!(l.limits.unwrap().capacity, Some(6));
+        let got = channels_get(&KIT, &base(), LIST).unwrap();
+        assert_eq!(
+            got.entries
+                .iter()
+                .map(|e| e["slot"].as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            [1, 2, 5]
+        );
+        let s = settings_get(&KIT, &base(), None).unwrap();
+        assert!(s.settings.iter().any(|f| f.field.key == "pick"));
     }
 }

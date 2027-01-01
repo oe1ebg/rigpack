@@ -1,0 +1,22 @@
+{
+ "base": "files/numbered_a.tpq",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.numbered",
+  "slot": 1,
+  "values": {
+   "slot": 2
+  }
+ },
+ "covers": [
+  "set",
+  "id-key"
+ ],
+ "description": "A set of the entry 1 with the number 2 in the values is refused.",
+ "name": "numbered_set_other_number",
+ "outcome": {
+  "error": "request",
+  "kind": "error"
+ },
+ "schema_version": "1.0.0"
+}

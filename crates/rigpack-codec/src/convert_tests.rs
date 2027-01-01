@@ -1647,3 +1647,436 @@ fn the_last_number_of_a_range_maps_and_the_next_is_outside_also_at_the_ends_of_t
     });
     assert!(convert_defaults(&kit, &src()).is_ok());
 }
+
+/// A kit of the target `mini` and the source pack `mini2`, whose header level field has the given changes, and the
+/// converted bytes and notes of an image whose level byte is `raw`. `edit` changes the rule `from_mini2`.
+fn level_convert(
+    source_level: Value,
+    target_level: Value,
+    raw: u8,
+    edit: impl FnOnce(&mut Value),
+) -> (Vec<u8>, Vec<Note>) {
+    // `edit` changes the rule `from_mini2`
+    let with_level = |change: Value| {
+        mini::edit(mini::files(), "fields.json", |f| {
+            let v = f["fields"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|x| x["key"] == "mini.header.level")
+                .unwrap();
+            for (k, x) in change.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            if change.get("unset_value").is_some() {
+                f["schema_version"] = json!("1.4.0");
+            }
+        })
+    };
+    let target_files = mini::edit(with_level(target_level), "conversion.json", |f| {
+        let i = rule_of(f, "from_mini2");
+        edit(&mut f["rules"][i]);
+        if f["rules"][i].get("calculated").is_some() {
+            f["schema_version"] = json!("1.1.0");
+        }
+    });
+    let p2 = mini::pack("mini2", with_level(source_level));
+    let kit = mini::kit(vec![mini::pack("mini", target_files), p2]);
+    let mut bytes = src();
+    bytes[4] = raw;
+    let f = p2.formats()[0];
+    let source = f.parse(f.detect(&bytes).unwrap(), &bytes).unwrap();
+    let p = params();
+    kit.convert(&source, "mini", "mini_image", &defaults(&p))
+        .unwrap()
+}
+
+fn range_notes(notes: &[Note]) -> Vec<&Note> {
+    notes
+        .iter()
+        .filter(|n| n.code == code::OUT_OF_RANGE && n.path == "header.level")
+        .collect()
+}
+
+fn half() -> Value {
+    json!({"type": "s8", "scale": 0.5, "default": 0, "range": {"min": 0, "max": 100}})
+}
+
+#[test]
+fn a_number_on_a_step_is_kept_and_one_between_two_steps_takes_the_step_at_or_below() {
+    // 10.5 between two fields of scale 0.5, in a rule file that declares schema 1.0.0: kept, no note
+    let (bytes, notes) = level_convert(half(), half(), 21, |_| {});
+    assert_eq!(bytes[4], 21);
+    assert!(range_notes(&notes).is_empty());
+    // to whole steps: 10, one note with 10.5 and 10
+    let (bytes, notes) = level_convert(
+        half(),
+        json!({"default": 0, "range": {"min": 0, "max": 100}}),
+        21,
+        |_| {},
+    );
+    assert_eq!(bytes[4], 10);
+    let n = range_notes(&notes);
+    assert_eq!(n.len(), 1);
+    assert_eq!((&n[0].from, &n[0].to), (&json!(10.5), &json!(10)));
+    assert!(
+        !n[0].text.contains("outside the target range"),
+        "{}",
+        n[0].text
+    );
+    // -2.5 gives -3
+    let (fit_to, _) = fit(
+        &serde_json::from_value(
+            json!({"key": "k", "record": "r", "offset": 0, "size": 1, "type": "s8",
+            "kind": "decoded"}),
+        )
+        .unwrap(),
+        -2.5,
+    );
+    assert_eq!(fit_to, -3.0);
+}
+
+#[test]
+fn a_value_between_steps_follows_the_minimum_the_maximum_and_the_bias() {
+    let tens =
+        |min: i64, max: i64| json!({"scale": 10, "default": 10, "range": {"min": min, "max": max}});
+    let one = |n: &[&Note]| (n[0].from.clone(), n[0].to.clone());
+    // steps of 10, minimum 5: 7 gives 10, one note
+    let (bytes, notes) = level_convert(
+        json!({"range": {"min": 0, "max": 100}}),
+        tens(5, 100),
+        7,
+        |_| {},
+    );
+    assert_eq!(bytes[4], 1);
+    let n = range_notes(&notes);
+    assert_eq!((n.len(), one(&n)), (1, (json!(7), json!(10))));
+    // steps of 10, maximum 25: 30 gives 20, the note holds 30
+    let (bytes, notes) = level_convert(
+        json!({"range": {"min": 0, "max": 100}}),
+        tens(0, 25),
+        30,
+        |_| {},
+    );
+    assert_eq!(bytes[4], 2);
+    let n = range_notes(&notes);
+    assert_eq!((n.len(), one(&n)), (1, (json!(30), json!(20))));
+    // above the maximum and between two steps: one note with the true value
+    let (bytes, notes) = level_convert(
+        json!({"range": {"min": 0, "max": 100}}),
+        tens(0, 25),
+        37,
+        |_| {},
+    );
+    assert_eq!(bytes[4], 2);
+    let n = range_notes(&notes);
+    assert_eq!((n.len(), one(&n)), (1, (json!(37), json!(20))));
+    // scale 5, bias 2: 14 gives 12
+    let biased = json!({"scale": 5, "bias": 2, "default": 2, "range": {"min": 2, "max": 250}});
+    let (bytes, notes) =
+        level_convert(json!({"range": {"min": 0, "max": 100}}), biased, 14, |_| {});
+    assert_eq!(bytes[4], 2);
+    let n = range_notes(&notes);
+    assert_eq!((n.len(), one(&n)), (1, (json!(14), json!(12))));
+}
+
+#[test]
+fn a_calculated_result_between_steps_rounds_down_with_one_note() {
+    let (bytes, notes) = level_convert(
+        json!({"range": {"min": 0, "max": 100}}),
+        json!({"scale": 10, "default": 10, "range": {"min": 0, "max": 100}}),
+        7,
+        |r| {
+            r["fields"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|m| m["to"] != "mini.header.level");
+            r["calculated"] = json!([{"to": "mini.header.level", "to_path": "header.level",
+                "sources": [{"from": "header.level", "plus": 8}]}]);
+        },
+    );
+    // 7 + 8 = 15 gives 10
+    assert_eq!(bytes[4], 1);
+    let n = range_notes(&notes);
+    assert_eq!(n.len(), 1);
+    assert_eq!((&n[0].from, &n[0].to), (&json!(15), &json!(10)));
+}
+
+#[test]
+fn a_secret_note_holds_no_values_and_an_unset_source_gives_the_unset_value() {
+    let (_, notes) = level_convert(
+        json!({"range": {"min": 0, "max": 100}}),
+        json!({"secret": true, "scale": 10, "default": 10, "range": {"min": 0, "max": 100}}),
+        7,
+        |_| {},
+    );
+    let n = range_notes(&notes);
+    assert_eq!(n.len(), 1);
+    assert_eq!((&n[0].from, &n[0].to), (&Value::Null, &Value::Null));
+    assert!(!n[0].text.contains('7'), "{}", n[0].text);
+    // an unset source value gives the unset_value of the target, outside its range, with no note
+    let unset = |extra: Value| {
+        let mut v = json!({"unset_value": 255, "range": {"min": 0, "max": 100}});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        v
+    };
+    let (bytes, notes) = level_convert(
+        unset(json!({})),
+        unset(json!({"scale": 10, "default": 10, "unset_value": 250})),
+        255,
+        |_| {},
+    );
+    assert_eq!(bytes[4], 25);
+    assert!(range_notes(&notes).is_empty());
+}
+
+#[test]
+fn a_number_of_a_pack_type_is_not_rounded() {
+    let f: Field =
+        serde_json::from_value(json!({"key": "k", "record": "r", "offset": 0, "size": 1,
+        "type": "odd", "kind": "decoded", "scale": 10, "range": {"min": 0, "max": 100}}))
+        .unwrap();
+    assert_eq!(fit(&f, 7.5), (7.5, false));
+    assert_eq!(fit(&f, 101.0), (100.0, true));
+    assert_eq!(number_value(11.0), json!(11));
+    assert_eq!(number_value(10.5), json!(10.5));
+}
+
+// ---------------------------------------------------------------------------- fixed entries in new forms (R5.12)
+
+/// A made-up pack whose rows hold a value that a `value_select` field names by the enum of the selected case, and a
+/// field of a pack type (`demo_tone`). The conversion of a file into the same format runs through a rule with fixed
+/// entries that hold these forms, and the tests check the converted values and the built bytes.
+mod typed {
+    use super::*;
+    use crate::detect::Detected;
+    use crate::document::{Document, ImportOptions, Parsed};
+    use crate::field_type::{FieldType, FieldTypes};
+    use crate::format::walker::{At, Codec, EncodeOptions};
+    use crate::format::{decoded_parse, Format};
+    use crate::secrets::Secrets;
+    use crate::testkit::DemoTone;
+    use rigpack_spec::{Error, Spec};
+
+    static TYPES: [&dyn FieldType; 1] = [&DemoTone];
+
+    /// 1 byte level, then two rows of 3 bytes: `v` (selected by `sel`), `sel` and `tone`.
+    const SIZE: usize = 7;
+
+    struct TyFormat {
+        spec: &'static Spec,
+    }
+
+    impl TyFormat {
+        fn codec(&self) -> Codec<'static> {
+            Codec::new(self.spec, FieldTypes::new(&TYPES))
+        }
+    }
+
+    impl Format for TyFormat {
+        fn key(&self) -> &'static str {
+            "ty_image"
+        }
+
+        fn detect(&self, bytes: &[u8]) -> Option<Detected> {
+            (bytes.len() == SIZE).then(|| Detected::new("ty_image", "main", "TY-1", SIZE))
+        }
+
+        fn parse(&self, d: Detected, bytes: &[u8]) -> rigpack_spec::Result<Parsed> {
+            let c = self.codec();
+            let mut head = Map::new();
+            c.decode_record(
+                "ty.head",
+                &bytes[0..1],
+                At::new(0, "ty_image.head"),
+                &mut head,
+            )?;
+            let mut rows = Vec::new();
+            for i in 0..2 {
+                let at = 1 + 3 * i;
+                let mut row = Map::new();
+                c.decode_record(
+                    "ty.row",
+                    &bytes[at..at + 3],
+                    At::new(at, "ty_image.rows"),
+                    &mut row,
+                )?;
+                row.insert("index".into(), i.into());
+                rows.push(Value::Object(row));
+            }
+            let mut doc = Map::new();
+            doc.insert("header".into(), Value::Object(head));
+            doc.insert("rows".into(), Value::Array(rows));
+            Ok(decoded_parse(
+                d,
+                bytes,
+                "ty",
+                doc,
+                Vec::new(),
+                Secrets::new(),
+            ))
+        }
+
+        fn import(
+            &self,
+            doc: &Document,
+            _options: &ImportOptions,
+        ) -> rigpack_spec::Result<Vec<u8>> {
+            let c = self.codec();
+            let mut buf = vec![0u8; SIZE];
+            let head = doc
+                .get("header")
+                .ok_or_else(|| Error::Document("no header".into()))?;
+            c.encode_record("ty.head", head, &mut buf, 0, EncodeOptions::STRICT)?;
+            let rows = doc.get("rows").and_then(Value::as_array);
+            for (i, r) in rows
+                .ok_or_else(|| Error::Document("no rows".into()))?
+                .iter()
+                .enumerate()
+            {
+                c.encode_entry(
+                    "ty.row",
+                    "rows",
+                    i,
+                    r,
+                    &mut buf,
+                    1 + 3 * i,
+                    EncodeOptions::STRICT,
+                )?;
+            }
+            Ok(buf)
+        }
+    }
+
+    struct TyPack {
+        spec: &'static Spec,
+        formats: &'static [&'static dyn Format],
+    }
+
+    impl Pack for TyPack {
+        fn id(&self) -> &'static str {
+            "ty"
+        }
+        fn display_name(&self) -> &'static str {
+            "Typed (test)"
+        }
+        fn spec(&self) -> &'static Spec {
+            self.spec
+        }
+        fn formats(&self) -> &'static [&'static dyn Format] {
+            self.formats
+        }
+        fn field_types(&self) -> &'static [&'static dyn FieldType] {
+            &TYPES
+        }
+    }
+
+    fn kit(fixed: Value) -> crate::pack::Kit {
+        let marked = |mut v: Value| {
+            v["evidence"] = json!("E");
+            v["source"] = json!(["capture"]);
+            v
+        };
+        let field =
+            |key: &str, record: &str, offset: usize, ty: &str, doc_key: &str, extra: Value| {
+                let mut v = marked(
+                    json!({"key": key, "record": record, "offset": offset, "size": 1,
+                "type": ty, "kind": "decoded", "doc_key": doc_key}),
+                );
+                for (k, x) in extra.as_object().unwrap() {
+                    v[k] = x.clone();
+                }
+                v
+            };
+        let fields = json!({
+            "schema_version": "1.1.0", "spec_version": "1.0.0",
+            "formats": [marked(json!({"key": "ty_image", "name": "Typed", "radio": "TY-1",
+                "build_from_defaults": true, "layouts": [{"name": "main", "size": SIZE, "models": ["M1"]}]}))],
+            "regions": [
+                marked(json!({"key": "ty_image.head", "format": "ty_image", "layouts": ["main"], "offset": 0,
+                    "size": 1, "kind": "structure", "name": "Head", "record": "ty.head"})),
+                marked(json!({"key": "ty_image.rows", "format": "ty_image", "layouts": ["main"], "offset": 1,
+                    "size": 6, "kind": "decoded", "name": "Rows", "record": "ty.row", "count": 2})),
+            ],
+            "records": [
+                marked(json!({"key": "ty.head", "name": "Head", "size": 1})),
+                marked(json!({"key": "ty.row", "name": "Row", "size": 3})),
+            ],
+            "fields": [
+                field("ty.head.level", "ty.head", 0, "u8", "level", json!({"default": 1})),
+                field("ty.row.v", "ty.row", 0, "u8", "v", json!({"default": 0,
+                    "value_select": {"selector": "ty.row.sel", "cases": [
+                        {"value": 0, "enum": "ty.level"}, {"value": 1, "offset": 0}]}})),
+                field("ty.row.sel", "ty.row", 1, "u8", "sel", json!({"default": 0})),
+                field("ty.row.tone", "ty.row", 2, "demo_tone", "tone", json!({"default": "T00"})),
+            ],
+        });
+        let enums = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "enums": [marked(json!({
+            "key": "ty.level", "name": "Level", "values": [{"value": 40, "name": "HIGH"}, {"value": 7, "name": "LOW"}]}))]});
+        let version = json!({"schema_version": "1.0.0", "spec_version": "1.0.0", "date": "2026-01-01",
+            "radios": ["TY-1"], "models": [{"code": "M1", "verified": true}]});
+        let key = "copy";
+        let map =
+            |from: &str, to: &str, path: &str| json!({"from": from, "to": to, "to_path": path});
+        let conversion = json!({"schema_version": "1.1.0", "spec_version": "1.0.0", "rules": [{
+            "key": key, "source": {"pack": "ty", "format": "ty_image"}, "target": "ty_image",
+            "fields": [map("header.level", "ty.head.level", "header.level"),
+                map("rows[].v", "ty.row.v", "rows[].v"),
+                map("rows[].sel", "ty.row.sel", "rows[].sel"),
+                map("rows[].tone", "ty.row.tone", "rows[].tone")],
+            "number_map": [{"list": "rows", "source_key": "index", "target_key": "index",
+                "ranges": [{"from": 0, "count": 1, "to": 0}]}],
+            "fixed_entries": fixed,
+        }]});
+        let spec = mini::spec(vec![
+            ("fields.json", fields),
+            ("enums.json", enums),
+            ("version.json", version),
+            ("conversion.json", conversion),
+        ])
+        .expect("the dictionary loads");
+        let format: &'static TyFormat = Box::leak(Box::new(TyFormat { spec }));
+        let formats: &'static [&'static dyn Format] = Box::leak(Box::new([format as &dyn Format]));
+        let pack: &'static TyPack = Box::leak(Box::new(TyPack { spec, formats }));
+        crate::pack::Kit::new(Box::leak(Box::new([pack as &dyn Pack])))
+    }
+
+    /// The bytes of the target for the source file and fixed entry `entry` at the index 1.
+    fn converted(entry: Value) -> (Vec<u8>, Value) {
+        let kit = kit(json!([{"list": "rows", "entry": entry}]));
+        // the level, the row 0 (v 5, sel 1, tone T09) and the row 1 (v 6, sel 1, tone T08)
+        let source = kit.parse(&[3, 5, 1, 9, 6, 1, 8]).unwrap();
+        let p = params();
+        let (bytes, _) = kit
+            .convert(&source, "ty", "ty_image", &defaults(&p))
+            .unwrap();
+        let target = kit.parse(&bytes).unwrap();
+        (
+            bytes,
+            target
+                .export(crate::document::ExportOptions::default())
+                .unwrap(),
+        )
+    }
+
+    /// A fixed entry holds the enum name of a case of a `value_select` field: the target entry holds it, and the built
+    /// bytes hold its code. When the conversion drops or changes the form, the entry holds another value.
+    #[test]
+    fn a_fixed_entry_with_the_name_of_a_value_select_case_is_converted() {
+        let (bytes, doc) = converted(json!({"index": 1, "v": "HIGH", "sel": 0, "tone": "T01"}));
+        assert_eq!(doc["rows"][1]["v"], "HIGH");
+        assert_eq!(&bytes[4..7], &[40, 0, 1]);
+        // the mapped entry stays
+        assert_eq!(&bytes[1..4], &[5, 1, 9]);
+    }
+
+    /// A fixed entry holds a value for a field of a pack type: the target entry holds it and the bytes hold its code.
+    #[test]
+    fn a_fixed_entry_with_a_value_of_a_pack_type_is_converted() {
+        let (bytes, doc) = converted(json!({"index": 1, "v": 3, "sel": 1, "tone": "T42"}));
+        assert_eq!(doc["rows"][1]["tone"], "T42");
+        assert_eq!(&bytes[4..7], &[3, 1, 42]);
+    }
+}

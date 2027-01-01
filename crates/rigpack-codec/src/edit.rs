@@ -161,7 +161,7 @@ impl Locator {
     }
 
     /// (offset, region key) of the start of the region of `record`.
-    fn table(&self, record: &str) -> (usize, String) {
+    pub(crate) fn table(&self, record: &str) -> (usize, String) {
         self.regions
             .iter()
             .find(|r| r.0 == record)
@@ -330,6 +330,20 @@ fn invalid(table: &str, what: impl std::fmt::Display) -> Error {
     Error::Request(format!("table {table}: {what}"))
 }
 
+/// The request error for an explicit number that a list with an `id_key` refuses: it names the list, the number and the
+/// range. The one place of this text, for the engine and the edit API.
+pub(crate) fn id_key_refusal(
+    list: &str,
+    number: impl std::fmt::Display,
+    k: &rigpack_spec::IdKey,
+    what: &str,
+) -> Error {
+    Error::Request(format!(
+        "list {list}: number {number} {what}; the range is {} to {}",
+        k.min, k.max
+    ))
+}
+
 fn cmp_values(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x.as_f64()?.partial_cmp(&y.as_f64()?),
@@ -405,6 +419,9 @@ impl<'a> Engine<'a> {
     }
 
     pub(crate) fn id_key(&self, t: &TableDef) -> Option<String> {
+        if let Some(k) = &t.id_key {
+            return Some(k.key.clone());
+        }
         t.id_field
             .as_deref()
             .and_then(|k| self.spec.field(k))
@@ -770,6 +787,62 @@ impl<'a> Engine<'a> {
         n
     }
 
+    /// The number that the kit chooses for a new entry of a list with an `id_key`: the smallest number of the range
+    /// that is not in use and is no `none` value of a reference. `None`: the list is full.
+    pub(crate) fn chosen_number(&self, t: &TableDef, used: &[i64]) -> Option<i64> {
+        let k = t.id_key.as_ref()?;
+        let none: Vec<i64> = self
+            .refs_to(t)
+            .flat_map(|r| r.none.iter().copied())
+            .collect();
+        k.numbers().find(|n| !used.contains(n) && !none.contains(n))
+    }
+
+    /// The numbers of the entries of a list with an `id_key` that lie in the range.
+    pub(crate) fn numbers_in_use(&self, t: &TableDef) -> Vec<i64> {
+        let (Some(k), Ok(a)) = (&t.id_key, self.entries(t)) else {
+            return Vec::new();
+        };
+        a.iter()
+            .filter_map(|e| e.get(&k.key)?.as_i64())
+            .filter(|n| (k.min..=k.max).contains(n))
+            .collect()
+    }
+
+    /// The number of a new entry of a list with an `id_key`: the one the entry holds, which must be free, else the
+    /// number that the kit chooses. `Ok(None)`: the list is full (a finding is recorded).
+    fn number_for_add(&mut self, t: &TableDef, entry: &Value) -> Result<Option<i64>> {
+        let k = t.id_key.as_ref().expect("an id_key list");
+        let used = self.numbers_in_use(t);
+        match entry.get(&k.key) {
+            Some(v) => {
+                let n = v
+                    .as_i64()
+                    .ok_or_else(|| invalid(&t.key, format!("{} is no integer", k.key)))?;
+                if !(k.min..=k.max).contains(&n) {
+                    return Err(id_key_refusal(&t.key, n, k, "is outside the range"));
+                }
+                if used.contains(&n) {
+                    return Err(id_key_refusal(&t.key, n, k, "is in use"));
+                }
+                Ok(Some(n))
+            }
+            None => match self.chosen_number(t, &used) {
+                Some(n) => Ok(Some(n)),
+                None => {
+                    let f = self.finding(
+                        codes::TABLE_FULL,
+                        &t.key,
+                        self.loc.table(&t.record),
+                        format!("table {} has no free number", t.key),
+                    );
+                    self.findings.push(f);
+                    Ok(None)
+                }
+            },
+        }
+    }
+
     fn add(&mut self, tkey: &str, at: Option<usize>, entry: &Value) -> Result<()> {
         let t = self.table(tkey)?;
         let mut entry = entry.clone();
@@ -823,7 +896,12 @@ impl<'a> Engine<'a> {
             self.new_entry_rules(t, slot);
             return Ok(());
         }
-        if let Some(idk) = self.id_key(t).filter(|_| t.identity == Identity::Id) {
+        if let (Some(k), Identity::Id) = (&t.id_key, t.identity) {
+            let Some(n) = self.number_for_add(t, &entry)? else {
+                return Ok(());
+            };
+            entry[&k.key] = n.into();
+        } else if let Some(idk) = self.id_key(t).filter(|_| t.identity == Identity::Id) {
             match entry.get(&idk).and_then(Value::as_i64) {
                 Some(id) => {
                     let dup = self
@@ -854,7 +932,12 @@ impl<'a> Engine<'a> {
             }
         };
         // after the checks of the request, so that an invalid place stays an error
-        if let Some(&cap) = self.capacity.get(&t.key).filter(|&&cap| len >= cap) {
+        // an id_key list is full by its numbers, which the number checks above judged
+        if let Some(&cap) = self
+            .capacity
+            .get(&t.key)
+            .filter(|&&cap| t.id_key.is_none() && len >= cap)
+        {
             let f = self.finding(
                 codes::TABLE_FULL,
                 tkey,
@@ -991,6 +1074,12 @@ impl<'a> Engine<'a> {
 
     fn mv(&mut self, tkey: &str, from: usize, to: usize) -> Result<()> {
         let t = self.table(tkey)?;
+        if t.id_key.is_some() {
+            return Err(invalid(
+                tkey,
+                "an entry cannot be moved: the format places it by its number",
+            ));
+        }
         if t.sort.is_some() {
             return Err(invalid(
                 tkey,

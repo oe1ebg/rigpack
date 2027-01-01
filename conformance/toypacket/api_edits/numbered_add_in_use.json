@@ -1,0 +1,23 @@
+{
+ "base": "files/numbered_a.tpq",
+ "call": {
+  "at": 5,
+  "fn": "channels_add",
+  "list": "tp.numbered",
+  "values": {
+   "freq": 700
+  }
+ },
+ "covers": [
+  "add",
+  "id-key",
+  "in-use"
+ ],
+ "description": "An add at the number 5 is refused: 5 is in use.",
+ "name": "numbered_add_in_use",
+ "outcome": {
+  "error": "request",
+  "kind": "error"
+ },
+ "schema_version": "1.0.0"
+}

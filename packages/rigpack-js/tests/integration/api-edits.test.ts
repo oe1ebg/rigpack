@@ -172,8 +172,10 @@ describe('the read side of the edit functions', () => {
     const teams = readBytes('toypacket', 'files', 'image_d_teams.tpimg');
     // the dual rows live in their own file
     const dual = readBytes('toypacket', 'files', 'dual_a.tpd');
+    // the numbered places live in their own file
+    const numbered = readBytes('toypacket', 'files', 'numbered_a.tpq');
     for (const l of lists.lists) {
-      const other = l.list === 'tp.dual_rows' ? dual : l.list === 'tp.groups' ? named : l.list === 'tp.teams' ? teams : ['tp.marks', 'tp.spots', 'tp.crews'].includes(l.list) ? tagged : undefined;
+      const other = l.list === 'tp.numbered' ? numbered : l.list === 'tp.dual_rows' ? dual : l.list === 'tp.groups' ? named : l.list === 'tp.teams' ? teams : ['tp.marks', 'tp.spots', 'tp.crews'].includes(l.list) ? tagged : undefined;
       const [doc, file] = other ? [rigpack.exportDocument(other, { lossless: true }), other] : [document, base];
       const got = rigpack.channelsGet(doc, l.list, { template: file });
       expect(got.count).toBe(got.entries.length);

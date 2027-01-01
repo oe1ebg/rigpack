@@ -1,0 +1,20 @@
+{
+ "base": "files/numbered_a.tpq",
+ "call": {
+  "fn": "channels_move",
+  "list": "tp.numbered",
+  "slot": 1,
+  "to": 2
+ },
+ "covers": [
+  "move",
+  "id-key"
+ ],
+ "description": "A move is refused: the format places an entry by its number.",
+ "name": "numbered_move",
+ "outcome": {
+  "error": "request",
+  "kind": "error"
+ },
+ "schema_version": "1.0.0"
+}

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 
 use rigpack_spec::{
-    Calculated, ConversionMap, ConversionRule, Error, Field, Operand, Result, Spec,
+    Calculated, ConversionMap, ConversionRule, Error, Field, Operand, Result, Scale, Spec,
 };
 
 use crate::defaults::{parts, record_keys, Params};
@@ -242,6 +242,52 @@ fn selector_key(v: &Value) -> Option<String> {
     }
 }
 
+/// A number as a JSON value: a whole number as an integer (11, not 11.0).
+fn number_value(x: f64) -> Value {
+    if x.fract() == 0.0 && x.abs() < 9.0e15 {
+        Value::from(x as i64)
+    } else {
+        Value::from(x)
+    }
+}
+
+/// The value of target field `f` for number `x` (R5.19), and whether `x` is outside the range. The steps are the
+/// scale of the field counted from its bias. A value on a step stays; one between two steps takes the nearest step at
+/// or below; below the minimum it is the lowest step at or above the minimum; above the maximum it is the nearest step
+/// at or below the maximum. A field of a pack type takes no steps: only its range applies.
+fn fit(f: &Field, x: f64) -> (f64, bool) {
+    let r = f.range.as_ref();
+    let min = r.and_then(|r| r.get("min")).and_then(Value::as_f64);
+    let max = r.and_then(|r| r.get("max")).and_then(Value::as_f64);
+    let outside = min.is_some_and(|m| x < m) || max.is_some_and(|m| x > m);
+    let numeric = matches!(f.ty.as_str(), "bits" | "bcd_le" | "bcd_be")
+        || rigpack_spec::container::int_type_width(&f.ty).is_some();
+    if !numeric {
+        let clamped = x.max(min.unwrap_or(f64::MIN)).min(max.unwrap_or(f64::MAX));
+        return (clamped, outside);
+    }
+    let size = match f.scale {
+        Some(Scale::Int(n)) => (n as f64).abs(),
+        Some(Scale::Half) => 0.5,
+        None => 1.0,
+    };
+    let bias = f.bias.unwrap_or(0) as f64;
+    let below = |v: f64| bias + ((v - bias) / size + 1e-9).floor() * size;
+    let above = |v: f64| bias + ((v - bias) / size - 1e-9).ceil() * size;
+    let mut v = below(x);
+    if min.is_some_and(|m| v < m) {
+        v = above(min.unwrap_or(v));
+    }
+    if max.is_some_and(|m| v > m) {
+        v = below(max.unwrap_or(v));
+    }
+    // a value on a step is kept as it is
+    if (x - v).abs() < 1e-9 {
+        v = x;
+    }
+    (v, outside)
+}
+
 /// The integer at a source path. A path with `[]` is read in `entry`, any other in the whole document.
 fn int_at(sdoc: &Value, entry: Option<&Value>, path: &str) -> Option<i64> {
     let v = match (split_path(path), entry) {
@@ -365,30 +411,26 @@ impl Ctx<'_> {
         }
     }
 
-    /// `x` as an integer of the target range: the nearest allowed one, with an out-of-range note.
+    /// `x` as a value on a step of the target field and inside its range (R5.19), with an out-of-range note when the
+    /// value changes. The note holds the true value `x`.
     fn clamp(&mut self, f: &Field, x: f64, path: &str) -> Result<Value> {
-        let r = f.range.as_ref();
-        let min = r.and_then(|r| r.get("min")).and_then(Value::as_f64);
-        let max = r.and_then(|r| r.get("max")).and_then(Value::as_f64);
-        let clamped = x.max(min.unwrap_or(f64::MIN)).min(max.unwrap_or(f64::MAX));
-        let out = Value::from(clamped as i64);
-        if clamped != x {
-            let text = if f.secret || self.src_secret {
-                format!("{path}: outside the target range (value not shown)")
-            } else {
-                format!(
-                    "{path}: {} is outside the target range; {out} is used",
-                    x as i64
-                )
+        let (fitted, outside) = fit(f, x);
+        let out = number_value(fitted);
+        if fitted != x {
+            let shown = number_value(x);
+            let text = match (f.secret || self.src_secret, outside) {
+                (true, true) => format!("{path}: outside the target range (value not shown)"),
+                (true, false) => {
+                    format!("{path}: between two steps of the target (value not shown)")
+                }
+                (false, true) => {
+                    format!("{path}: {shown} is outside the target range; {out} is used")
+                }
+                (false, false) => {
+                    format!("{path}: {shown} is between two steps of the target; {out} is used")
+                }
             };
-            let n = self.make(
-                f,
-                code::OUT_OF_RANGE,
-                path,
-                &Value::from(x as i64),
-                &out,
-                text,
-            );
+            let n = self.make(f, code::OUT_OF_RANGE, path, &shown, &out, text);
             self.note(n)?;
         }
         Ok(out)

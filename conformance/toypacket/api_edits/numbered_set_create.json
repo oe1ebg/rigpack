@@ -1,0 +1,22 @@
+{
+ "base": "files/numbered_a.tpq",
+ "call": {
+  "fn": "channels_set",
+  "list": "tp.numbered",
+  "slot": 3,
+  "values": {
+   "freq": 300
+  }
+ },
+ "covers": [
+  "set",
+  "id-key"
+ ],
+ "description": "A set of the free number 3 creates the entry 3.",
+ "name": "numbered_set_create",
+ "outcome": {
+  "file": "numbered_set_create.tpq",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

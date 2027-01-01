@@ -1,0 +1,36 @@
+{
+ "entries": [
+  {
+   "freq": 100,
+   "label": "P001",
+   "slot": 1
+  },
+  {
+   "freq": 200,
+   "label": "P002",
+   "slot": 2
+  },
+  {
+   "freq": 500,
+   "label": "P005",
+   "slot": 5
+  }
+ ],
+ "header": {
+  "magic": "TPNQ",
+  "model": "TP1A"
+ },
+ "layout": "main",
+ "pack": "toypacket",
+ "radio": "TP-1",
+ "settings": {
+  "pick": 5
+ },
+ "source": {
+  "file": {
+   "sha256": "f5b728d445e928b6466faf6e6484b26c6b1548b1f9445b27e4678e18be5421a9",
+   "size": 45
+  },
+  "format": "tp_numbered"
+ }
+}

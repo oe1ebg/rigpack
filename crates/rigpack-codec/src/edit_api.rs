@@ -28,7 +28,7 @@ use crate::attributes;
 use crate::check::{codes, Finding, Severity};
 use crate::dependencies::{self, AppliedEffect, ConditionInfo, EffectInfo};
 use crate::document::{Document, ExportOptions, ImportOptions, Parsed};
-use crate::edit::{Edit, EditOutcome, Engine, Locator};
+use crate::edit::{id_key_refusal, Edit, EditOutcome, Engine, Locator};
 use crate::edit_limits::{file_capacity, Change};
 use crate::format::walker::{get_path, set_path};
 use crate::pack::{Kit, Pack};
@@ -432,10 +432,27 @@ pub(crate) fn index_of(n: i64) -> Option<usize> {
 }
 
 fn id_key(spec: &Spec, t: &TableDef) -> Option<String> {
+    if let Some(k) = &t.id_key {
+        return Some(k.key.clone());
+    }
     t.id_field
         .as_deref()
         .and_then(|k| spec.field(k))
         .and_then(|f| f.doc_key.clone())
+}
+
+/// `values` without the number of an entry of a list with an `id_key`: the number is no field of the record. A number
+/// that is no integer is a request error.
+fn without_number(t: &TableDef, values: &Map<String, Value>) -> Result<Map<String, Value>> {
+    let mut out = values.clone();
+    if let Some(k) = &t.id_key {
+        if let Some(v) = out.remove(&k.key) {
+            if v.as_i64().is_none() {
+                return Err(request(format!("list {}: {} is no integer", t.key, k.key)));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The live entries of a table: (index in the list, the key that names it).
@@ -718,7 +735,7 @@ fn matches_pattern(pattern: &str, path: &str) -> bool {
 /// `element` is the index of the entry that holds the value in its record's region, `path` the document path of the
 /// entry (or of the settings section), `resulting` the entry as the edit leaves it: its tags choose the tables.
 #[allow(clippy::too_many_arguments)]
-fn dangling(
+pub(crate) fn dangling(
     spec: &Spec,
     doc: &Value,
     loc: &Locator,
@@ -1058,6 +1075,9 @@ pub fn channel_lists(kit: &Kit, pack_id: &str) -> Result<Vec<ChannelList>> {
 
 /// The capacity of a list that holds in every file of the pack.
 fn pack_capacity(spec: &Spec, t: &TableDef) -> Option<usize> {
+    if let Some(k) = &t.id_key {
+        return Some(k.size());
+    }
     match &t.capacity {
         None => spec.common_stored_count_of_table(t),
         Some(c) => {
@@ -1153,6 +1173,20 @@ pub fn channels_set(
         .as_object()
         .ok_or_else(|| request(format!("list {list}: the values are not an object")))?
         .clone();
+    // the number of an entry of an id_key list is its slot: the values may hold the same number and no other
+    without_number(t, &values)?;
+    if let Some(k) = &t.id_key {
+        if values.get(&k.key).is_some_and(|v| v.as_i64() == Some(slot)) {
+            values.remove(&k.key);
+        } else if values.contains_key(&k.key) {
+            return Err(id_key_refusal(
+                list,
+                slot,
+                k,
+                &format!("differs from the value under {}", k.key),
+            ));
+        }
+    }
     let attrs = attributes_of(spec, parsed, t);
     let notes = take_attributes(&attrs, &mut values)?;
     let values = &values;
@@ -1255,7 +1289,10 @@ pub fn channels_set(
 
     // a slot that names no live entry creates one
     if slot < 0 {
-        return Err(request(format!("list {list}: the slot is negative")));
+        return Err(match &t.id_key {
+            Some(k) => id_key_refusal(list, slot, k, "is negative"),
+            None => request(format!("list {list}: the slot is negative")),
+        });
     }
     let len = all.len();
     let (at, element, id) = match t.identity {
@@ -1286,14 +1323,19 @@ pub fn channels_set(
     if let (Some(k), Some(n)) = (&idk, id) {
         match entry.get(k) {
             Some(v) if v.as_i64() != Some(n) => {
-                return Err(request(format!("{k}: the id differs from the slot")))
+                return Err(match &t.id_key {
+                    Some(ik) => {
+                        id_key_refusal(list, n, ik, &format!("differs from the value under {k}"))
+                    }
+                    None => request(format!("{k}: the id differs from the slot")),
+                })
             }
             _ => {
                 entry.insert(k.clone(), n.into());
             }
         }
     }
-    validate(spec, &t.record, &entry, None, &derived)?;
+    validate(spec, &t.record, &without_number(t, &entry)?, None, &derived)?;
     let missing_ok = |f: &Field| {
         f.derived
             || derived.contains(f.key.as_str())
@@ -1403,7 +1445,10 @@ fn place_of(spec: &Spec, t: &TableDef, doc: &Value, at: Option<i64>) -> Result<P
     let list = &t.key;
     if let Some(a) = at {
         if a < 0 {
-            return Err(request(format!("list {list}: the place is negative")));
+            return Err(match &t.id_key {
+                Some(k) => id_key_refusal(list, a, k, "is negative"),
+                None => request(format!("list {list}: the place is negative")),
+            });
         }
     }
     Ok(match t.identity {
@@ -1469,7 +1514,10 @@ fn place_of(spec: &Spec, t: &TableDef, doc: &Value, at: Option<i64>) -> Result<P
         }
         Identity::Id => match at {
             Some(a) if live.iter().any(|(_, k)| *k == a) => {
-                return Err(request(format!("list {list}: id {a} is in use")))
+                return Err(match &t.id_key {
+                    Some(k) => id_key_refusal(list, a, k, "is in use"),
+                    None => request(format!("list {list}: id {a} is in use")),
+                })
             }
             Some(a) => Place {
                 at: None,
@@ -1508,12 +1556,18 @@ fn add_core(
     let derived = derived_fields(spec);
     let sdoc = stored(spec, &doc)?;
     let all_len = entries(t, &doc)?.len();
+    without_number(t, &entry)?;
     let place = place_of(spec, t, &doc, at)?;
     let idk = id_key(spec, t);
     if let (Some(k), Some(n)) = (&idk, place.id) {
         match entry.get(k) {
             Some(v) if v.as_i64() != Some(n) => {
-                return Err(request(format!("{k}: the id differs from the place")))
+                return Err(match &t.id_key {
+                    Some(ik) => {
+                        id_key_refusal(list, n, ik, &format!("differs from the value under {k}"))
+                    }
+                    None => request(format!("{k}: the id differs from the place")),
+                })
             }
             _ => {
                 entry.insert(k.clone(), n.into());
@@ -1522,7 +1576,7 @@ fn add_core(
     }
     // stored values of a duplicate are not user input: they may hold lossless keys or values with no listed code
     if check_editable {
-        validate(spec, &t.record, &entry, None, &derived)?;
+        validate(spec, &t.record, &without_number(t, &entry)?, None, &derived)?;
     } else if let (Some(k), Some(n)) = (&idk, place.id) {
         // the requested id of a duplicate is user input: it keeps to the declared range, as in an add
         if let Some(f) = spec
@@ -1568,7 +1622,23 @@ fn add_core(
         if let Some(k) = &idk {
             if !entry.contains_key(k) {
                 let engine = Engine::new(spec, sdoc.clone(), &loc);
-                let id = engine.next_id(t);
+                let id = if t.id_key.is_some() {
+                    match engine.chosen_number(t, &engine.numbers_in_use(t)) {
+                        Some(n) => n,
+                        None => {
+                            let f = finding(
+                                spec,
+                                codes::TABLE_FULL,
+                                &t.key,
+                                loc.table(&t.record),
+                                format!("table {} has no free number", t.key),
+                            );
+                            return Ok((None, Vec::new(), Outcome::refused(vec![f])));
+                        }
+                    }
+                } else {
+                    engine.next_id(t)
+                };
                 entry.insert(k.clone(), id.into());
                 slot = Some(id);
             } else {

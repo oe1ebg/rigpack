@@ -1,0 +1,22 @@
+{
+ "base": "files/numbered_a.tpq",
+ "call": {
+  "fn": "channels_add",
+  "list": "tp.numbered",
+  "values": {
+   "freq": 400,
+   "slot": 4
+  }
+ },
+ "covers": [
+  "add",
+  "id-key"
+ ],
+ "description": "An add with the number 4 in the values and no place gives the same file.",
+ "name": "numbered_add_value",
+ "outcome": {
+  "file": "numbered_add_value.tpq",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

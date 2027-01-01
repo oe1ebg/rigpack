@@ -32,7 +32,7 @@ pub use attributes::AttributeDef;
 pub use dependencies::{Comparison, Condition, DependencyDef, EffectDef};
 pub use masks::{MaskDef, MaskFunction};
 pub use tables::{
-    Below, Capacity, ClassDef, DerivedDef, DerivedKind, FallbackMember, FieldPath, Identity,
+    Below, Capacity, ClassDef, DerivedDef, DerivedKind, FallbackMember, FieldPath, IdKey, Identity,
     MemberList, MinMembers, ModelCapacity, OnDelete, OnMove, RefDef, RefTag, SortDef, TableDef,
 };
 

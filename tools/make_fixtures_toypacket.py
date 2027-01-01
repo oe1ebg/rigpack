@@ -1323,6 +1323,101 @@ def dual_cases():
 
 
 
+# The numbered files (ADR 0059): six places numbered 1 to 6; the file stores no number, the place gives it. The document
+# lists the used places with their number under `slot` (the id_key of the table), and the label of a place is derived
+# from its number by the format.
+NUMBERED_PLACES = 6
+NUMBERED_FIXTURES = {   # name -> (model, pick, {number: freq})
+    'numbered_a': ('TP1A', 5, {1: 100, 2: 200, 5: 500}),
+}
+
+
+def numbered_label(number):
+    return 'P%03d' % number
+
+
+def numbered_bytes(model, pick, places):
+    """A numbered file (.tpq): TPNQ, the model code, the picked number (0: none) and six places of a label (4
+    characters) and a frequency (u16 little endian); an unused place is six zero bytes."""
+    assert all(1 <= n <= NUMBERED_PLACES for n in places) and 0 <= pick <= NUMBERED_PLACES
+    out = b'TPNQ' + model.encode('ascii') + bytes([pick])
+    for n in range(1, NUMBERED_PLACES + 1):
+        out += (numbered_label(n).encode('ascii') + struct.pack('<H', places[n])) if n in places else bytes(6)
+    return out
+
+
+def numbered_docs(data, model, pick, places):
+    """(plain, lossless, secrets) of a numbered file."""
+    doc = {'radio': RADIO, 'pack': PACK, 'layout': 'main',
+           'source': {'format': 'tp_numbered', 'file': {'size': len(data), 'sha256': sha(data)}},
+           'header': {'magic': 'TPNQ', 'model': model},
+           'settings': {'pick': pick},
+           'entries': [{'slot': n, 'label': numbered_label(n), 'freq': places[n]} for n in sorted(places)]}
+    return doc, json.loads(json.dumps(doc)), {'radio': RADIO, 'source': doc['source'], 'secrets': {}}
+
+
+def numbered_cases():
+    """-> {relative path: bytes}: the edit cases of the lists whose format gives each entry its number."""
+    out = {}
+    model, pick, places = NUMBERED_FIXTURES['numbered_a']
+    table = 'tp.numbered'
+
+    def put(path, d):
+        out['toypacket/' + path] = (json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False) + '\n').encode('utf-8')
+
+    def case(folder, name, text, covers, body, result=None, error=None):
+        d = {'name': name, 'description': text, 'base': 'files/numbered_a.tpq', 'covers': covers,
+             'schema_version': SCHEMA_VERSION, **body}
+        if error is not None:
+            d['outcome'] = {'kind': 'error', 'error': error}
+        else:
+            out['toypacket/%s/%s.tpq' % (folder, name)] = result
+            d['outcome'] = {'kind': 'bytes', 'file': '%s.tpq' % name}
+        put('%s/%s.json' % (folder, name), d)
+
+    def made(extra, drop=()):
+        merged = {n: f for n, f in {**places, **extra}.items() if n not in drop}
+        return numbered_bytes(model, pick, merged)
+
+    case('edits', 'numbered_edit_add', 'An add of the entry 4 to the list: the file places it by its number.',
+         ['add', 'id-key'], {'edits': [{'op': 'add', 'table': table, 'entry': {'slot': 4, 'freq': 400}}]},
+         made({4: 400}))
+    case('api_edits', 'numbered_add_at', 'An add at the number 4: the entry is placed by its number and its label '
+         'is the one of 4.', ['add', 'id-key'],
+         {'call': {'fn': 'channels_add', 'list': table, 'values': {'freq': 400}, 'at': 4}}, made({4: 400}))
+    case('api_edits', 'numbered_add_value', 'An add with the number 4 in the values and no place gives the same '
+         'file.', ['add', 'id-key'],
+         {'call': {'fn': 'channels_add', 'list': table, 'values': {'slot': 4, 'freq': 400}}}, made({4: 400}))
+    case('api_edits', 'numbered_add_free', 'An add without a number takes the smallest free number, 3.',
+         ['add', 'id-key'], {'call': {'fn': 'channels_add', 'list': table, 'values': {'freq': 300}}},
+         made({3: 300}))
+    case('api_edits', 'numbered_add_above_range', 'An add at the number 7 is outside the range 1 to 6.',
+         ['add', 'id-key', 'range'],
+         {'call': {'fn': 'channels_add', 'list': table, 'values': {'freq': 700}, 'at': 7}}, error='request')
+    case('api_edits', 'numbered_add_in_use', 'An add at the number 5 is refused: 5 is in use.',
+         ['add', 'id-key', 'in-use'],
+         {'call': {'fn': 'channels_add', 'list': table, 'values': {'freq': 700}, 'at': 5}}, error='request')
+    case('api_edits', 'numbered_add_differs', 'An add at 4 with the number 3 in the values is refused.',
+         ['add', 'id-key'],
+         {'call': {'fn': 'channels_add', 'list': table, 'values': {'slot': 3, 'freq': 700}, 'at': 4}},
+         error='request')
+    case('api_edits', 'numbered_duplicate', 'A duplicate of 2 takes the number 6, and the label of 6.',
+         ['duplicate', 'id-key'],
+         {'call': {'fn': 'channels_duplicate', 'list': table, 'slot': 2, 'at': 6}}, made({6: 200}))
+    case('api_edits', 'numbered_delete', 'A delete of 2 keeps the numbers of the others: the setting that names 5 '
+         'still holds 5.', ['delete', 'id-key'],
+         {'call': {'fn': 'channels_delete', 'list': table, 'slots': [2]}}, made({}, drop=(2,)))
+    case('api_edits', 'numbered_move', 'A move is refused: the format places an entry by its number.',
+         ['move', 'id-key'], {'call': {'fn': 'channels_move', 'list': table, 'slot': 1, 'to': 2}}, error='request')
+    case('api_edits', 'numbered_set_create', 'A set of the free number 3 creates the entry 3.',
+         ['set', 'id-key'],
+         {'call': {'fn': 'channels_set', 'list': table, 'slot': 3, 'values': {'freq': 300}}}, made({3: 300}))
+    case('api_edits', 'numbered_set_other_number', 'A set of the entry 1 with the number 2 in the values is '
+         'refused.', ['set', 'id-key'],
+         {'call': {'fn': 'channels_set', 'list': table, 'slot': 1, 'values': {'slot': 2}}}, error='request')
+    return out
+
+
 def build_fixtures():
     """-> {path relative to conformance/: bytes}"""
     files = {}
@@ -1394,6 +1489,15 @@ def build_fixtures():
         put_fixture(name, '.tpd', blob, dual_docs(blob, *args), detect_doc(blob, 'tp_dual', args[0]),
                     findings_doc(name, 'tp_dual', name, 'none', []))
     files.update(dual_cases())
+
+    # the numbered files (ADR 0059): the format gives each entry its number
+    for name, args in NUMBERED_FIXTURES.items():
+        blob = numbered_bytes(*args)
+        put_fixture(name, '.tpq', blob, numbered_docs(blob, *args), detect_doc(blob, 'tp_numbered', args[0]),
+                    findings_doc(name, 'tp_numbered', name, 'none', []))
+        # the file has no secret, so it has no secrets document (a shell writes none for it)
+        del files['toypacket/files/%s.secrets.json' % name]
+    files.update(numbered_cases())
 
     # ---- check mutants
     def mutant(case, ext, fmt, base, blob, mutation, found):

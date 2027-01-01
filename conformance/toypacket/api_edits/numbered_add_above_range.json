@@ -1,0 +1,23 @@
+{
+ "base": "files/numbered_a.tpq",
+ "call": {
+  "at": 7,
+  "fn": "channels_add",
+  "list": "tp.numbered",
+  "values": {
+   "freq": 700
+  }
+ },
+ "covers": [
+  "add",
+  "id-key",
+  "range"
+ ],
+ "description": "An add at the number 7 is outside the range 1 to 6.",
+ "name": "numbered_add_above_range",
+ "outcome": {
+  "error": "request",
+  "kind": "error"
+ },
+ "schema_version": "1.0.0"
+}

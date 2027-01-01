@@ -13,7 +13,8 @@
 //! * `tp_named` (`.tpn`): groups and members whose group is named by position. `tp_masked` (`.tpk`): a settings record
 //!   whose text and secret are stored masked with a seed beside each (keyed masking, schema 0.1.13).
 //!   `tp_dual` (`.tpd`): a settings record with prefixed and grouped doc_keys and a list whose record a second region
-//!   stores too (ADR 0057).
+//!   stores too (ADR 0057). `tp_numbered` (`.tpq`): six places numbered 1 to 6 whose number the format gives each entry
+//!   through the `id_key` of the table (ADR 0059).
 //!
 //! The radio side is a packet protocol over USB (`spec/protocol.json`, schema 0.3.1, no serial transport):
 //!
@@ -42,6 +43,7 @@ pub mod gate;
 pub mod image;
 pub mod masked;
 pub mod named;
+pub mod numbered;
 pub mod proto;
 mod rules;
 pub mod seal;
@@ -53,6 +55,7 @@ pub use gate::TpGate;
 pub use image::IMAGE;
 pub use masked::{TpMasked, MASKED, MASKED_MAGIC};
 pub use named::{TpNamed, NAMED, NAMED_MAGIC};
+pub use numbered::{TpNumbered, NUMBERED, NUMBERED_MAGIC};
 pub use rules::{TpChecksum, TpImageRule};
 pub use seal::{TpSealedRule, CONTAINER, SEALED};
 
@@ -81,13 +84,14 @@ pub fn tp_spec() -> &'static Spec {
 }
 
 static TYPES: [&dyn FieldType; 0] = [];
-static FORMATS: [&dyn Format; 6] = [
+static FORMATS: [&dyn Format; 7] = [
     &TpImage,
     &TpContainer,
     &TpSealed,
     &TpNamed,
     &TpMasked,
     &TpDual,
+    &TpNumbered,
 ];
 static RULES: [&dyn CheckRule; 4] = [&TpImageRule, &ByteAccounting, &TpChecksum, &TpSealedRule];
 

@@ -209,13 +209,14 @@ impl Format for TpBleFormat {
     }
 }
 
-static FORMATS: [&dyn Format; 6] = [
+static FORMATS: [&dyn Format; 7] = [
     &TpBleFormat("tpble_image"),
     &TpBleFormat("tpble_container"),
     &TpBleFormat("tpble_sealed"),
     &TpBleFormat("tpble_named"),
     &TpBleFormat("tpble_masked"),
     &TpBleFormat("tpble_dual"),
+    &TpBleFormat("tpble_numbered"),
 ];
 static TYPES: [&dyn FieldType; 0] = [];
 

@@ -1,0 +1,21 @@
+{
+ "base": "files/numbered_a.tpq",
+ "call": {
+  "fn": "channels_add",
+  "list": "tp.numbered",
+  "values": {
+   "freq": 300
+  }
+ },
+ "covers": [
+  "add",
+  "id-key"
+ ],
+ "description": "An add without a number takes the smallest free number, 3.",
+ "name": "numbered_add_free",
+ "outcome": {
+  "file": "numbered_add_free.tpq",
+  "kind": "bytes"
+ },
+ "schema_version": "1.0.0"
+}

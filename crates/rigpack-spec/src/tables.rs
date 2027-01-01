@@ -63,6 +63,9 @@ pub struct TableDef {
     /// Field key of the id (identity `id`).
     #[serde(default)]
     pub id_field: Option<String>,
+    /// The number of an entry that the format gives, not a field of the record (identity `id`, schema 1.5.0, ADR 0059).
+    #[serde(default)]
+    pub id_key: Option<IdKey>,
     /// Document path of the liveness bitmap (slot tables).
     #[serde(default)]
     pub live: Option<String>,
@@ -76,6 +79,28 @@ pub struct TableDef {
     /// How a person names an entry of the table (schema 1.3.0, ADR 0048).
     #[serde(default)]
     pub name: Option<TableName>,
+}
+
+/// The number of an entry of a table whose format gives each entry its number: the document key that holds it and the
+/// range of the list, both ends included. The size of the range is the capacity of the list.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct IdKey {
+    pub key: String,
+    pub min: i64,
+    pub max: i64,
+}
+
+impl IdKey {
+    /// The numbers of the range.
+    pub fn numbers(&self) -> impl Iterator<Item = i64> {
+        self.min..=self.max
+    }
+
+    /// How many places the range holds.
+    pub fn size(&self) -> usize {
+        let n = i128::from(self.max) - i128::from(self.min) + 1;
+        usize::try_from(n).unwrap_or(usize::MAX)
+    }
 }
 
 /// The name declaration of a table: the field that names an entry, and the field shown when that name is empty.
@@ -319,20 +344,15 @@ pub(crate) fn check_list_rule_versions(fields: &Value, declared: &str) -> Result
         .find(|x| x.get("name").is_some())
         .and_then(|x| x["key"].as_str());
     check_property_version("fields.json", declared, (1, 3, 0), "name", used_at)?;
+    // the id_key of a table needs schema 1.5.0 (ADR 0059)
+    let used_at = fields["tables"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|x| x.get("id_key").is_some())
+        .and_then(|x| x["key"].as_str());
+    check_property_version("fields.json", declared, (1, 5, 0), "id_key", used_at)?;
     Ok(())
-}
-
-/// Schema 1.5.0 admits the `id_key` of a table, which the edits do not run yet (issue 526). It is refused at load, under
-/// every declared version: beside an `id_field` or in a position table it would be ignored and nobody told.
-pub(crate) fn refuse_unrun_id_key(fields: &Value) -> Result<()> {
-    let tables = fields["tables"].as_array().into_iter().flatten();
-    match tables.into_iter().find(|t| t.get("id_key").is_some()) {
-        Some(t) => Err(Error::Spec(format!(
-            "table {}: id_key is declared, but this kit does not run it yet (issue 526)",
-            t["key"].as_str().unwrap_or_default()
-        ))),
-        None => Ok(()),
-    }
 }
 
 /// Is `ty` a built-in text type?
@@ -498,9 +518,12 @@ impl Spec {
             return bad(&format!("unknown record {}", t.record));
         }
         let fields: Vec<_> = self.fields_of(&t.record).collect();
-        match (t.identity, &t.id_field) {
-            (Identity::Id, None) => return bad("identity id needs id_field"),
-            (Identity::Id, Some(k)) => match self.field(k) {
+        match (t.identity, &t.id_field, &t.id_key) {
+            (Identity::Id, Some(_), Some(_)) => {
+                return bad("id_field and id_key are both declared: declare one")
+            }
+            (Identity::Id, None, None) => return bad("identity id needs id_field or id_key"),
+            (Identity::Id, Some(k), None) => match self.field(k) {
                 Some(f)
                     if f.record == t.record && is_integer_type(&f.ty) && f.doc_key.is_some() => {}
                 _ => {
@@ -509,7 +532,9 @@ impl Spec {
                     ))
                 }
             },
-            (_, Some(_)) => return bad("id_field is only for identity id"),
+            (Identity::Id, None, Some(k)) => self.check_id_key(t, k, &fields)?,
+            (_, Some(_), _) => return bad("id_field is only for identity id"),
+            (_, None, Some(_)) => return bad("id_key is only for identity id"),
             _ => {}
         }
         match (t.identity, &t.live) {
@@ -522,6 +547,7 @@ impl Spec {
             if !fields
                 .iter()
                 .any(|f| f.doc_key.as_deref() == Some(s.key.as_str()))
+                && t.id_key.as_ref().map(|k| k.key.as_str()) != Some(s.key.as_str())
             {
                 return bad(&format!("sort key {} is not a field of the record", s.key));
             }
@@ -530,6 +556,11 @@ impl Spec {
             }
         }
         if let Some(c) = &t.capacity {
+            if t.id_key.is_some() {
+                return bad(
+                    "a table with id_key takes no capacity: the size of its range is the capacity",
+                );
+            }
             if t.identity == Identity::Slot {
                 return bad("a slot table takes no capacity: its number of slots is the capacity");
             }
@@ -552,6 +583,45 @@ impl Spec {
         }
         if let Some(n) = &t.name {
             self.check_table_name(t, n)?;
+        }
+        Ok(())
+    }
+
+    /// The `id_key` of a table (ADR 0059). The errors name the table and the property, never a value of a document.
+    fn check_id_key(&self, t: &TableDef, k: &IdKey, fields: &[&Field]) -> Result<()> {
+        let bad = |m: &str| Err(Error::Spec(format!("table {}: id_key {m}", t.key)));
+        if k.key.is_empty() {
+            return bad("key is empty");
+        }
+        if k.key.contains('.') {
+            return bad("key has a dot");
+        }
+        if k.key == "index" {
+            return bad("key is index, which an entry already uses");
+        }
+        if fields
+            .iter()
+            .any(|f| f.doc_key.as_deref() == Some(k.key.as_str()))
+        {
+            return bad("key is the doc_key of a field of the record");
+        }
+        // an inline sub-record (no doc_key of its own) puts its fields on the level of the entry, at any depth
+        for (rec, _) in self.inline_records(&t.record).into_iter().skip(1) {
+            if let Some(f) = self
+                .fields_of(rec)
+                .find(|f| f.doc_key.as_deref() == Some(k.key.as_str()))
+            {
+                return bad(&format!(
+                    "key {} is the doc_key of the field {} of the inline record {rec}",
+                    k.key, f.key
+                ));
+            }
+        }
+        if k.min < 0 {
+            return bad("min is negative");
+        }
+        if k.min > k.max {
+            return bad("min is above max");
         }
         Ok(())
     }
@@ -879,6 +949,12 @@ impl Spec {
         if layouts().any(|(f, l)| self.stored_count_of_table(f, l, t).is_some()) {
             return true;
         }
+        // a record that another table names too has no own place, unless the path of the table selects one
+        if self.shares_record(t)
+            && !layouts().any(|(f, l)| self.select_places(self.places(f, l, &t.record), t).1)
+        {
+            return false;
+        }
         let open = layouts().any(|(f, l)| {
             let places = self.places(f, l, &t.record);
             places.len() > 1 && places.iter().any(|p| p.count.is_some())
@@ -944,12 +1020,8 @@ impl Spec {
     }
 
     /// The places of `places` that are the list of the table `t`: the field whose document path is the table's path,
-    /// else the regions of the record, else every place.
-    fn places_of_table<'a>(&self, places: Vec<Place<'a>>, t: &TableDef) -> Vec<Place<'a>> {
-        self.select_places(places, t).0
-    }
-
-    /// [`Spec::places_of_table`], and whether the table path selected them (`true`) or the fallback did.
+    /// else the regions of the record, else every place; and whether the table path selected them (`true`) or the
+    /// fallback did.
     fn select_places<'a>(&self, places: Vec<Place<'a>>, t: &TableDef) -> (Vec<Place<'a>>, bool) {
         let path: Vec<&str> = t.path.split('.').filter(|s| *s != "*").collect();
         let at_path = |p: &Place| {
@@ -986,15 +1058,38 @@ impl Spec {
             .min()
     }
 
-    /// The count that `layout` of `format` stores the list of the table `t` with: that of the table's own place. When
-    /// the table path selects no place and more than one place is left, no place is the table's own and the count is
-    /// known only if all of them have the same one (ADR 0057).
+    /// The count that `layout` of `format` stores the list of the table `t` with: that of the table's own place, the
+    /// place that its path selects. When the path selects no place and another table names the same record, no place
+    /// is the own place of this table and the count is `None` (ADR 0059): equal counts of the places do not change
+    /// this. When no other table names the record, the common count of its places is the count.
     pub fn stored_count_of_table(&self, format: &str, layout: &str, t: &TableDef) -> Option<usize> {
         let (places, by_path) = self.select_places(self.places(format, layout, &t.record), t);
         if by_path {
             return places.into_iter().filter_map(|p| p.count).min();
         }
+        if self.shares_record(t) {
+            return None;
+        }
         common_count(places.into_iter())
+    }
+
+    /// Whether another table names the record of `t`. When the table path selects no place of that record, no place is
+    /// the own place of either table (ADR 0059, which replaces the sentence of ADR 0057 that a place is the own place
+    /// when all places have the same count).
+    fn shares_record(&self, t: &TableDef) -> bool {
+        self.tables
+            .iter()
+            .any(|o| o.key != t.key && o.record == t.record)
+    }
+
+    /// The places that are the own place of the table `t`: the places that its path selects, else every remaining place
+    /// when no other table names the record, else none.
+    fn own_places<'a>(&self, places: Vec<Place<'a>>, t: &TableDef) -> Vec<Place<'a>> {
+        match self.select_places(places, t) {
+            (places, true) => places,
+            (places, false) if !self.shares_record(t) => places,
+            _ => Vec::new(),
+        }
     }
 
     /// The count of the list of `record` when every layout that places it stores it with the same count.
@@ -1011,7 +1106,7 @@ impl Spec {
         common_count(self.formats.iter().flat_map(|f| {
             f.layouts
                 .iter()
-                .flat_map(|l| self.places_of_table(self.places(&f.key, &l.name, &t.record), t))
+                .flat_map(|l| self.own_places(self.places(&f.key, &l.name, &t.record), t))
         }))
     }
 

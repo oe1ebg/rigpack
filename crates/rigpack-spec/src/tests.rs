@@ -1027,10 +1027,11 @@ fn a_slot_table_an_id_table_and_every_policy_load() {
     );
 }
 
-/// Schema 1.5.0 admits the `id_key` of a table that the edits do not run yet (issue 526): it is refused at load, never
-/// ignored, whatever version the dictionary declares and whatever else the table has.
+/// The `id_key` of a table (schema 1.5.0, ADR 0059): one of `id_field` and `id_key`, and each inconsistent form is
+/// refused with the table and the property.
 #[test]
-fn an_id_key_that_the_kit_does_not_run_is_refused_by_table_and_name() {
+fn an_id_key_loads_and_each_inconsistent_form_is_refused_by_table_and_property() {
+    let id_key = json!({"key": "slot", "min": 1, "max": 6});
     let load = |version: &str, table: Value| {
         build(with(with_rules(), "fields.json", |f| {
             f["schema_version"] = json!(version);
@@ -1039,29 +1040,150 @@ fn an_id_key_that_the_kit_does_not_run_is_refused_by_table_and_name() {
             t.extend(table.as_object().unwrap().clone());
         }))
     };
-    let id_key = json!({"key": "slot", "min": 1, "max": 6});
-    for version in ["1.0.0", "1.4.0", "1.5.0"] {
-        // the identities of the older schemas load as before
-        load(version, json!({})).unwrap();
-        load(
-            version,
-            json!({"identity": "id", "id_field": "demo.item.v"}),
-        )
-        .unwrap();
-        for table in [
-            json!({"identity": "id", "id_key": id_key}),
+    let ok = load(
+        "1.5.0",
+        json!({"identity": "id", "id_key": id_key, "sort": {"key": "slot", "direction": "asc"}}),
+    )
+    .expect("an id_key table with a sort by its key loads");
+    let k = ok.table("demo.items").unwrap().id_key.clone().unwrap();
+    assert_eq!((k.key.as_str(), k.min, k.max, k.size()), ("slot", 1, 6, 6));
+    assert_eq!(k.numbers().collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+    // the size saturates for a range that no count holds: no panic, no wrap
+    let wide = |min, max| crate::IdKey {
+        key: "slot".into(),
+        min,
+        max,
+    };
+    assert_eq!(
+        wide(0, i64::MAX).size(),
+        usize::try_from(1u64 << 63).unwrap_or(usize::MAX)
+    );
+    assert_eq!(wide(0, 0).size(), 1);
+    assert!(wide(0, i64::MAX).size() > 0);
+    // the identities of the older forms load as before
+    load("1.0.0", json!({})).unwrap();
+    load(
+        "1.4.0",
+        json!({"identity": "id", "id_field": "demo.item.v"}),
+    )
+    .unwrap();
+    let cases = [
+        (
             json!({"identity": "id", "id_field": "demo.item.v", "id_key": id_key}),
-            json!({"id_key": id_key}),
-        ] {
-            let e = err(load(version, table.clone()));
-            assert!(
-                e.contains(
-                    "table demo.items: id_key is declared, but this kit does not run it yet"
-                ),
-                "{version} {table}: {e}"
-            );
-        }
+            "id_field and id_key",
+        ),
+        (json!({"identity": "id"}), "needs id_field or id_key"),
+        (json!({"id_key": id_key}), "id_key is only for identity id"),
+        (
+            json!({"identity": "slot", "live": "live", "id_key": id_key}),
+            "id_key is only for identity id",
+        ),
+        (
+            json!({"identity": "id", "id_key": {"key": "slot", "min": 7, "max": 6}}),
+            "id_key min is above max",
+        ),
+        (
+            json!({"identity": "id", "id_key": {"key": "slot", "min": -1, "max": 6}}),
+            "id_key min is negative",
+        ),
+        (
+            json!({"identity": "id", "id_key": {"key": "", "min": 1, "max": 6}}),
+            "id_key key is empty",
+        ),
+        (
+            json!({"identity": "id", "id_key": {"key": "a.b", "min": 1, "max": 6}}),
+            "id_key key has a dot",
+        ),
+        (
+            json!({"identity": "id", "id_key": {"key": "index", "min": 1, "max": 6}}),
+            "id_key key is index",
+        ),
+        (
+            json!({"identity": "id", "id_key": {"key": "v", "min": 1, "max": 6}}),
+            "id_key key is the doc_key of a field",
+        ),
+        (
+            json!({"identity": "id", "id_key": id_key, "capacity": 6}),
+            "id_key takes no capacity",
+        ),
+    ];
+    for (table, text) in cases {
+        let e = err(load("1.5.0", table.clone()));
+        assert!(
+            e.contains("table demo.items") && e.contains(text),
+            "{table}: {e}"
+        );
     }
+    let e = err(load("1.4.0", json!({"identity": "id", "id_key": id_key})));
+    assert!(e.contains("id_key") && e.contains("1.5.0"), "{e}");
+}
+
+/// An `id_key` whose key is the doc_key of a field of an inline sub-record (one without a doc_key of its own, at any
+/// depth) is refused: that field lands on the level of the entry. A sub-record with its own doc_key still loads.
+#[test]
+fn an_id_key_equal_to_a_doc_key_of_an_inline_sub_record_is_refused() {
+    // `outer_doc_key`: the doc_key of the field that holds `demo.mid` in the table record (None: inline);
+    // `mid_doc_key`: the same for `demo.inner` in `demo.mid`.
+    let load = |outer_doc_key: Option<&str>, mid_doc_key: Option<&str>| {
+        build(with(with_rules(), "fields.json", |f| {
+            f["schema_version"] = json!("1.5.0");
+            let t = f["tables"][0].as_object_mut().unwrap();
+            t.remove("sort");
+            t.insert("identity".into(), json!("id"));
+            t.insert("id_key".into(), json!({"key": "slot", "min": 1, "max": 6}));
+            f["records"][1]["size"] = json!(4);
+            f["records"].as_array_mut().unwrap().extend([
+                marks(json!({"key": "demo.mid", "name": "Mid", "size": 2})),
+                marks(json!({"key": "demo.inner", "name": "Inner", "size": 1})),
+            ]);
+            let sub = |key: &str,
+                       record: &str,
+                       offset: u32,
+                       size: u32,
+                       element: &str,
+                       dk: Option<&str>| {
+                let mut v = marks(json!({"key": key, "record": record, "offset": offset,
+                    "size": size, "type": "record", "element": element, "kind": "decoded"}));
+                if let Some(dk) = dk {
+                    v["doc_key"] = json!(dk);
+                }
+                v
+            };
+            let fields = f["fields"].as_array_mut().unwrap();
+            fields.push(sub(
+                "demo.item.mid",
+                "demo.item",
+                2,
+                2,
+                "demo.mid",
+                outer_doc_key,
+            ));
+            fields.push(sub(
+                "demo.mid.inner",
+                "demo.mid",
+                0,
+                1,
+                "demo.inner",
+                mid_doc_key,
+            ));
+            fields.push(marks(
+                json!({"key": "demo.inner.s", "record": "demo.inner", "offset": 0,
+                "size": 1, "type": "u8", "kind": "decoded", "doc_key": "slot"}),
+            ));
+        }))
+    };
+    // two levels of inlining: the field lands on the level of the entry
+    let e = err(load(None, None));
+    assert!(
+        e.contains("table demo.items")
+            && e.contains("id_key")
+            && e.contains("slot")
+            && e.contains("demo.inner.s"),
+        "{e}"
+    );
+    // a doc_key on either sub-record field keeps the field inside a named sub-record
+    load(None, Some("in")).expect("an inner sub-record with its own doc_key loads");
+    load(Some("m"), None).expect("a sub-record with its own doc_key loads");
 }
 
 // ------------------------------------------------------------------------------------ defaults, fill, conversion
@@ -3431,3 +3553,108 @@ mod table_name_tests;
 
 #[path = "tests/unset.rs"]
 mod unset;
+
+/// A constant and a fixed entry hold only a number that the field stores exactly.
+#[test]
+fn a_constant_or_fixed_number_must_be_a_step_of_the_field() {
+    // (changes of the field demo.item.v, good values, refused values)
+    let cases: Vec<(Value, Vec<Value>, Vec<Value>)> = vec![
+        (
+            json!({"type": "s16le", "scale": 0.5, "range": {"min": 0, "max": 20}}),
+            vec![json!(10.5), json!(10)],
+            vec![json!(10.3)],
+        ),
+        (
+            json!({"scale": 5, "bias": 2, "default": 2, "range": {"min": 2, "max": 200}}),
+            vec![json!(12), json!(7)],
+            vec![json!(10), json!(13)],
+        ),
+        (
+            json!({"zero_value": "none", "scale": 5, "default": 5, "range": {"min": 5, "max": 50}}),
+            vec![json!("none"), json!(10)],
+            vec![json!(11)],
+        ),
+    ];
+    for (n, (change, good, bad)) in cases.iter().enumerate() {
+        let edit = |f: &mut Value| {
+            for (k, x) in change.as_object().unwrap() {
+                f["fields"][4][k] = x.clone();
+            }
+        };
+        let constant = |x: &Value| {
+            let mut r = item_rule(json!([]));
+            r["constants"] = json!([{"to": "demo.item.v", "to_path": "items[].v", "value": x}]);
+            load_list_rule_with(r, edit)
+        };
+        let fixed = |x: &Value| {
+            load_list_rule_with(
+                item_rule(json!([{"list": "items", "entry": {"index": 5, "v": x}}])),
+                edit,
+            )
+        };
+        for x in good {
+            constant(x).unwrap_or_else(|e| panic!("case {n}: constant {x}: {e}"));
+            fixed(x).unwrap_or_else(|e| panic!("case {n}: fixed {x}: {e}"));
+        }
+        for x in bad {
+            for (what, r) in [("constant", constant(x)), ("fixed", fixed(x))] {
+                let e = r.err().map(|e| e.to_string()).unwrap_or_default();
+                assert!(
+                    e.contains("rule from_other") && e.contains("not accepted by field"),
+                    "case {n}: {what} {x}: {e}"
+                );
+            }
+        }
+    }
+}
+
+/// A fixed entry takes the value forms of a field with an enum, of a text in parts and of a key of the pack.
+#[test]
+fn a_fixed_entry_takes_flags_texts_parts_and_keys_of_the_pack() {
+    let entry = |e: Value, ty: &str, size: u64| {
+        let mut e = e;
+        e["index"] = json!(5);
+        load_list_rule_with(
+            item_rule(json!([{"list": "items", "entry": e}])),
+            |f: &mut Value| {
+                if ty != "u8" {
+                    f["fields"][4]["type"] = json!(ty);
+                    f["fields"][4]["size"] = json!(size);
+                    f["fields"][4]["enum"] = json!("demo.magic");
+                    f["fields"][4].as_object_mut().unwrap().remove("range");
+                }
+            },
+        )
+    };
+    // a flag with an enum: true and false, and an enum name
+    entry(json!({"v": true}), "flag", 1).expect("true for a flag with an enum");
+    entry(json!({"v": false}), "flag", 1).expect("false for a flag with an enum");
+    // a text and a bytes value for a field with an enum
+    entry(json!({"v": "plain text"}), "ascii", 2).expect("a text for a field with an enum");
+    entry(json!({"v": "ONE"}), "ascii", 2).expect("an enum name");
+    entry(json!({"v": "4142"}), "bytes", 2).expect("a bytes value for a field with an enum");
+    // the enum field of the list keeps its enum names, and a key that no field has goes to the pack
+    entry(json!({"e": "ONE"}), "u8", 1).expect("an enum name");
+    entry(json!({"nope": "x"}), "u8", 1).expect("a key of the pack");
+    let e = err(entry(json!({"v": "zz"}), "bytes", 2));
+    assert!(e.contains("not accepted by field demo.item.v"), "{e}");
+}
+
+#[test]
+fn a_fixed_entry_takes_a_text_that_the_file_stores_in_parts() {
+    let parts = |f: &mut Value| {
+        for (n, mask) in ["0x0F", "0xF0"].into_iter().enumerate() {
+            f["fields"].as_array_mut().unwrap().push(marks(json!({
+                "key": format!("demo.item.p{n}"), "record": "demo.item", "offset": 3, "size": 1,
+                "mask": mask, "type": "bits", "kind": "decoded", "doc_key": "nm", "doc_part": n,
+                "doc_join": ""})));
+        }
+    };
+    let entry = |v: Value| {
+        load_list_rule_with(
+            item_rule(json!([{"list": "items", "entry": {"index": 5, "nm": v}}])),
+            parts,
+        )
+    };
+    entry(json!("ab")).unwrap_or_else(|e| panic!("{e}"));
+}
