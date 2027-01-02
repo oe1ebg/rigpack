@@ -206,6 +206,16 @@ fn session<T: Send + 'static>(
     flags: &[&str],
     script: impl FnOnce(&mut Client) -> T + Send + 'static,
 ) -> Ended<T> {
+    session_of(&PRODUCT, rig, flags, script)
+}
+
+/// [`session`] over another product.
+fn session_of<T: Send + 'static>(
+    product: &rigpack_cli::Product,
+    rig: &Rig,
+    flags: &[&str],
+    script: impl FnOnce(&mut Client) -> T + Send + 'static,
+) -> Ended<T> {
     let (tx, rx) = channel();
     let out = Shared::default();
     let (mut io, opens) = counted(rig);
@@ -230,7 +240,7 @@ fn session<T: Send + 'static>(
     argv.extend(flags.iter().map(|x| (*x).to_owned()));
     let mut err = Vec::new();
     let code = rigpack_cli::mcp_with(
-        &PRODUCT,
+        product,
         &argv,
         &mut io,
         Box::new(ChanRead {
@@ -2519,4 +2529,102 @@ fn the_file_tools_pass_the_pack_options() {
     assert_eq!(e.code, 0, "{}", e.err);
     assert_eq!(std::fs::read(&out).unwrap(), want);
     assert!(!std::path::Path::new(&bad).exists());
+}
+
+// ---- fixed arguments of an extension tool (ADR 0060) ---------------------------------------------------------------------
+
+static FIXED_SPEC: rigpack_cli::CommandSpec = rigpack_cli::CommandSpec {
+    name: "fixed-echo",
+    help: "Echo the arguments.",
+    args: &[
+        rigpack_cli::ArgSpec::positional("word", rigpack_cli::ValueType::Text, "a word").required(),
+        rigpack_cli::ArgSpec::option("count", rigpack_cli::ValueType::Integer, "a number"),
+        rigpack_cli::ArgSpec::flag("loud", "a switch"),
+    ],
+    rest: false,
+};
+
+struct FixedEcho;
+
+impl rigpack_cli::Extension for FixedEcho {
+    fn command(&self) -> &rigpack_cli::CommandSpec {
+        &FIXED_SPEC
+    }
+    fn run(&self, call: &mut rigpack_cli::Call) -> u8 {
+        let _ = writeln!(
+            call.out,
+            "{}",
+            json!({
+                "word": call.values.one("word"),
+                "count": call.values.one("count"),
+                "loud": call.values.flag("loud"),
+            })
+        );
+        0
+    }
+    fn mcp_tier(&self) -> Option<rigpack_cli::McpTier> {
+        Some(rigpack_cli::McpTier::ReadOnly)
+    }
+    fn mcp_fixed(&self) -> Vec<(&'static str, rigpack_cli::McpFixed)> {
+        vec![
+            ("loud", rigpack_cli::McpFixed::Flag(true)),
+            ("count", rigpack_cli::McpFixed::Text("5")),
+        ]
+    }
+}
+
+static FIXED_ECHO: FixedEcho = FixedEcho;
+static FIXED_PRODUCT: rigpack_cli::Product = rigpack_cli::Product {
+    name: "toykit",
+    version: "0.0.1",
+    about: "A product whose extension tool fixes arguments",
+    kit: &crate::common::KIT,
+    extensions: &[&FIXED_ECHO],
+    radios: &[],
+};
+
+#[test]
+fn a_stdio_session_serves_an_extension_tool_with_its_fixed_arguments_and_the_command_line_is_unchanged(
+) {
+    let rig = Rig::none();
+    let e = session_of(&FIXED_PRODUCT, &rig, &[], |c| {
+        let tools = c.request("tools/list", json!({}));
+        let tool = tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "fixed-echo")
+            .unwrap()
+            .clone();
+        let named = c.err("fixed-echo", json!({"word": "w", "loud": false}));
+        let ran = c.ok("fixed-echo", json!({"word": "w"}));
+        (tool, named, ran)
+    });
+    assert_eq!(e.code, 0, "{}", e.err);
+    let (tool, named, ran) = e.value;
+    let schema = &tool["inputSchema"];
+    assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(schema["required"], json!(["word"]));
+    let keys: Vec<&str> = schema["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, ["word"]);
+    assert!(named.contains("unknown argument"), "{named}");
+    assert_eq!(ran, json!({"word": "w", "count": "5", "loud": true}));
+    // the command line takes the arguments as before
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let argv: Vec<String> = ["toykit", "fixed-echo", "w"]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    assert_eq!(
+        rigpack_cli::run(&FIXED_PRODUCT, &argv, &mut out, &mut err),
+        0
+    );
+    let v: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v, json!({"word": "w", "count": null, "loud": false}));
 }

@@ -60,7 +60,7 @@ use rigpack_codec::Kit;
 
 pub use args::{ArgKind, ArgSpec, CommandSpec, ValueType, Values, REST};
 pub use link_api::{classify_ports, link_settings};
-pub use mcp::McpTier;
+pub use mcp::{McpFixed, McpTier};
 pub use radio::{PacketMaker, RadioEntry, RadioIo, StreamMaker};
 pub use secret::{EnvError, SecretIo};
 
@@ -91,6 +91,16 @@ pub trait Extension: Sync {
     /// must declare neither (ADR 0021).
     fn mcp_tier(&self) -> Option<McpTier> {
         None
+    }
+    /// Arguments of the command that the MCP tool leaves out, each with a fixed value (ADR 0060). The default is
+    /// empty. The tool's schema has no property for them (and they are not in `required`); a call that names one is
+    /// refused as an unknown argument; a call runs the command with the fixed values, in the dry run and the live run
+    /// of a write-tier tool alike. The command line is not changed. The MCP server refuses to serve a product that
+    /// fixes a name that is not an argument of the command, fixes a name twice, gives a value of the wrong form (a
+    /// [`McpFixed::Flag`] for a flag, [`McpFixed::Texts`] only for a repeatable argument, [`McpFixed::Text`]
+    /// otherwise), or fixes `live` or `backup-dir` on a [`McpTier::Write`] tool.
+    fn mcp_fixed(&self) -> Vec<(&'static str, McpFixed)> {
+        Vec::new()
     }
     /// Whether the subcommand opens a radio and takes Ctrl-C (SPEC R13.14, ADR 0054). The default is `false`: the
     /// command is run through [`Extension::run`] and Ctrl-C ends it at once. With `true`, [`main`] installs the

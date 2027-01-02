@@ -56,6 +56,29 @@ pub enum McpTier {
     Write,
 }
 
+/// The fixed value of an argument that an extension's MCP tool leaves out (see `Extension::mcp_fixed`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum McpFixed {
+    /// The value of a flag.
+    Flag(bool),
+    /// One text, for an option or positional that is not repeatable.
+    Text(&'static str),
+    /// A list of texts, for a repeatable option or positional.
+    Texts(&'static [&'static str]),
+}
+
+impl McpFixed {
+    fn value(&self) -> Value {
+        match self {
+            Self::Flag(b) => Value::Bool(*b),
+            Self::Text(t) => Value::String((*t).to_owned()),
+            Self::Texts(ts) => {
+                Value::Array(ts.iter().map(|t| Value::String((*t).to_owned())).collect())
+            }
+        }
+    }
+}
+
 /// The byte streams of a session: what the MCP protocol reads and writes.
 pub(crate) type Streams = (Box<dyn Read + Send>, Box<dyn Write + Send>);
 
@@ -688,6 +711,8 @@ fn extension_tools(product: &Product) -> Result<Vec<ToolDef>, String> {
             _ => {}
         }
         let write = tier == McpTier::Write;
+        let fixed = e.mcp_fixed();
+        check_fixed(c, write, &fixed)?;
         out.push(ToolDef {
             name: c.name.to_owned(),
             tier: if write { EXT_WRITE } else { EXT },
@@ -696,11 +721,54 @@ fn extension_tools(product: &Product) -> Result<Vec<ToolDef>, String> {
             } else {
                 c.help.to_owned()
             },
-            schema: ext_schema(c, write),
+            schema: ext_schema(c, write, &fixed),
             run: if write { Run::ExtWrite(idx) } else { Run::Ext(idx) },
         });
     }
     Ok(out)
+}
+
+/// The serve-time rules for the fixed arguments of one extension tool (ADR 0060).
+fn check_fixed(c: &CommandSpec, write: bool, fixed: &[(&str, McpFixed)]) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for (name, value) in fixed {
+        let tool = c.name;
+        if write && (*name == "live" || *name == "backup-dir") {
+            return Err(format!(
+                "the write-tier extension tool {tool:?} must not fix `{name}`: the tool must not leave out `live` or `backup-dir`"
+            ));
+        }
+        let Some(spec) = c.args.iter().find(|a| a.name == *name) else {
+            return Err(format!(
+                "the extension tool {tool:?} fixes `{name}`, which is not an argument of its command"
+            ));
+        };
+        if !seen.insert(*name) {
+            return Err(format!(
+                "the extension tool {tool:?} fixes `{name}` more than once"
+            ));
+        }
+        let ok = match value {
+            McpFixed::Flag(_) => spec.kind == ArgKind::Flag,
+            McpFixed::Text(_) => spec.kind != ArgKind::Flag && !spec.repeatable,
+            McpFixed::Texts(_) => spec.kind != ArgKind::Flag && spec.repeatable,
+        };
+        if !ok {
+            return Err(format!(
+                "the extension tool {tool:?} fixes `{name}` with a value of the wrong form: a flag takes a flag value, a repeatable argument a list of texts, any other argument one text"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `a` with the fixed values of the extension at `idx` added.
+pub(crate) fn with_fixed(c: &Ctx, idx: usize, a: &Args) -> Args {
+    let mut merged = a.clone();
+    for (name, value) in c.product.extensions[idx].mcp_fixed() {
+        merged.insert(name.to_owned(), value.value());
+    }
+    merged
 }
 
 /// The tools a server registers: the read-only table with its extensions, and with the write tier the write tools and
@@ -719,11 +787,14 @@ pub(crate) fn table(product: &Product, write: bool) -> Result<Vec<ToolDef>, Stri
 }
 
 /// The closed input schema of an extension tool, one property per argument.
-fn ext_schema(c: &CommandSpec, write: bool) -> Value {
+fn ext_schema(c: &CommandSpec, write: bool, fixed: &[(&str, McpFixed)]) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
     for a in c.args {
         if write && (a.name == "live" || a.name == "backup-dir") {
+            continue;
+        }
+        if fixed.iter().any(|(n, _)| *n == a.name) {
             continue;
         }
         let kind = match a.value {
@@ -2054,8 +2125,8 @@ pub(crate) fn call(
     validate(&tool.schema, args)?;
     match tool.run {
         Run::Builtin(h) => h(ctx, args),
-        Run::Ext(i) => ext_read(ctx, i, args),
-        Run::ExtWrite(i) => mcp_write::ext_plan(ctx, i, args),
+        Run::Ext(i) => ext_read(ctx, i, &with_fixed(ctx, i, args)),
+        Run::ExtWrite(i) => mcp_write::ext_plan(ctx, i, &with_fixed(ctx, i, args)),
     }
 }
 
