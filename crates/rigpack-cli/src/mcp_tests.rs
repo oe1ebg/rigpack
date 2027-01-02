@@ -226,6 +226,58 @@ pub(crate) static P_FIXED: Product = Product {
     ..BASE
 };
 
+/// Used only by the test that counts runs: no other test runs this instance, so the count cannot race.
+static COUNT_EXT: Ext = Ext::fixing(
+    &FSPEC,
+    Some(McpTier::ReadOnly),
+    &[
+        ("loud", McpFixed::Flag(true)),
+        ("count", McpFixed::Text("7")),
+        ("tag", McpFixed::Texts(&["x", "y"])),
+    ],
+);
+static P_COUNT: Product = Product {
+    extensions: &[&COUNT_EXT],
+    ..BASE
+};
+
+static GSPEC: CommandSpec = CommandSpec {
+    name: "gtool",
+    help: "A tool whose flag is fixed to false.",
+    args: &[
+        ArgSpec::positional("file", ValueType::Text, "input"),
+        ArgSpec::flag("loud", "a switch"),
+    ],
+    rest: false,
+};
+static PSPEC: CommandSpec = CommandSpec {
+    name: "ptool",
+    help: "A tool whose positional argument is fixed.",
+    args: &[
+        ArgSpec::positional("file", ValueType::Text, "input").required(),
+        ArgSpec::flag("loud", "a switch"),
+    ],
+    rest: false,
+};
+static FALSE_EXT: Ext = Ext::fixing(
+    &GSPEC,
+    Some(McpTier::ReadOnly),
+    &[("loud", McpFixed::Flag(false))],
+);
+static POS_EXT: Ext = Ext::fixing(
+    &PSPEC,
+    Some(McpTier::ReadOnly),
+    &[("file", McpFixed::Text("fixed.txt"))],
+);
+static P_FALSE: Product = Product {
+    extensions: &[&FALSE_EXT],
+    ..BASE
+};
+static P_POS: Product = Product {
+    extensions: &[&POS_EXT],
+    ..BASE
+};
+
 const LIVE_FIXED: &[(&str, McpFixed)] = &[("live", McpFixed::Flag(true))];
 const DIR_FIXED: &[(&str, McpFixed)] = &[("backup-dir", McpFixed::Text("d"))];
 const UNKNOWN_FIXED: &[(&str, McpFixed)] = &[("nope", McpFixed::Flag(true))];
@@ -275,7 +327,7 @@ static P_BAD_TEXT: Product = Product {
 
 #[test]
 fn a_fixed_argument_is_left_out_of_the_schema_and_its_value_reaches_the_extension() {
-    let ro = table(&P_FIXED, false).unwrap();
+    let ro = table(&P_COUNT, false).unwrap();
     let t = ro.iter().find(|t| t.name == "ftool").unwrap();
     let p = t.schema["properties"].as_object().unwrap();
     assert_eq!(p.keys().map(String::as_str).collect::<Vec<_>>(), ["file"]);
@@ -283,24 +335,68 @@ fn a_fixed_argument_is_left_out_of_the_schema_and_its_value_reaches_the_extensio
     assert_eq!(t.schema["additionalProperties"], false);
     let (c, mut io) = Counted::new();
     let mut ctx = Ctx {
-        product: &P_FIXED,
+        product: &P_COUNT,
         io: &mut io,
         write: None,
     };
-    let runs0 = F_EXT.runs.load(Ordering::SeqCst);
+    let runs0 = COUNT_EXT.runs.load(Ordering::SeqCst);
     let v = call(&mut ctx, &ro, "ftool", &args(json!({"file": "f"}))).unwrap();
     assert_eq!(v["loud"], true);
     assert_eq!(v["count"], "7");
     assert_eq!(v["tags"], json!(["x", "y"]));
     assert_eq!(v["file"], "f");
-    assert_eq!(F_EXT.runs.load(Ordering::SeqCst), runs0 + 1);
+    assert_eq!(COUNT_EXT.runs.load(Ordering::SeqCst), runs0 + 1);
     // a call that names a fixed argument is refused before the extension runs
     for name in ["loud", "count", "tag"] {
         let e = call(&mut ctx, &ro, "ftool", &args(json!({ (name): true }))).unwrap_err();
         assert!(e.contains("unknown argument"), "{e}");
     }
-    assert_eq!(F_EXT.runs.load(Ordering::SeqCst), runs0 + 1);
+    assert_eq!(COUNT_EXT.runs.load(Ordering::SeqCst), runs0 + 1);
     assert_eq!(c.opens.get(), 0);
+}
+
+#[test]
+fn a_flag_fixed_to_false_is_left_out_of_the_schema_and_reaches_the_extension_as_false() {
+    let ro = table(&P_FALSE, false).unwrap();
+    let t = ro.iter().find(|t| t.name == "gtool").unwrap();
+    let p = t.schema["properties"].as_object().unwrap();
+    assert_eq!(p.keys().map(String::as_str).collect::<Vec<_>>(), ["file"]);
+    assert_eq!(t.schema["additionalProperties"], false);
+    let (_c, mut io) = Counted::new();
+    let mut ctx = Ctx {
+        product: &P_FALSE,
+        io: &mut io,
+        write: None,
+    };
+    let v = call(&mut ctx, &ro, "gtool", &args(json!({"file": "f"}))).unwrap();
+    assert_eq!(v["loud"], false);
+    assert_eq!(v["file"], "f");
+    let e = call(&mut ctx, &ro, "gtool", &args(json!({"loud": false}))).unwrap_err();
+    assert!(e.contains("unknown argument"), "{e}");
+}
+
+#[test]
+fn a_positional_argument_fixed_to_a_text_is_left_out_of_the_schema_and_reaches_the_extension() {
+    let ro = table(&P_POS, false).unwrap();
+    let t = ro.iter().find(|t| t.name == "ptool").unwrap();
+    let p = t.schema["properties"].as_object().unwrap();
+    assert_eq!(p.keys().map(String::as_str).collect::<Vec<_>>(), ["loud"]);
+    assert!(!t.schema["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r == "file"));
+    assert_eq!(t.schema["additionalProperties"], false);
+    let (_c, mut io) = Counted::new();
+    let mut ctx = Ctx {
+        product: &P_POS,
+        io: &mut io,
+        write: None,
+    };
+    let v = call(&mut ctx, &ro, "ptool", &args(json!({}))).unwrap();
+    assert_eq!(v["file"], "fixed.txt");
+    let e = call(&mut ctx, &ro, "ptool", &args(json!({"file": "other"}))).unwrap_err();
+    assert!(e.contains("unknown argument"), "{e}");
 }
 
 #[test]
@@ -340,10 +436,18 @@ fn an_extension_without_fixed_arguments_keeps_its_schema() {
     let rw = table(&WITH_EXT, true).unwrap();
     let w = rw.iter().find(|t| t.name == "wtool").unwrap();
     assert_eq!(
-        w.schema["properties"].as_object().unwrap().len(),
-        4,
-        "{}",
-        w.schema
+        w.schema,
+        json!({
+            "type": "object",
+            "properties": {
+                "file": {"type": "string", "description": "input file"},
+                "count": {"type": "integer", "description": "a number"},
+                "tag": {"type": "array", "items": {"type": "string"}, "description": "tags"},
+                "loud": {"type": "boolean", "description": "a switch"},
+            },
+            "required": ["file"],
+            "additionalProperties": false,
+        })
     );
     assert!(W_EXT.mcp_fixed().is_empty());
 }

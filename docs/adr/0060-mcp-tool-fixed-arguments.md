@@ -5,7 +5,7 @@
 
 ## Context
 
-Issue 545. The input schema of an extension's MCP tool is generated from the whole `CommandSpec` (ADR 0021). A product that wants to offer a narrower tool than its command, for example a command with a flag that the tool must always set, has no way to do it.
+Issue 545. The input schema of an extension's MCP tool is generated from the whole `CommandSpec` ([ADR 0021](0021-mcp-shell-tiers-plan-tokens-and-in-process-serving.md)). A product that wants to offer a narrower tool than its command, for example a command with a flag that the tool must always set, has no way to do it.
 
 ## Decision drivers
 
