@@ -100,7 +100,7 @@
   {:else}
     <nav class="tabs" aria-label="Views">
       {#each tabs as t (t.id)}
-        <button type="button" class={{ active: tab === t.id }}aria-current={tab === t.id ? 'page' : undefined} disabled={t.needsFile && !st.source} onclick={() => (tab = t.id)}>
+        <button type="button" class={{ active: tab === t.id }} aria-current={tab === t.id ? 'page' : undefined} disabled={t.needsFile && !st.source} onclick={() => (tab = t.id)}>
           {t.label}
         </button>
       {/each}
