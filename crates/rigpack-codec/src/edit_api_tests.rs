@@ -1629,3 +1629,90 @@ fn a_tag_field_is_named_by_its_setting_name() {
     }
     assert_eq!(seen[0], seen[1]);
 }
+
+// ------------------------------------------------------------------------------ inline sub-records (kit finding K20)
+
+/// The mini pack with rows of two u16/u8 parts: `freq`, then an inline sub-record at byte 2 that holds the field `a` and,
+/// one level deeper, an inline sub-record with the field `deep.b` (a dotted key). `b_default` is the default of
+/// `deep.b`. The rows are a position list; the image holds two entries.
+fn inline_list(b_default: Option<i64>) -> (Kit, Parsed) {
+    let files = mini::edit(mini::files(), "fields.json", |f| {
+        f["records"].as_array_mut().unwrap().extend([
+            json!({"key": "mini.sub1", "name": "S1", "size": 2, "evidence": "E", "source": ["capture"]}),
+            json!({"key": "mini.sub2", "name": "S2", "size": 1, "evidence": "E", "source": ["capture"]}),
+        ]);
+        let fields = f["fields"].as_array_mut().unwrap();
+        fields.retain(|x| x["record"] != "mini.row" || x["key"] == "mini.row.freq");
+        let mut b = json!({"key": "mini.sub2.b", "record": "mini.sub2", "offset": 0, "size": 1, "type": "u8",
+            "kind": "decoded", "doc_key": "deep.b", "evidence": "E", "source": ["capture"]});
+        if let Some(d) = b_default {
+            b["default"] = json!(d);
+        }
+        fields.extend([
+            json!({"key": "mini.row.s1", "record": "mini.row", "offset": 2, "size": 2, "type": "record",
+                "element": "mini.sub1", "kind": "decoded", "evidence": "E", "source": ["capture"]}),
+            json!({"key": "mini.sub1.a", "record": "mini.sub1", "offset": 0, "size": 1, "type": "u8",
+                "kind": "decoded", "doc_key": "a", "default": 4, "evidence": "E", "source": ["capture"]}),
+            json!({"key": "mini.sub1.s2", "record": "mini.sub1", "offset": 1, "size": 1, "type": "record",
+                "element": "mini.sub2", "kind": "decoded", "evidence": "E", "source": ["capture"]}),
+            b,
+        ]);
+        f["tables"] = json!([{"key": "mini.rows", "path": "rows", "record": "mini.row", "identity": "position",
+            "doc": "Rows.", "evidence": "E", "source": ["capture"]}]);
+    });
+    let files = mini::edit(files, "conversion.json", |c| c["rules"] = json!([]));
+    let kit = mini::kit(vec![mini::pack("mini", files)]);
+    // two entries: a 1 and deep.b 2, then a 3 and deep.b 5 (the last byte is never 0xFF)
+    let img = mini::image(
+        "M1",
+        [(10, 1, 2), (11, 3, 5), (0, 0, 0xFF), (0, 0, 0xFF)],
+        [0; 4],
+    );
+    let parsed = kit.parse(&img).unwrap();
+    (kit, parsed)
+}
+
+fn row(kit: &Kit, o: &Outcome, i: usize) -> Value {
+    let p = kit.parse(o.bytes.as_ref().expect("bytes")).unwrap();
+    lossless(&p)["rows"][i].clone()
+}
+
+#[test]
+fn an_add_fills_the_defaults_of_inline_sub_records_at_any_depth() {
+    let (kit, p) = inline_list(Some(6));
+    let shown = lossless(&p);
+    assert_eq!(shown["rows"][1]["a"], 3, "{shown}");
+    assert_eq!(shown["rows"][1]["deep"]["b"], 5, "{shown}");
+    let r = channels_add(&kit, &p, "mini.rows", &json!({"freq": 77}), None).unwrap();
+    assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+    let new = row(&kit, &r.outcome, 2);
+    assert_eq!(new["freq"], 77);
+    assert_eq!(new["a"], 4);
+    assert_eq!(new["deep"]["b"], 6);
+    for k in ["freq", "a", "deep.b"] {
+        assert!(r.changed.iter().any(|c| c == k), "{k}: {:?}", r.changed);
+    }
+}
+
+#[test]
+fn an_add_without_a_default_of_a_sub_record_field_needs_a_value() {
+    let (kit, p) = inline_list(None);
+    let m = request_error(channels_add(
+        &kit,
+        &p,
+        "mini.rows",
+        &json!({"freq": 77}),
+        None,
+    ));
+    assert_eq!(m, "deep.b: the entry needs a value");
+}
+
+#[test]
+fn a_duplicate_copies_the_values_of_inline_sub_records() {
+    let (kit, p) = inline_list(Some(6));
+    let r = channels_duplicate(&kit, &p, "mini.rows", 1, None).unwrap();
+    assert!(r.outcome.applied, "{:?}", r.outcome.findings);
+    let copy = row(&kit, &r.outcome, 2);
+    assert_eq!(copy["a"], 3);
+    assert_eq!(copy["deep"]["b"], 5);
+}

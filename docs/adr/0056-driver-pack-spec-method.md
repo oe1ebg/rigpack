@@ -1,6 +1,6 @@
 # 0056. DriverPack has a required spec() method and the driver checks the model status
 
-**Status:** proposed
+**Status:** accepted (owner, 2026-12-30)
 **Date:** 2026-12-29
 
 ## Context

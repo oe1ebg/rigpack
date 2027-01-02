@@ -1987,6 +1987,7 @@ step). What `at` and `to` mean depends on the identity of the table:
   integer, or that differs from `at` or `slot`, is a request error. A move is a request error, a delete keeps the other
   numbers, and an entry with a number outside the range is no used place. The returned document is the document of the
   returned file, so a derived label is in it. `slot` is the number and the capacity is the size of the range.
+- **Inline sub-records.** An add also gives the doc_key fields of the inline sub-records of the record, at any depth, their defaults; a field without a default is a request error ("the entry needs a value"). A duplicate keeps the values of its source.
 - **Own place of a list.** When the table path selects no place of the record, a remaining place is the own place of
   the table only when no other table names the record, also when several places have the same count (ADR 0059). A table
   without an own place has no capacity from the file; a declared `capacity` is its limit.

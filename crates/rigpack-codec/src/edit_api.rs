@@ -1602,8 +1602,17 @@ fn add_core(
         })
         .map(|(k, _)| k.clone())
         .collect();
-    for f in record_fields(spec, &t.record) {
+    // the record's own fields, then the fields of its inline sub-records at any depth (K20)
+    let mut handled: BTreeSet<String> = BTreeSet::new();
+    let mut fields = record_fields(spec, &t.record);
+    for (rec, _) in spec.inline_records(&t.record).into_iter().skip(1) {
+        fields.extend(record_fields(spec, rec));
+    }
+    for f in fields {
         let k = f.doc_key.clone().unwrap_or_default();
+        if !handled.insert(k.clone()) {
+            continue;
+        }
         // the entry of a duplicate is a document entry: it holds a dotted key nested
         if held(&entry, &k).is_some() || entry.contains_key(&k) || missing_ok(f) {
             continue;
