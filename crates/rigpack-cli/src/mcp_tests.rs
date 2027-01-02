@@ -18,7 +18,9 @@ use rigpack_io::{Clock, FakeOpener};
 use rigpack_pack_toyclone::TOYCLONE;
 
 use super::*;
-use crate::{mcp_with, ArgSpec, Call, CommandSpec, Extension, McpTier, Product, ValueType};
+use crate::{
+    mcp_with, ArgSpec, Call, CommandSpec, Extension, McpFixed, McpTier, Product, ValueType,
+};
 
 static KIT: Kit = Kit::new(&[&TOYCLONE]);
 
@@ -79,15 +81,24 @@ static ROLIVE: CommandSpec = CommandSpec {
 pub(crate) struct Ext {
     pub spec: &'static CommandSpec,
     pub tier: Option<McpTier>,
+    pub fixed: &'static [(&'static str, McpFixed)],
     pub runs: AtomicUsize,
     pub live_runs: AtomicUsize,
 }
 
 impl Ext {
     pub(crate) const fn new(spec: &'static CommandSpec, tier: Option<McpTier>) -> Ext {
+        Ext::fixing(spec, tier, &[])
+    }
+    pub(crate) const fn fixing(
+        spec: &'static CommandSpec,
+        tier: Option<McpTier>,
+        fixed: &'static [(&'static str, McpFixed)],
+    ) -> Ext {
         Ext {
             spec,
             tier,
+            fixed,
             runs: AtomicUsize::new(0),
             live_runs: AtomicUsize::new(0),
         }
@@ -124,6 +135,9 @@ impl Extension for Ext {
     }
     fn mcp_tier(&self) -> Option<McpTier> {
         self.tier
+    }
+    fn mcp_fixed(&self) -> Vec<(&'static str, McpFixed)> {
+        self.fixed.to_vec()
     }
 }
 
@@ -166,6 +180,295 @@ static P_ROLIVE: Product = Product {
     extensions: &[&ROLIVE_EXT],
     ..BASE
 };
+
+static FSPEC: CommandSpec = CommandSpec {
+    name: "ftool",
+    help: "A read-only tool with fixed arguments.",
+    args: &[
+        ArgSpec::positional("file", ValueType::Text, "input"),
+        ArgSpec::option("count", ValueType::Integer, "a number").required(),
+        ArgSpec::option("tag", ValueType::Text, "tags").repeatable(),
+        ArgSpec::flag("loud", "a switch"),
+    ],
+    rest: false,
+};
+static FWSPEC: CommandSpec = CommandSpec {
+    name: "fwtool",
+    help: "A write tool with fixed arguments.",
+    args: &[
+        ArgSpec::positional("file", ValueType::Path, "input file"),
+        ArgSpec::option("count", ValueType::Integer, "a number"),
+        ArgSpec::flag("loud", "a switch"),
+        ArgSpec::flag("live", "live"),
+        ArgSpec::option("backup-dir", ValueType::Path, "backups"),
+    ],
+    rest: false,
+};
+pub(crate) static F_EXT: Ext = Ext::fixing(
+    &FSPEC,
+    Some(McpTier::ReadOnly),
+    &[
+        ("loud", McpFixed::Flag(true)),
+        ("count", McpFixed::Text("7")),
+        ("tag", McpFixed::Texts(&["x", "y"])),
+    ],
+);
+pub(crate) static FW_EXT: Ext = Ext::fixing(
+    &FWSPEC,
+    Some(McpTier::Write),
+    &[
+        ("loud", McpFixed::Flag(true)),
+        ("count", McpFixed::Text("7")),
+    ],
+);
+pub(crate) static P_FIXED: Product = Product {
+    extensions: &[&F_EXT, &FW_EXT],
+    ..BASE
+};
+
+/// Used only by the test that counts runs: no other test runs this instance, so the count cannot race.
+static COUNT_EXT: Ext = Ext::fixing(
+    &FSPEC,
+    Some(McpTier::ReadOnly),
+    &[
+        ("loud", McpFixed::Flag(true)),
+        ("count", McpFixed::Text("7")),
+        ("tag", McpFixed::Texts(&["x", "y"])),
+    ],
+);
+static P_COUNT: Product = Product {
+    extensions: &[&COUNT_EXT],
+    ..BASE
+};
+
+static GSPEC: CommandSpec = CommandSpec {
+    name: "gtool",
+    help: "A tool whose flag is fixed to false.",
+    args: &[
+        ArgSpec::positional("file", ValueType::Text, "input"),
+        ArgSpec::flag("loud", "a switch"),
+    ],
+    rest: false,
+};
+static PSPEC: CommandSpec = CommandSpec {
+    name: "ptool",
+    help: "A tool whose positional argument is fixed.",
+    args: &[
+        ArgSpec::positional("file", ValueType::Text, "input").required(),
+        ArgSpec::flag("loud", "a switch"),
+    ],
+    rest: false,
+};
+static FALSE_EXT: Ext = Ext::fixing(
+    &GSPEC,
+    Some(McpTier::ReadOnly),
+    &[("loud", McpFixed::Flag(false))],
+);
+static POS_EXT: Ext = Ext::fixing(
+    &PSPEC,
+    Some(McpTier::ReadOnly),
+    &[("file", McpFixed::Text("fixed.txt"))],
+);
+static P_FALSE: Product = Product {
+    extensions: &[&FALSE_EXT],
+    ..BASE
+};
+static P_POS: Product = Product {
+    extensions: &[&POS_EXT],
+    ..BASE
+};
+
+const LIVE_FIXED: &[(&str, McpFixed)] = &[("live", McpFixed::Flag(true))];
+const DIR_FIXED: &[(&str, McpFixed)] = &[("backup-dir", McpFixed::Text("d"))];
+const UNKNOWN_FIXED: &[(&str, McpFixed)] = &[("nope", McpFixed::Flag(true))];
+const TWICE_FIXED: &[(&str, McpFixed)] = &[
+    ("loud", McpFixed::Flag(true)),
+    ("loud", McpFixed::Flag(false)),
+];
+const FLAG_TEXT: &[(&str, McpFixed)] = &[("loud", McpFixed::Text("yes"))];
+const LIST_ON_SINGLE: &[(&str, McpFixed)] = &[("count", McpFixed::Texts(&["1"]))];
+const TEXT_ON_LIST: &[(&str, McpFixed)] = &[("tag", McpFixed::Text("a"))];
+
+static BAD_LIVE: Ext = Ext::fixing(&FWSPEC, Some(McpTier::Write), LIVE_FIXED);
+static BAD_DIR: Ext = Ext::fixing(&FWSPEC, Some(McpTier::Write), DIR_FIXED);
+static BAD_UNKNOWN: Ext = Ext::fixing(&FSPEC, Some(McpTier::ReadOnly), UNKNOWN_FIXED);
+static BAD_TWICE: Ext = Ext::fixing(&FSPEC, Some(McpTier::ReadOnly), TWICE_FIXED);
+static BAD_FLAG_TEXT: Ext = Ext::fixing(&FSPEC, Some(McpTier::ReadOnly), FLAG_TEXT);
+static BAD_LIST: Ext = Ext::fixing(&FSPEC, Some(McpTier::ReadOnly), LIST_ON_SINGLE);
+static BAD_TEXT: Ext = Ext::fixing(&FSPEC, Some(McpTier::ReadOnly), TEXT_ON_LIST);
+static P_BAD_LIVE: Product = Product {
+    extensions: &[&BAD_LIVE],
+    ..BASE
+};
+static P_BAD_DIR: Product = Product {
+    extensions: &[&BAD_DIR],
+    ..BASE
+};
+static P_BAD_UNKNOWN: Product = Product {
+    extensions: &[&BAD_UNKNOWN],
+    ..BASE
+};
+static P_BAD_TWICE: Product = Product {
+    extensions: &[&BAD_TWICE],
+    ..BASE
+};
+static P_BAD_FLAG_TEXT: Product = Product {
+    extensions: &[&BAD_FLAG_TEXT],
+    ..BASE
+};
+static P_BAD_LIST: Product = Product {
+    extensions: &[&BAD_LIST],
+    ..BASE
+};
+static P_BAD_TEXT: Product = Product {
+    extensions: &[&BAD_TEXT],
+    ..BASE
+};
+
+#[test]
+fn a_fixed_argument_is_left_out_of_the_schema_and_its_value_reaches_the_extension() {
+    let ro = table(&P_COUNT, false).unwrap();
+    let t = ro.iter().find(|t| t.name == "ftool").unwrap();
+    let p = t.schema["properties"].as_object().unwrap();
+    assert_eq!(p.keys().map(String::as_str).collect::<Vec<_>>(), ["file"]);
+    assert_eq!(t.schema["required"], json!(["file"]));
+    assert_eq!(t.schema["additionalProperties"], false);
+    let (c, mut io) = Counted::new();
+    let mut ctx = Ctx {
+        product: &P_COUNT,
+        io: &mut io,
+        write: None,
+    };
+    let runs0 = COUNT_EXT.runs.load(Ordering::SeqCst);
+    let v = call(&mut ctx, &ro, "ftool", &args(json!({"file": "f"}))).unwrap();
+    assert_eq!(v["loud"], true);
+    assert_eq!(v["count"], "7");
+    assert_eq!(v["tags"], json!(["x", "y"]));
+    assert_eq!(v["file"], "f");
+    assert_eq!(COUNT_EXT.runs.load(Ordering::SeqCst), runs0 + 1);
+    // a call that names a fixed argument is refused before the extension runs
+    for name in ["loud", "count", "tag"] {
+        let e = call(&mut ctx, &ro, "ftool", &args(json!({ (name): true }))).unwrap_err();
+        assert!(e.contains("unknown argument"), "{e}");
+    }
+    assert_eq!(COUNT_EXT.runs.load(Ordering::SeqCst), runs0 + 1);
+    assert_eq!(c.opens.get(), 0);
+}
+
+#[test]
+fn a_flag_fixed_to_false_is_left_out_of_the_schema_and_reaches_the_extension_as_false() {
+    let ro = table(&P_FALSE, false).unwrap();
+    let t = ro.iter().find(|t| t.name == "gtool").unwrap();
+    let p = t.schema["properties"].as_object().unwrap();
+    assert_eq!(p.keys().map(String::as_str).collect::<Vec<_>>(), ["file"]);
+    assert_eq!(t.schema["additionalProperties"], false);
+    let (_c, mut io) = Counted::new();
+    let mut ctx = Ctx {
+        product: &P_FALSE,
+        io: &mut io,
+        write: None,
+    };
+    let v = call(&mut ctx, &ro, "gtool", &args(json!({"file": "f"}))).unwrap();
+    assert_eq!(v["loud"], false);
+    assert_eq!(v["file"], "f");
+    let e = call(&mut ctx, &ro, "gtool", &args(json!({"loud": false}))).unwrap_err();
+    assert!(e.contains("unknown argument"), "{e}");
+}
+
+#[test]
+fn a_positional_argument_fixed_to_a_text_is_left_out_of_the_schema_and_reaches_the_extension() {
+    let ro = table(&P_POS, false).unwrap();
+    let t = ro.iter().find(|t| t.name == "ptool").unwrap();
+    let p = t.schema["properties"].as_object().unwrap();
+    assert_eq!(p.keys().map(String::as_str).collect::<Vec<_>>(), ["loud"]);
+    assert!(!t.schema["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r == "file"));
+    assert_eq!(t.schema["additionalProperties"], false);
+    let (_c, mut io) = Counted::new();
+    let mut ctx = Ctx {
+        product: &P_POS,
+        io: &mut io,
+        write: None,
+    };
+    let v = call(&mut ctx, &ro, "ptool", &args(json!({}))).unwrap();
+    assert_eq!(v["file"], "fixed.txt");
+    let e = call(&mut ctx, &ro, "ptool", &args(json!({"file": "other"}))).unwrap_err();
+    assert!(e.contains("unknown argument"), "{e}");
+}
+
+#[test]
+fn the_fixed_arguments_do_not_change_the_command_line() {
+    fn go(rest: &[&str]) -> (u8, String, String) {
+        let mut full = vec!["toykit".to_owned()];
+        full.extend(rest.iter().map(|s| (*s).to_owned()));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = crate::run(&P_FIXED, &full, &mut out, &mut err);
+        (
+            code,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    }
+    let (code, out, _) = go(&["ftool", "--count=3", "f"]);
+    assert_eq!(code, 0);
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(
+        (v["loud"].clone(), v["count"].clone()),
+        (json!(false), json!("3"))
+    );
+    let (code, out, _) = go(&["ftool", "--count=3", "--loud", "f"]);
+    assert_eq!(code, 0);
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["loud"], true);
+    let (_, help, err) = go(&["ftool", "--help"]);
+    let help = format!("{help}{err}");
+    assert!(
+        help.contains("--loud") && help.contains("--count") && help.contains("--tag"),
+        "{help}"
+    );
+}
+
+#[test]
+fn an_extension_without_fixed_arguments_keeps_its_schema() {
+    let rw = table(&WITH_EXT, true).unwrap();
+    let w = rw.iter().find(|t| t.name == "wtool").unwrap();
+    assert_eq!(
+        w.schema,
+        json!({
+            "type": "object",
+            "properties": {
+                "file": {"type": "string", "description": "input file"},
+                "count": {"type": "integer", "description": "a number"},
+                "tag": {"type": "array", "items": {"type": "string"}, "description": "tags"},
+                "loud": {"type": "boolean", "description": "a switch"},
+            },
+            "required": ["file"],
+            "additionalProperties": false,
+        })
+    );
+    assert!(W_EXT.mcp_fixed().is_empty());
+}
+
+#[test]
+fn a_product_that_breaks_the_fixed_argument_rules_does_not_serve() {
+    for (product, tool, what) in [
+        (&P_BAD_LIVE, "fwtool", "live"),
+        (&P_BAD_DIR, "fwtool", "backup-dir"),
+        (&P_BAD_UNKNOWN, "ftool", "not an argument"),
+        (&P_BAD_TWICE, "ftool", "more than once"),
+        (&P_BAD_FLAG_TEXT, "ftool", "wrong form"),
+        (&P_BAD_LIST, "ftool", "wrong form"),
+        (&P_BAD_TEXT, "ftool", "wrong form"),
+    ] {
+        let (code, err, touched) = mcp(product, &[]);
+        assert_eq!(code, 2, "{what}");
+        assert!(err.contains(tool) && err.contains(what), "{what}: {err}");
+        assert_eq!(touched, 0);
+    }
+}
 
 struct NoClock;
 impl Clock for NoClock {
@@ -488,7 +791,7 @@ fn an_extension_schema_has_one_property_per_argument_and_marks_the_required_ones
     let r = rw.iter().find(|t| t.name == "rtool").unwrap();
     assert_eq!(r.schema["required"], json!(["word"]));
     // the read-only schema has every argument of its command
-    let ro = ext_schema(&WSPEC, false);
+    let ro = ext_schema(&WSPEC, false, &[]);
     assert!(ro["properties"].get("live").is_some() && ro["properties"].get("backup-dir").is_some());
 }
 

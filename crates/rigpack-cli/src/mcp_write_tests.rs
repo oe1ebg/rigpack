@@ -343,6 +343,41 @@ fn a_write_tier_extension_plans_with_a_dry_run_and_writes_live_with_the_token() 
 }
 
 #[test]
+fn a_fixed_argument_is_used_by_the_dry_run_and_the_live_run_of_a_write_tier_extension() {
+    use crate::mcp::tests::{FW_EXT, P_FIXED};
+    let _lock = EXT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let backup = Tmp::new("ext-fixed");
+    let tier = WriteTier::new(backup.0.clone());
+    let (r, _) = run_tool(
+        Some(&tier),
+        &P_FIXED,
+        "fwtool",
+        json!({"file": "f", "loud": true}),
+    );
+    assert!(r.unwrap_err().contains("unknown argument"));
+    assert_eq!(FW_EXT.runs.load(Ordering::SeqCst), 0);
+    let (r, _) = run_tool(Some(&tier), &P_FIXED, "fwtool", json!({"file": "f"}));
+    let plan = r.unwrap();
+    assert_eq!(
+        (plan["loud"].clone(), plan["count"].clone()),
+        (json!(true), json!("7"))
+    );
+    let token = plan["plan_token"].as_str().unwrap().to_owned();
+    let (r, _) = run_tool(
+        Some(&tier),
+        &P_FIXED,
+        "radio_write",
+        json!({"token": token}),
+    );
+    let done = r.unwrap();
+    assert_eq!(done["live"], true);
+    assert_eq!(
+        (done["loud"].clone(), done["count"].clone()),
+        (json!(true), json!("7"))
+    );
+}
+
+#[test]
 fn a_refused_extension_dry_run_issues_no_token_and_a_refused_live_run_burns_it() {
     let _lock = EXT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let backup = Tmp::new("ext-refuse");
