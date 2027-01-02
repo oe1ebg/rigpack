@@ -70,7 +70,7 @@
   {#each nameNotes(resolved) as note, i (i)}<span class="hint">{note}</span>{/each}
   <ol>
     {#each members as m, i (i)}
-      {@const text = pointedText(m.pointed)}
+      {const text = $derived(pointedText(m.pointed))}
       <li data-row={i}>
         <span class="member">{text}{#if ineligible(m)} <span class="hint">(not eligible)</span>{/if}</span>
         {#if editable}

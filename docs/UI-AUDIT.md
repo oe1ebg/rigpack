@@ -17,22 +17,22 @@ synthetic packs `toyclone` and `toypacket`.
 |---|---|---|
 | runtime (`dependencies`) | none | none |
 | peer | `rigpack-js` | `*` |
-| peer | `svelte` | `5.59.2` |
+| peer | `svelte` | `5.63.1` |
 | dev | `@eslint/js` | `10.0.1` |
-| dev | `@playwright/test` | `1.65.1` |
-| dev | `@sveltejs/vite-plugin-svelte` | `7.3.2` |
+| dev | `@playwright/test` | `1.66.1` |
+| dev | `@sveltejs/vite-plugin-svelte` | `7.4.0` |
 | dev | `@testing-library/svelte` | `5.4.2` |
-| dev | `@types/node` | `26.6.11` |
+| dev | `@types/node` | `26.6.12` |
 | dev | `@vitest/coverage-v8` | `5.1.2` |
-| dev | `eslint` | `10.16.0` |
+| dev | `eslint` | `10.17.0` |
 | dev | `eslint-plugin-svelte` | `3.24.1` |
-| dev | `jsdom` | `31.0.1` |
+| dev | `jsdom` | `31.3.0` |
 | dev | `rigpack-js` | `workspace:*` |
-| dev | `svelte` | `5.59.2` |
-| dev | `svelte-check` | `4.7.8` |
+| dev | `svelte` | `5.63.1` |
+| dev | `svelte-check` | `4.8.2` |
 | dev | `typescript` | `6.0.3` |
-| dev | `typescript-eslint` | `8.74.0` |
-| dev | `vite` | `8.4.0` |
+| dev | `typescript-eslint` | `8.79.0` |
+| dev | `vite` | `8.4.6` |
 | dev | `vitest` | `5.1.2` |
 
 Counts: 0 runtime, 2 peer, 16 dev. The package has no runtime dependency: the host hands in `rigpack-js` as a value and

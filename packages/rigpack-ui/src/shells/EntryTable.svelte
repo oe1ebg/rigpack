@@ -16,6 +16,7 @@
   import { plural } from '../logic/format.js';
   import { refusal } from '../logic/session.js';
   import type { Referrer, Session } from '../logic/session.js';
+  import { fromAction } from 'svelte/attachments';
   import { gridAria } from '../state/gridAria.js';
   import { ROW_KEYS, rowKey } from '../state/gridKeys.js';
   import type { RowKey, RowRange } from '../state/gridKeys.js';
@@ -475,7 +476,7 @@
   {:else if view.rows.length === 0}
     <StatePanel kind="empty" text="No matching entries." actions={[{ label: 'Show every entry', run: () => store.clearView() }]} />
   {:else}
-    <div class="gridbox" role="region" aria-label={`Grid of ${list.list}`} bind:this={gridbox} use:oneTabStop use:gridAria={{ rows: data.map((r) => r.id as number), selected: selection.map(rowId) }}>
+    <div class="gridbox" role="region" aria-label={`Grid of ${list.list}`} bind:this={gridbox} {@attach fromAction(oneTabStop)} {@attach fromAction(gridAria, () => ({ rows: data.map((r) => r.id as number), selected: selection.map(rowId) }))}>
       <Grid {data} columns={gridColumns} selectedRows={selection.map(rowId)} multiselect select {hotkeys} {sortMarks} init={hookGrid} sizes={{ rowHeight: rowPx, headerHeight: rowPx }} />
     </div>
   {/if}
@@ -485,7 +486,7 @@
       <div
         class="dialog"
         role="presentation"
-        use:dialogFocus={'rp-add-title'}
+        {@attach fromAction(dialogFocus, () => 'rp-add-title')}
         onkeydown={(ev) => {
           if (ev.key === 'Enter' && (ev.target as HTMLInputElement).type === 'text') {
             ev.preventDefault();

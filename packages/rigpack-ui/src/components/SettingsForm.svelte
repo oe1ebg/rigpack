@@ -132,14 +132,12 @@
         <div class="settings">
       {#each g.items as f (f.key)}
         <!-- a locked or read-only setting has no control that takes the focus: its row does, so it can be selected -->
-        {@const shape = f.kind === 'redacted' ? null : shapeOf(f, f.value)}
-        {@const rowFocus = onselect !== undefined && (!f.editable || f.readOnly || (f.kind === 'complex' && shape === null) || f.kind === 'redacted')}
+        {const shape = $derived(f.kind === 'redacted' ? null : shapeOf(f, f.value))}
+        {const rowFocus = $derived(onselect !== undefined && (!f.editable || f.readOnly || (f.kind === 'complex' && shape === null) || f.kind === 'redacted'))}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div
-          class="setting"
+          class={['setting', { bad: errors[f.key], locked: !f.editable && !f.readOnly }]}
           data-setting={f.key}
-          class:bad={errors[f.key]}
-          class:locked={!f.editable && !f.readOnly}
           role={rowFocus ? 'group' : undefined}
           aria-label={rowFocus ? `Details of ${labelOf(f.key, f)}` : undefined}
           tabindex={rowFocus ? 0 : undefined}
@@ -163,7 +161,7 @@
             />
           {:else if shape === 'single' && !f.readOnly}
             <!-- one setting per call: the tag stays, so only its list is offered -->
-            {@const choices = choosable(refsOf(f), holder, true)}
+            {const choices = $derived(choosable(refsOf(f), holder, true))}
             <ReferencePicker
               resolved={choices}
               name={labelOf(f.key, f)}

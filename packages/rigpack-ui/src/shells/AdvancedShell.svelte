@@ -285,7 +285,7 @@ import type { WriteState } from '../logic/write.js';
       {#each items as item (item.id)}
         <button
           type="button"
-          class:active={currentId === item.id}
+          class={{ active: currentId === item.id }}
           aria-current={currentId === item.id ? 'page' : undefined}
           disabled={item.needsFile && !st.source}
           onclick={() => go(item)}>{item.label}</button

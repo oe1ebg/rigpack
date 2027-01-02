@@ -140,7 +140,7 @@
             </thead>
             <tbody>
               {#each entries as e, i (i)}
-                <tr class:selected={selected === i} onclick={() => select(i)} tabindex="0" onkeydown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && select(i)}>
+                <tr class={{ selected: selected === i }} onclick={() => select(i)} tabindex="0" onkeydown={(ev) => (ev.key === 'Enter' || ev.key === ' ') && select(i)}>
                   {#each columns as c (c.key)}<td>{cellText(e, c)}</td>{/each}
                 </tr>
               {/each}

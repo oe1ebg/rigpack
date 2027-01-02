@@ -51,7 +51,7 @@
   {#if none}<option value="none">None</option>{/if}
   {#if current}
     {#each shown as t (t.address)}
-      {@const reason = reasonOf(t)}
+      {const reason = $derived(reasonOf(t))}
       <option value={String(t.address)} disabled={reason !== null}>{targetText(current, t)}{reason === null ? '' : ` (${reason})`}</option>
     {/each}
   {/if}
