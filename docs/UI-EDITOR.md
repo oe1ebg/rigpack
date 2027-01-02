@@ -43,22 +43,22 @@ gaps of `docs/UI-AUDIT.md`.
 
 ## 2. Runtime dependencies (ADR 0045)
 
-The package has two runtime dependencies, pinned exactly: `@svar-ui/svelte-grid` 2.7.7 and `@svar-ui/svelte-core` 2.6.3.
+The package has two runtime dependencies, pinned exactly: `@svar-ui/svelte-grid` 2.7.8 and `@svar-ui/svelte-core` 2.6.3.
 The licence test `tests/unit/licences.test.ts` walks every transitive runtime dependency as installed and compares its
 licence with the allow list of `deny.toml`. The packages as the registry names them:
 
 | Package | Version | Licence |
 |---|---|---|
 | `@svar-ui/core-locales` | 2.6.3 | MIT |
-| `@svar-ui/grid-data-provider` | 2.7.7 | MIT |
-| `@svar-ui/grid-locales` | 2.7.7 | MIT |
-| `@svar-ui/grid-store` | 2.7.7 | MIT |
+| `@svar-ui/grid-data-provider` | 2.7.8 | MIT |
+| `@svar-ui/grid-locales` | 2.7.8 | MIT |
+| `@svar-ui/grid-store` | 2.7.8 | MIT |
 | `@svar-ui/lib-data-provider` | 1.7.4 | MIT |
 | `@svar-ui/lib-dom` | 0.14.2 | MIT |
 | `@svar-ui/lib-state` | 1.10.1 | MIT |
 | `@svar-ui/lib-svelte` | 0.5.3 | MIT |
 | `@svar-ui/svelte-core` | 2.6.3 | MIT |
-| `@svar-ui/svelte-grid` | 2.7.7 | MIT |
+| `@svar-ui/svelte-grid` | 2.7.8 | MIT |
 | `@svar-ui/svelte-menu` | 2.6.3 | MIT |
 | `@svar-ui/svelte-toolbar` | 2.6.3 | MIT |
 

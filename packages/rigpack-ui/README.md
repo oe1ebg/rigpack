@@ -83,7 +83,7 @@ example, is in [docs/PRODUCT-UI.md](../../docs/PRODUCT-UI.md).
 ## The channel editor and the SVAR components (ADR 0045)
 
 The advanced shell has a **channel editor**: the entry grid is the SVAR grid, and the inspector, the buttons and the delete
-confirmation use SVAR core components. The package has two runtime dependencies, `@svar-ui/svelte-grid` 2.7.7 and
+confirmation use SVAR core components. The package has two runtime dependencies, `@svar-ui/svelte-grid` 2.7.8 and
 `@svar-ui/svelte-core` 2.6.3, both MIT and pinned exactly; the licences of their transitive packages are listed in
 `docs/UI-EDITOR.md`. The kit's own state decides which entries are visible and in which order (search, sort, filter), so the
 grid never holds a second copy of the document. One style sheet, `src/shells/svar.css`, maps the SVAR variables to the design

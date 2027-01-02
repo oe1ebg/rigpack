@@ -294,10 +294,10 @@ same kit commit that pins its Cargo git dependencies. Nothing is published and n
 "dependencies": {
   "rigpack-js": "github:<owner>/<repo>#<commit>&path:packages/rigpack-js",
   "rigpack-ui": "github:<owner>/<repo>#<commit>&path:packages/rigpack-ui",
-  "svelte": "5.59.2"
+  "svelte": "5.63.1"
 },
 "devDependencies": {
-  "json-schema-to-typescript": "16.0.0"
+  "json-schema-to-typescript": "17.0.2"
 }
 ```
 

@@ -25,7 +25,7 @@
   </thead>
   <tbody>
     {#each start as r, i (r.id)}
-      {@const select = selects[i]!}
+      {const select = $derived(selects[i]!)}
       <tr>
         <td>{r.label}</td>
         <td>

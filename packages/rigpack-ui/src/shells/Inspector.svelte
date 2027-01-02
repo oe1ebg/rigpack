@@ -287,7 +287,7 @@
     {/each}
     {#if refusal}<p class="error-text" role="alert">{refusal}</p>{/if}
   {:else if field}
-    {@const help = helpOf(field)}
+    {const help = $derived(helpOf(field))}
     <h3>{help.heading}</h3>
     {#if help.key}<p class="hint">Key: {help.key}</p>{/if}
     <p class="hint">Group: {help.group}</p>

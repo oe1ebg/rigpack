@@ -45,13 +45,13 @@ describe('package.json', () => {
 
   it('pins the three component-base candidates exactly as devDependencies, for the harness comparison page only', () => {
     const dev = pkg['devDependencies'] as Record<string, string>;
-    expect(dev['bits-ui']).toBe('2.22.0');
+    expect(dev['bits-ui']).toBe('2.24.4');
     expect(dev['melt']).toBe('0.44.0');
     expect(dev['@internationalized/date']).toBe('3.12.4');
     expect(dev['@melt-ui/svelte']).toBeUndefined();
     // the owner chose SVAR as the component base (ADR 0045): the only two runtime dependencies, pinned exactly
-    expect(pkg['dependencies']).toEqual({ '@svar-ui/svelte-core': '2.6.3', '@svar-ui/svelte-grid': '2.7.7' });
-    expect(Object.values(pkg['peerDependencies'] as Record<string, string>)).toEqual(['*', '5.59.2']);
+    expect(pkg['dependencies']).toEqual({ '@svar-ui/svelte-core': '2.6.3', '@svar-ui/svelte-grid': '2.7.8' });
+    expect(Object.values(pkg['peerDependencies'] as Record<string, string>)).toEqual(['*', '5.63.1']);
     for (const [name, range] of Object.entries(dev)) expect(range, name).not.toMatch(/^[\^~><*]/);
   });
 
@@ -63,7 +63,7 @@ describe('package.json', () => {
     expect((pkg['peerDependencies'] as Record<string, string>)['rigpack-js']).toBe('*');
     expect((pkg['devDependencies'] as Record<string, string>)['rigpack-js']).toBe('workspace:*');
     // the owner chose SVAR as the component base (ADR 0045): the only two runtime dependencies, pinned exactly
-    expect(pkg['dependencies']).toEqual({ '@svar-ui/svelte-core': '2.6.3', '@svar-ui/svelte-grid': '2.7.7' });
+    expect(pkg['dependencies']).toEqual({ '@svar-ui/svelte-core': '2.6.3', '@svar-ui/svelte-grid': '2.7.8' });
     for (const field of ['peerDependencies', 'dependencies']) {
       for (const value of Object.values((pkg[field] ?? {}) as Record<string, string>)) expect(value).not.toMatch(/^workspace:/);
     }
